@@ -306,6 +306,26 @@ def test_resume_needs_the_experiment_file_refuses_a_changed_one_and_completes_a_
     assert store.state().status == "completed" and (store.directory / "report.md").is_file()
 
 
+def test_plan_text_names_the_concurrent_samples_of_a_variant_with_more_than_one(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    ws = workspace(tmp_path)
+    slotted = experiment_text().replace(
+        "KvCacheQuantization: f16}", "KvCacheQuantization: f16, ParallelSlots: 4}"
+    )
+    ws.experiment.write_text(slotted, encoding="utf-8")
+    assert in_workspace(capsys, ws, "freeze", "--suite", "pair", "--seed", "7", "--count", "3")[0] == 0
+
+    code, text, err = in_workspace(capsys, ws, "plan", "--experiment", str(ws.experiment))
+
+    assert code == 0, err
+    headers = [line for line in text.splitlines() if line.startswith("Variant ")]
+    assert headers == [
+        "Variant a (preset exl3-3-8-27b-5bpw), declared:",
+        "Variant b (preset exl3-3-8-27b-5bpw), declared, 4 concurrent samples:",
+    ]
+
+
 def test_suite_dry_run_prints_the_plan_and_contacts_nothing(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

@@ -465,6 +465,7 @@ test('NgramRam defaults to false when omitted from a persisted preset', () => {
 const DRAFT_FIELD_CASES = [
   { field: 'HybridDraftTokens', fresh: 5, persisted: 0 },
   { field: 'SparseDraftHead', fresh: 0, persisted: 8192 },
+  { field: 'DraftMaxRows', fresh: 0, persisted: 12 },
 ] as const;
 
 for (const { field, fresh, persisted } of DRAFT_FIELD_CASES) {
@@ -502,6 +503,19 @@ test('SparseDraftHead missing, negative, fractional or textual fails loudly', ()
     const bad = defaultConfigObject();
     activePresetObject(bad).SparseDraftHead = invalid;
     assert.throws(() => normalizeConfig(JsonValueSchema.parse(bad)), new RegExp(`Invalid SparseDraftHead '${String(invalid)}'`, 'u'), String(invalid));
+  }
+});
+
+/** Stored presets gain DraftMaxRows in the 101 -> 102 upgrade, so a missing or bad value is corrupt config. */
+test('DraftMaxRows missing, negative, fractional or textual fails loudly', () => {
+  const config = defaultConfigObject();
+  delete activePresetObject(config).DraftMaxRows;
+  assert.throws(() => normalizeConfig(JsonValueSchema.parse(config)), /Invalid DraftMaxRows 'undefined'/u);
+
+  for (const invalid of [-1, 2.5, 'x']) {
+    const bad = defaultConfigObject();
+    activePresetObject(bad).DraftMaxRows = invalid;
+    assert.throws(() => normalizeConfig(JsonValueSchema.parse(bad)), new RegExp(`Invalid DraftMaxRows '${String(invalid)}'`, 'u'), String(invalid));
   }
 });
 

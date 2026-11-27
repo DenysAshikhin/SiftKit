@@ -1,4 +1,5 @@
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -9,12 +10,13 @@ from local_evals.evaluators.base import LiveModel, RawLogRef, TaskRunRequest
 from local_evals.evaluators.inspect_eval import InspectEvaluator
 from local_evals.jsonio import canonical_json
 from local_evals.paths import REPO_ROOT
-from local_evals.runner import MockTarget, RunError, run_manifest
+from local_evals.runner import MockTarget, RunContext, RunError, run_manifest, run_unit
 from local_evals.samples import freeze
 from local_evals.siftkit import OVERRIDES_HEADER
 from tests.fake_bench import FakeBench
 from tests.run_setup import (
     CAND,
+    CATALOG,
     COMPLETED,
     CONFIGS,
     IDS,
@@ -353,6 +355,24 @@ def test_an_emulated_variant_asks_for_emulated_tool_calling_and_a_native_one_doe
         True,
         True,
     ]
+
+
+def test_a_variant_sends_as_many_samples_at_once_as_its_identity_has_parallel_slots(
+    tmp_path: Path,
+) -> None:
+    evaluator = scripted()
+    slotted = Variant(id="cand", preset="preset-a", overrides={"ParallelSlots": 3})
+    manifest = experiment(variants=[VARIANTS[0], slotted])
+    fake = FakeBench()
+
+    store = run(manifest, evaluator, live(fake), tmp_path)
+
+    # The fake reports overrides in the identity's settings; the reference's has no ParallelSlots.
+    models = [call.model for call in evaluator.calls]
+    assert [model.connections for model in models if isinstance(model, LiveModel)] == [1, 1, 3, 3]
+    context = RunContext(manifest, CATALOG, {"inspect": evaluator}, live(fake), store, time.monotonic() + 60)
+    with pytest.raises(RunError, match="no verified identity"):
+        run_unit(context, slotted, None, manifest.suite.tasks[0], 2)
 
 
 def test_catalogue_factory_and_primary_metric_reach_the_request(tmp_path: Path) -> None:

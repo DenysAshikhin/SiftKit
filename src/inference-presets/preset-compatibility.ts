@@ -133,6 +133,7 @@ const PRESET_FIELD_SUPPORT = {
   SpeculativeDynamic: 'managed-only',
   HybridDraftTokens: 'managed-only',
   SparseDraftHead: 'managed-only',
+  DraftMaxRows: 'managed-only',
   ReasoningBudget: 'always',
   ReasoningBudgetMessage: 'always',
   StartupTimeoutMs: 'always',

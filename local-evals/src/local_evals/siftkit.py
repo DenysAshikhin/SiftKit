@@ -3,10 +3,10 @@
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Annotated, TypeVar
 
 import httpx
-from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from local_evals.config import Endpoint
 from local_evals.jsonio import JSON_OBJECT, canonical_json
@@ -52,6 +52,12 @@ class RequestedSettings(BaseModel):
     KvCacheQuantization: str | None = None
     # Directory holding the served model's files; absent from older identities.
     ModelPath: str | None = None
+    # Requests the engine runs at once, sharing one NumCtx cache.
+    ParallelSlots: Annotated[int, Field(ge=1)] | None = None
+
+    def slots(self) -> int:
+        """Samples sent at once; a preset without ParallelSlots runs one."""
+        return self.ParallelSlots if self.ParallelSlots is not None else 1
 
 
 class RequestedIdentity(_Wire):

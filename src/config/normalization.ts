@@ -251,7 +251,7 @@ function getModelIdleAction(value: JsonValue): ModelIdleAction {
   return parsed.data;
 }
 
-// A schema upgrade gave every stored preset this field (SparseDraftHead in 91, CacheAuto/CacheContexts in 92, RamDiskCache/RamDiskCacheGiB in 95), so a missing or bad value is corrupt config.
+// A schema upgrade gave every stored preset this field (SparseDraftHead in 91, CacheAuto/CacheContexts in 92, RamDiskCache/RamDiskCacheGiB in 95, DraftMaxRows in 102), so a missing or bad value is corrupt config.
 function getUpgradedPresetField<Schema extends z.ZodType>(schema: Schema, field: string, value: JsonValue, expected: string): z.output<Schema> {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error(`Invalid ${field} '${String(value)}'; expected ${expected}.`);
@@ -545,6 +545,8 @@ function resolveModelPresetSettings(input: MutableJsonObject): ModelPresetSettin
     HybridDraftTokens: getFiniteNonNegativeInteger(input.HybridDraftTokens, defaults.HybridDraftTokens),
     SparseDraftHead: getUpgradedPresetField(ModelPresetSettingsSchema.shape.SparseDraftHead, 'SparseDraftHead', input.SparseDraftHead,
       'a non-negative integer (0 keeps the full draft head)'),
+    DraftMaxRows: getUpgradedPresetField(ModelPresetSettingsSchema.shape.DraftMaxRows, 'DraftMaxRows', input.DraftMaxRows,
+      'a non-negative integer (0 means no ceiling)'),
     ReasoningBudget: getFinitePositiveInteger(input.ReasoningBudget, Number(defaults.ReasoningBudget ?? SIFT_DEFAULT_ENGINE_REASONING_BUDGET)),
     ReasoningBudgetMessage: getNullableTrimmedString(input.ReasoningBudgetMessage)
       || getNullableTrimmedString(defaults.ReasoningBudgetMessage)

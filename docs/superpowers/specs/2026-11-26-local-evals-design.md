@@ -151,7 +151,8 @@ ExLlamaV3 version from the interpreter's `site-packages` metadata and the TabbyA
 - Header `X-SiftKit-Bench-Overrides` holds a JSON object validated by a strict schema over this
   whitelist: `Model`, `ModelPath`, `NumCtx`, `KvCacheQuantization`, `NcpuMoe`, `UBatchSize`,
   `ParallelSlots`, `SpeculativeEnabled`, `SpeculativeDraftMax`, `SpeculativeDynamic`,
-  `HybridDraftTokens`, `SparseDraftHead`, `DiskCacheDir`, `RamDiskCache`. Unknown keys are a 400.
+  `HybridDraftTokens`, `DraftMaxRows`, `SparseDraftHead`, `DiskCacheDir`, `RamDiskCache`. Unknown keys
+  are a 400.
 - Sampling and reasoning fields are not overridable here; they come from the request.
 - `ModelRequestIntent` gains `modelPresetOverrides`. `resolveModelRequestContext` applies it to a
   clone of the selected preset, so the residency key differs and the coordinator reloads.

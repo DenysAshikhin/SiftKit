@@ -78,6 +78,7 @@ TABBY_MODEL_MODEL_DIR: 'D:\\personal\\models\\exl3',
     TABBY_DRAFT_MODEL_DRAFT_CACHE_MODE: 'Q8',
     TABBY_DRAFT_MODEL_DYNAMIC_DRAFT: 'true',
     TABBY_DRAFT_MODEL_HYBRID_DRAFT_TOKENS: '5',
+    TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS: '0',
     TABBY_DRAFT_MODEL_SPARSE_DRAFT_HEAD: '0',
     TABBY_MODEL_VISION: 'false',
     TABBY_MODEL_VISION_OFFLOAD: 'false',
@@ -123,6 +124,7 @@ TABBY_MODEL_MODEL_DIR: 'D:\\personal\\models\\exl3',
     TABBY_DRAFT_MODEL_DRAFT_NUM_TOKENS: String(preset.SpeculativeDraftMax),
     TABBY_DRAFT_MODEL_DYNAMIC_DRAFT: 'false',
     TABBY_DRAFT_MODEL_HYBRID_DRAFT_TOKENS: '5',
+    TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS: '0',
     TABBY_MODEL_VISION: 'false',
     TABBY_MODEL_VISION_OFFLOAD: 'false',
     TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: '0',
@@ -266,6 +268,16 @@ test('EXL3 adapter ships HybridDraftTokens with speculation on or off', () => {
   assert.equal(off.TABBY_DRAFT_MODEL_HYBRID_DRAFT_TOKENS, '0');
 });
 
+test('EXL3 adapter ships DraftMaxRows with speculation on or off', () => {
+  const adapter = new Exl3PresetAdapter('D:\\\\personal\\\\models\\\\exl3');
+  const base = { Backend: 'exl3' as const, ModelPath: 'D:\\\\personal\\\\models\\\\exl3\\\\3.6_27B', KvCacheQuantization: 'f16' as const };
+
+  for (const SpeculativeEnabled of [true, false]) {
+    assert.equal(adapter.buildLaunchEnvironment(createModelPreset({ ...base, SpeculativeEnabled }), 'S').TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS, '0');
+    assert.equal(adapter.buildLaunchEnvironment(createModelPreset({ ...base, SpeculativeEnabled, DraftMaxRows: 12 }), 'S').TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS, '12');
+  }
+});
+
 test('the model preset schema rejects a negative HybridDraftTokens', () => {
   assert.throws(
     () => createModelPreset({ Backend: 'exl3', ModelPath: 'D:\\personal\\models\\exl3\\3.6_27B', HybridDraftTokens: -1 }),
@@ -293,6 +305,17 @@ test('the model preset schema accepts SparseDraftHead 0 and 8192 and rejects -1 
   const result = ModelRuntimePresetSchema.safeParse({ ...preset, ...base, SparseDraftHead: -1 });
   assert.equal(result.success, false);
   assert.deepEqual(result.error?.issues.map((issue) => [issue.code, issue.path]), [['too_small', ['SparseDraftHead']]]);
+});
+
+test('the model preset schema accepts DraftMaxRows 0 and 12 and rejects -1 as too small', () => {
+  assert.equal(createModelPreset({ DraftMaxRows: 0 }).DraftMaxRows, 0);
+  assert.equal(createModelPreset({ DraftMaxRows: 12 }).DraftMaxRows, 12);
+
+  const preset = getDefaultConfigObject().Server.ModelPresets.Presets[0];
+  assert.ok(preset);
+  const result = ModelRuntimePresetSchema.safeParse({ ...preset, DraftMaxRows: -1 });
+  assert.equal(result.success, false);
+  assert.deepEqual(result.error?.issues.map((issue) => [issue.code, issue.path]), [['too_small', ['DraftMaxRows']]]);
 });
 
 test('EXL3 adapter refuses a launch value TabbyAPI cannot read as a non-negative integer', () => {
@@ -448,6 +471,7 @@ const PRESET_FIELD_EXPECTATIONS = {
   SpeculativeDynamic: MANAGED_ONLY,
   HybridDraftTokens: MANAGED_ONLY,
   SparseDraftHead: MANAGED_ONLY,
+  DraftMaxRows: MANAGED_ONLY,
   ReasoningBudget: ALWAYS,
   ReasoningBudgetMessage: ALWAYS,
   StartupTimeoutMs: ALWAYS,

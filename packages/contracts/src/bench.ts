@@ -14,7 +14,7 @@ export const BENCH_OVERRIDES_HEADER = 'x-siftkit-bench-overrides';
 export const BenchPresetOverridesSchema = ModelRuntimePresetSchema.pick({
   Model: true, ModelPath: true, NumCtx: true, KvCacheQuantization: true, NcpuMoe: true, UBatchSize: true,
   ParallelSlots: true, SpeculativeEnabled: true, SpeculativeDraftMax: true, SpeculativeDynamic: true,
-  HybridDraftTokens: true, SparseDraftHead: true, DiskCacheDir: true, RamDiskCache: true,
+  HybridDraftTokens: true, DraftMaxRows: true, SparseDraftHead: true, DiskCacheDir: true, RamDiskCache: true,
 }).partial();
 export type BenchPresetOverrides = z.infer<typeof BenchPresetOverridesSchema>;
 

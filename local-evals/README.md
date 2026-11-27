@@ -122,9 +122,24 @@ two marked values. An experiment file holds:
 - A `swap: manual` variant: the run pauses before it.
 - Variants that differ in `tool_mode` when the suite has a task that needs tools.
 - A task with no frozen manifest and no limit: its request count and time are unknown.
+- A variant with more than one slot whose slots times the suite's largest `max_tokens` exceed its
+  `NumCtx` (resolved, else its override): its concurrent samples may wait for cache.
 
 Preset fields the bench route never applies (sampling, reasoning, timeouts and idle settings;
 `REQUEST_LEVEL_FIELDS` in `planning.py`) are not counted as differences.
+
+### Concurrent samples
+
+A variant sends as many samples at once as its preset's `ParallelSlots`, read from the identity SiftKit
+vouches for before the variant runs; a preset without it sends one at a time. Set it per variant as an
+override. `plan` divides each variant's per-sample time, assumed or calibrated, by its slots and prints
+the slots of a variant that has more than one; `--resolve` takes them from the resolved settings.
+
+The engine's cache (`NumCtx`) is one pool shared by the samples in flight, taken as each one grows
+rather than reserved up front. When every slot runs a sample that uses its whole `max_tokens`, they can
+need more than the cache holds; samples then wait for cache and the run takes longer than planned.
+More slots also need more VRAM at load: `kv_quant.yaml` uses an 81920-token cache with four slots so
+that f16 fits.
 
 ### Frozen samples
 
@@ -316,6 +331,8 @@ Filled in from the gate checks and `doctor` on this machine. A row that was not 
 | Dataset-backed suite without `--allow-dataset-download` | refused before any load, exit code 2 | 2026-11-26 |
 | Per-task catalogue verification | ok: each candidate task checked against `inspect-evals==0.30.0`; `ifeval` is not runnable in that release; status per task in "Standard tasks" | 2026-11-26 |
 | Gated datasets | none among the candidates; no Hugging Face token is sent | 2026-11-26 |
+| Concurrent bench requests | ok: with `ParallelSlots: 4` four requests decode at 243 tok/s in aggregate against 79 tok/s for one (165k q8 cache, thinking off); a probe, not a benchmark | 2026-11-27 |
+| Slots against VRAM (24 GB card) | `ParallelSlots: 8` at a 165k q8 cache is refused at load; f16 at 81920 tokens with 4 slots loads and uses about 23.3 GB | 2026-11-27 |
 | Real smoke run | ok: run `20261126T200923Z-b4d08b`, 11 of 11 samples completed (a pipeline check, not a quality measurement). The run directory format changed since: `compare` and `resume` refuse that directory because its manifest no longer validates; `report` still prints the `report.md` it holds | 2026-11-26 |
 
 Preset checked: `exl3-3-8-27b-5bpw`. Re-run `local-evals --json doctor --model <preset> --check-overflow`

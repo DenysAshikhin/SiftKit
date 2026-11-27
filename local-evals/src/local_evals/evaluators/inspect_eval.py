@@ -167,11 +167,13 @@ class InspectEvaluator:
             if request.model.emulate_tools:
                 model_args["emulate_tools"] = True
             extra_headers = overrides_headers(request.model.overrides) or None
+            connections = request.model.connections
         else:
             model = "mockllm/model"
             base_url = None
             model_args = dict(request.model.evaluator_args)
             extra_headers = None
+            connections = 1
         logs = inspect_eval(
             tasks=task,
             model=model,
@@ -185,8 +187,8 @@ class InspectEvaluator:
             log_format="eval",
             display="none",
             fail_on_error=False,
-            max_samples=1,
-            max_connections=1,
+            max_samples=connections,
+            max_connections=connections,
             max_retries=request.max_retries,
             timeout=request.timeout_seconds,
             max_tokens=request.max_tokens,

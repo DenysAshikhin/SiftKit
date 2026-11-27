@@ -203,6 +203,8 @@ def plan_text(plan: ExperimentPlan) -> str:
     lines = [f"Manifest {plan.manifest_digest[:12]}, protocol {plan.protocol_digest[:12]}", ""]
     for entry in plan.variants:
         basis = "resolved" if entry.resolved else "declared"
+        if entry.slots > 1:
+            basis += f", {entry.slots} concurrent samples"
         lines.append(f"Variant {entry.variant.id} (preset {display_value(entry.variant.preset)}), {basis}:")
         lines += [
             f"  {diff.field}: {display_value(diff.reference)} -> {display_value(diff.variant)}"

@@ -199,6 +199,71 @@ def test_assumed_time_matches_the_plan_arithmetic_exactly() -> None:
     assert plan.time_basis == ASSUMED
 
 
+def test_a_variant_s_sample_time_is_divided_by_its_concurrent_samples() -> None:
+    candidate = Variant(id="cand", preset="preset-a", overrides={"ParallelSlots": 4})
+    manifest = hundred_token_manifest().model_copy(update={"variants": [VARIANTS[0], candidate]})
+    plan = build_plan(
+        manifest,
+        CATALOG,
+        ESTIMATES,
+        resolved_settings=None,
+        unloadable={},
+        calibration=None,
+        calibration_run=None,
+    )
+    assert [entry.slots for entry in plan.variants] == [1, 4]
+    assert plan.requests == 8
+    # Four samples each: the reference at 6s to 11s per sample, the candidate at a quarter of that.
+    assert plan.seconds_low == 4 * 6 + 4 * 1.5 + 120 == 150
+    assert plan.seconds_high == 4 * 11 + 4 * 2.75 + 120 == 175
+    records = [sample_record("a", "correct", seconds=2.0) for _ in range(5)]
+    calibrated = build_plan(
+        manifest,
+        CATALOG,
+        ESTIMATES,
+        resolved_settings=None,
+        unloadable={},
+        calibration=records,
+        calibration_run="old-run",
+    )
+    assert calibrated.seconds_low == calibrated.seconds_high == 4 * 2 + 4 * 0.5 + 120 == 130
+    resolved = build_plan(
+        manifest,
+        CATALOG,
+        ESTIMATES,
+        resolved_settings={"ref": {"NumCtx": 32000}, "cand": {"NumCtx": 32000, "ParallelSlots": 2}},
+        unloadable={},
+        calibration=None,
+        calibration_run=None,
+    )
+    assert [entry.slots for entry in resolved.variants] == [1, 2]
+    assert resolved.seconds_low == 4 * 6 + 4 * 3 + 120 == 156
+    none = Variant(id="cand", preset="preset-a", overrides={"ParallelSlots": 0})
+    with pytest.raises(ConfigError, match="'cand' has settings that cannot be read"):
+        offline(manifest.model_copy(update={"variants": [VARIANTS[0], none]}))
+
+
+def test_concurrent_samples_that_can_outgrow_the_context_warn() -> None:
+    entry = SuiteTask(task="t1", sample_manifest="t1.json", max_tokens=16384)
+    base = experiment(ids=ONE_TASK).model_copy(update={"suite": Suite(name="pair", tasks=[entry])})
+    for context, expected in (
+        (
+            32768,
+            [
+                "variant cand: 4 concurrent samples of up to 16384 output tokens can exceed its context "
+                "of 32768; samples may wait for cache"
+            ],
+        ),
+        (81920, []),
+    ):
+        candidate = Variant(id="cand", preset="preset-a", overrides={"NumCtx": context, "ParallelSlots": 4})
+        reference = Variant(id="ref", preset="preset-a", overrides={"NumCtx": context})
+        manifest = base.model_copy(update={"variants": [reference, candidate], "changed_field": None})
+        plans = offline(manifest)
+        assert plans[0].warnings == []
+        assert [warning for warning in plans[1].warnings if "concurrent" in warning] == expected
+
+
 def test_measured_time_uses_calibration_percentiles_and_mixed_falls_back() -> None:
     records = [sample_record("a", "correct", seconds=2.0) for _ in range(5)]
     plan = build_plan(

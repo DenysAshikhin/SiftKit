@@ -263,6 +263,7 @@ test('managed Tabby launches with the complete preset environment', async () => 
         TABBY_DRAFT_MODEL_DRAFT_CACHE_MODE: 'Q8',
         TABBY_DRAFT_MODEL_DYNAMIC_DRAFT: 'true',
         TABBY_DRAFT_MODEL_HYBRID_DRAFT_TOKENS: '5',
+        TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS: '0',
         TABBY_DRAFT_MODEL_SPARSE_DRAFT_HEAD: '0',
         TABBY_MODEL_VISION: 'false',
         TABBY_MODEL_VISION_OFFLOAD: 'false',
@@ -328,6 +329,18 @@ test('managed Tabby relaunches with the sparse draft head when SparseDraftHead c
 
     assert.equal(fixture.runtime.getModelState(), 'ready');
     assert.deepEqual(fixture.launcher.launches.map((launch) => launchEngineVariables(launch).TABBY_DRAFT_MODEL_SPARSE_DRAFT_HEAD), ['0', '8192']);
+  });
+});
+
+test('managed Tabby relaunches when DraftMaxRows changes', async () => {
+  await withTempEnv(async (root) => {
+    await using fixture = await createManagedTabbyFixture(root, 'managed-tabby-draft-max-rows');
+    await fixture.runtime.ensurePresetReady(fixture.exl3Preset);
+
+    await fixture.runtime.ensurePresetReady({ ...fixture.exl3Preset, DraftMaxRows: 12 });
+
+    assert.equal(fixture.runtime.getModelState(), 'ready');
+    assert.deepEqual(fixture.launcher.launches.map((launch) => launchEngineVariables(launch).TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS), ['0', '12']);
   });
 });
 

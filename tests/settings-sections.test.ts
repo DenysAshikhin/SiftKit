@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   CACHE_AUTO_LABEL,
   CACHE_CONTEXTS_LABEL,
+  DRAFT_MAX_ROWS_LABEL,
   HYBRID_DRAFT_TOKENS_LABEL,
   NGRAM_RAM_LABEL,
   POLICY_MODE_OPTIONS,
@@ -91,6 +92,7 @@ test('settings tooltip labels include the documented fields', () => {
       'SpeculativeDraftMax',
       'SpeculativeDynamic',
       HYBRID_DRAFT_TOKENS_LABEL,
+      DRAFT_MAX_ROWS_LABEL,
       SPARSE_DRAFT_HEAD_LABEL,
       'ReasoningBudget',
       'ReasoningBudgetMessage',

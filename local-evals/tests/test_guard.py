@@ -28,6 +28,7 @@ def test_a_live_model_can_only_point_at_a_loopback_endpoint() -> None:
             api_key=None,
             overrides={},
             emulate_tools=False,
+            connections=1,
         )
 
 

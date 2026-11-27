@@ -14,7 +14,7 @@
 ## Ground rules for every task
 
 - Do not commit. Do not use worktrees. Temporary files go in `.scratch/local-evals/` and are deleted at the end.
-- Before editing `src/` or `packages/contracts/src/`, check whether a status server is listening on :4765 (`Get-NetTCPConnection -State Listen -LocalPort 4765`). If one is, stop and ask.
+- Before editing `src/` or `packages/contracts/src/`, check whether the status server on :4765 is a watched one (`npm start` without `--stable`, or one the desktop shell spawned): an edit restarts a watched server and kills the run. If it is watched, stop and ask. A server started with `--stable` does not reload on edits; proceed.
 - TypeScript: no `any`, no type assertions, no non-null assertions; parse IO with zod; comments one or two lines.
 - Python: `pyright` strict, `ruff` clean, no `# type: ignore`. Only `evaluators/inspect_eval.py` and `tasks/inspect_bindings.py` import `inspect_ai`.
 - Python commands run from `local-evals/` with the venv active.
@@ -1693,6 +1693,102 @@ local-evals compare --run-id <run-id>
 **Acceptance:** the spec's sub-project 2 "done when" holds under mocks; each standard task is in a suite or listed with its reason; the real comparison is either reported with its run id and coverage, or marked blocked with the commands.
 
 **As built after review.** Task 17: every variant of every shipped experiment sets `tool_mode: emulated`, because `quick` holds tool tasks and the engine parses no native tool calls. A variant's `tool_mode` and `swap` count as differences offline and with `--resolve` alike. `drafting.yaml`'s header says the harness does not measure speed. Step 3's offline plan printed one diff for `kv-f16`, 356 requests, 2 swaps and 124.4-4939.2 minutes on the assumed estimates. Step 4 was not run.
+
+---
+
+### Task 18: Concurrent samples per variant
+
+Added after the first live probe (2026-11-27). Measured on the dense 27B: the bench route admits as many requests at once as the admitted preset's `ParallelSlots`; four concurrent requests decode at about 3.1 times the aggregate rate of one; the engine's cache (`NumCtx`) is one pool shared by the concurrent jobs and is taken as a job grows, not reserved up front; `ParallelSlots: 8` at a 165k q8 cache is refused at load for lack of VRAM, while f16 at 81920 with four slots loads and uses about 23.3 GB.
+
+**Goal:** A variant runs as many samples at once as its resolved preset has `ParallelSlots`. The plan's time range divides by it and the plan warns when the worst case cannot fit the cache.
+
+**Files:**
+- Modify: `local-evals/src/local_evals/siftkit.py` (`RequestedSettings`), `evaluators/base.py` (`LiveModel`), `evaluators/inspect_eval.py` (the `max_samples=1, max_connections=1` arguments of `run`), `runner.py` (`_model` and its callers), `planning.py`, `cli.py` (`plan_text`), `configs/experiments/kv_quant.yaml`, `README.md`
+- Test: `tests/test_inspect_wire.py`, `tests/test_runner.py`, `tests/test_planning.py`, `tests/test_cli.py`, `tests/test_shipped_configs.py`
+
+**Decisions:**
+- No new setting. The number of samples sent at once is the variant's resolved `ParallelSlots`, read from the identity the runner already verifies: `RequestedSettings.ParallelSlots: int | None = None`; null reads as 1.
+- `LiveModel.connections: int` (samples sent at once). The Inspect adapter passes it as both `max_samples` and `max_connections`; a `MockModel` runs with 1.
+- Planning. `VariantPlan.slots: int`: the resolved settings' `ParallelSlots` when the plan is resolved, else the variant's `ParallelSlots` override, else 1. A variant's sample time is its serial time divided by its slots, so `_time_range` sums per variant; swap time is unchanged. The plan text prints the slots of a variant that has more than one.
+- One new per-variant warning, when the variant's `NumCtx` is known (resolved settings, else its override) and `slots × the suite's largest max_tokens > NumCtx`: `variant <id>: <slots> concurrent samples of up to <max_tokens> output tokens can exceed its context of <NumCtx>; samples may wait for cache`.
+- `kv_quant.yaml`: both variants get `overrides: { NumCtx: 81920, ParallelSlots: 4 }` (the candidate also `KvCacheQuantization: f16`); the header says both use an 81920-token cache so that f16 fits in VRAM with four concurrent samples. No other shipped experiment changes.
+
+**Failing test:**
+1. `tests/test_inspect_wire.py`: against the capture server, a live model with `connections=2` running a two-sample task has two requests in flight at once; with `connections=1` never more than one.
+2. `tests/test_runner.py`: a variant whose identity reports `ParallelSlots: 3` runs with `connections == 3`; an identity without the field runs with 1.
+3. `tests/test_planning.py`: with the estimates of the exact-arithmetic test, two variants of which the candidate overrides `ParallelSlots: 4`: the candidate's sample time is a quarter of the reference's and the totals match by hand; a resolved plan takes slots from the resolved settings; the warning appears for `NumCtx: 32768, ParallelSlots: 4` on a suite with `max_tokens 16384` and not for `NumCtx: 81920`.
+4. `tests/test_shipped_configs.py`: the offline `kv_quant` plan still has exactly one diff for `kv-f16`, no warnings, and both variants plan 4 slots.
+
+**Acceptance:** `pytest`, `ruff check .`, `ruff format --check .`, `pyright` all pass from `local-evals/`; nothing outside the listed files changes; the README's "Comparing variants" gains a short "Concurrent samples" part stating the rule and the cache caveat without any measured number.
+
+---
+
+### Task 19a: Preset field `DraftMaxRows`
+
+**Goal:** Model presets gain `DraftMaxRows`, the ceiling on the decoding rows of a speculative round (requests in the batch × (1 + draft tokens)); 0 means no ceiling. This task makes the field exist, default, validate and persist. It does not reach the engine yet (Task 19b).
+
+**Files:**
+- Modify: `packages/contracts/src/config.ts:85` (next to `HybridDraftTokens` in `ModelPresetSettingsShape`) and `:102` (`ModelPresetFieldSchema`), `src/config/defaults.ts:116`, `src/config/normalization.ts:546`, `src/inference-presets/preset-compatibility.ts:134`, `src/state/runtime-db.ts:51` and `:86-95` (upgrade list), `tests/helpers/stored-preset-fields.ts:2`, `tests/model-preset-adapters.test.ts:449` (`PRESET_FIELD_EXPECTATIONS`), `dashboard/tests/fixtures.ts:133`
+- Create: `src/state/schema-upgrades/model-preset-draft-max-rows.ts`, `tests/runtime-db-schema-draft-max-rows.test.ts`
+- Test: `tests/config-normalization.test.ts`, `tests/model-preset-adapters.test.ts`, `tests/config-update-endpoint.e2e.test.ts`
+
+**Decisions:**
+- Schema: `DraftMaxRows: z.number().int().nonnegative()` with a one-line doc comment; added to the `ModelPresetFieldSchema` enum after `SparseDraftHead`.
+- Default 0, declared the way `SparseDraftHead`'s default is.
+- Strict, like `SparseDraftHead` and unlike `HybridDraftTokens`: normalization uses `getUpgradedPresetField`, so a stored preset without the field, or with a negative, fractional or textual value, is corrupt config and throws.
+- Schema upgrade 101 -> 102 (`CURRENT_SCHEMA_VERSION = 102`), `upgradeModelPresetDraftMaxRows`: every stored preset document that upgrades 90 -> 91, 92 -> 93 and 99 -> 100 together covered for `SparseDraftHead` (the config preset list, chat-session preset snapshots, `model_admitted` events) gains `DraftMaxRows: 0`; a document that already has the field keeps its value. Reuse the helpers in `src/state/schema-upgrades/stored-model-presets.ts`; add no new helper unless one of those stores has none.
+- `PRESET_FIELD_SUPPORT`: `DraftMaxRows: 'managed-only'`. No profile requirement.
+- No dashboard control and no launch-environment change in this task.
+
+**Failing test:**
+1. `tests/runtime-db-schema-draft-max-rows.test.ts`: a version-101 database whose config presets, chat-session snapshot and `model_admitted` event lack the field reads `DraftMaxRows: 0` in each after opening; a stored `DraftMaxRows: 12` survives; the database reports version 102.
+2. `tests/config-normalization.test.ts`: a fresh config has `DraftMaxRows` 0 and a persisted 12 is kept; a preset where it is missing, `-1`, `2.5` or `"x"` throws naming `DraftMaxRows`.
+3. `tests/model-preset-adapters.test.ts`: the preset schema rejects `DraftMaxRows: -1`; `PRESET_FIELD_EXPECTATIONS` has `DraftMaxRows: MANAGED_ONLY` and the completeness test passes.
+4. `tests/config-update-endpoint.e2e.test.ts`: `PUT /config` round-trips `DraftMaxRows` 0 -> 12.
+
+Run one file through the project runner, which sets up what the database tests need: `node .\src\test-runner\run-tests.ts <file name without .test.ts>`. Plain `node --test` fails the database tests with `SQLITE_CANTOPEN`.
+
+**Acceptance:** the four test files above pass; `npm run typecheck` and `npm run lint` exit 0; `tests/model-preset-adapters.test.ts`, `tests/managed-tabby.test.ts` and `tests/bench-route.e2e.test.ts` still pass (the launch environment is unchanged).
+
+---
+
+### Task 19b: `DraftMaxRows` reaches the engine and the benchmark overrides
+
+**Goal:** The managed engine is launched with `TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS`, a change of the field relaunches it, and a benchmark variant may override it.
+
+**Files:**
+- Modify: `src/inference-presets/exl3-preset-adapter.ts:52` (`Exl3BaseLaunchEnvironmentSchema`) and `:185` (`buildLaunchEnvironment`), `packages/contracts/src/bench.ts:14-18`, `README.md` (the override list near line 215, if it names the fields)
+- Test: `tests/model-preset-adapters.test.ts`, `tests/managed-tabby.test.ts`, `tests/bench-route.e2e.test.ts`
+
+**Decisions:**
+- The engine applies the ceiling to MTP drafts and to hybrid drafts, and hybrid drafting works with speculation off. So the variable is always emitted, like `TABBY_DRAFT_MODEL_HYBRID_DRAFT_TOKENS`: `TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS: NonNegativeIntegerEnv` (required), value `String(preset.DraftMaxRows)`, placed after the hybrid line.
+- `BenchPresetOverridesSchema` picks `DraftMaxRows: true` (after `HybridDraftTokens`).
+- No change to the residency key code: the launch environment is already part of it.
+
+**Failing test:**
+1. `tests/model-preset-adapters.test.ts`: the full launch environment of the managed EXL3 test preset contains `TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS: '0'`; with `DraftMaxRows: 12` it is `'12'`, with speculation on and off.
+2. `tests/managed-tabby.test.ts`: the complete-environment test expects the new variable; managed Tabby relaunches when `DraftMaxRows` changes (model it on the `SparseDraftHead` relaunch test at `:322`).
+3. `tests/bench-route.e2e.test.ts`, `every whitelisted override changes the residency identity`: a row `[{}, { DraftMaxRows: s.DraftMaxRows + 1 }]`.
+
+**Acceptance:** the three test files pass; `npm run typecheck` and `npm run lint` exit 0.
+
+---
+
+### Task 19c: Dashboard control for `DraftMaxRows`
+
+**Goal:** The model preset editor shows and edits `DraftMaxRows`.
+
+**Files:**
+- Modify: `dashboard/src/settings-sections.ts:29` and `:163`, `dashboard/src/settings-draft-editor.ts:50-71` (`ModelIntegerField`), `dashboard/src/tabs/settings/ModelPresetsSection.tsx:438`, `tests/settings-sections.test.ts`
+- Create: `dashboard/tests/draft-max-rows-preset-control.test.tsx`
+
+**Decisions:**
+- `export const DRAFT_MAX_ROWS_LABEL = 'Draft max rows';` Help text: `Ceiling on the decoding rows of a speculative round, requests in the batch times (1 + draft tokens) (TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS). The draft window shrinks as more requests run at once; a lone request keeps the full draft. 0 means no ceiling.`
+- A `PresetIntegerControl` right after the hybrid draft one, outside the `SpeculativeEnabled` conditional, because the ceiling also trims hybrid drafts.
+
+**Failing test:** `dashboard/tests/draft-max-rows-preset-control.test.tsx`, modelled on `dashboard/tests/hybrid-draft-preset-control.test.tsx`: the input shows the preset value with speculation off; editing it writes `['DraftMaxRows', 12]`; it is inert for an external inference server. `tests/settings-sections.test.ts`: the tooltip labels include `DRAFT_MAX_ROWS_LABEL`.
+
+**Acceptance:** `npm run test:dashboard` passes; `node .\src\test-runner\run-tests.ts settings-sections` passes; `npm run typecheck` and `npm run lint` exit 0.
 
 ---
 

@@ -3,11 +3,12 @@
 from collections.abc import Mapping, Sequence
 from typing import Annotated
 
-from pydantic import AfterValidator, JsonValue
+from pydantic import AfterValidator, JsonValue, ValidationError
 
 from local_evals.config import ConfigError, Strict, TaskCatalog, Variant
 from local_evals.manifest import ResolvedManifest
 from local_evals.records import SampleRecord
+from local_evals.siftkit import RequestedSettings
 from local_evals.stats import nearest_rank
 
 # Preset fields the bench route never applies; a difference in them is not a variant difference.
@@ -73,6 +74,8 @@ class VariantPlan(Strict):
     diffs: list[FieldDiff]
     # True when the diffs come from the server's resolved settings.
     resolved: bool
+    # Samples sent at once: ParallelSlots of the resolved settings, else of the overrides, else 1.
+    slots: int
     warnings: list[str]
 
 
@@ -127,14 +130,17 @@ def build_plan(
     if (calibration is None) != (calibration_run is None):
         raise ConfigError("Calibration records and the calibration run id must be given together.")
     tasks = _task_plans(manifest, catalog)
+    max_tokens = max((task.max_tokens for task in tasks), default=0)
     variants = [
-        _variant_plan(manifest, variant, resolved_settings, unloadable) for variant in manifest.variants
+        _variant_plan(manifest, variant, resolved_settings, unloadable, max_tokens)
+        for variant in manifest.variants
     ]
     swaps = len(manifest.variants)
     counts = [task.samples for task in tasks]
     known = [count for count in counts if count is not None]
     complete = len(known) == len(counts)
-    low, high, basis = _time_range(manifest, estimates, tasks, calibration, calibration_run)
+    slots = [entry.slots for entry in variants]
+    low, high, basis = _time_range(manifest, estimates, tasks, slots, calibration, calibration_run)
     warnings = [
         f"task {task.key} has no frozen sample manifest and no limit; request count and time are unknown"
         for task in tasks
@@ -191,11 +197,13 @@ def _variant_plan(
     variant: Variant,
     resolved_settings: Mapping[str, Mapping[str, JsonValue]] | None,
     unloadable: Mapping[str, str],
+    max_tokens: int,
 ) -> VariantPlan:
     reference = manifest.reference_variant
     is_reference = variant.id == reference.id
     warnings: list[str] = []
     resolved = resolved_settings is not None and variant.id not in unloadable
+    settings = _known_settings(variant, resolved_settings if resolved else None)
     diffs: list[FieldDiff] = []
     if variant.id in unloadable:
         warnings.append(f"variant {variant.id} cannot be loaded: {unloadable[variant.id]}")
@@ -216,19 +224,42 @@ def _variant_plan(
         warnings.extend(_diff_warnings(manifest.changed_field, variant.id, diffs))
     if variant.swap == "manual":
         warnings.append(f"variant {variant.id} needs a manual backend change; the run pauses before it")
-    return VariantPlan(variant=variant, diffs=diffs, resolved=resolved, warnings=warnings)
+    slots = settings.slots()
+    if settings.NumCtx is not None and slots > 1 and slots * max_tokens > settings.NumCtx:
+        warnings.append(
+            f"variant {variant.id}: {slots} concurrent samples of up to {max_tokens} output tokens "
+            f"can exceed its context of {settings.NumCtx}; samples may wait for cache"
+        )
+    return VariantPlan(variant=variant, diffs=diffs, resolved=resolved, slots=slots, warnings=warnings)
+
+
+def _resolved(
+    resolved_settings: Mapping[str, Mapping[str, JsonValue]], variant_id: str
+) -> Mapping[str, JsonValue]:
+    """A variant's settings from the server. A variant it did not resolve is a caller error."""
+    if variant_id not in resolved_settings:
+        raise ConfigError(f"No resolved settings for variant {variant_id!r}.")
+    return resolved_settings[variant_id]
+
+
+def _known_settings(
+    variant: Variant, resolved_settings: Mapping[str, Mapping[str, JsonValue]] | None
+) -> RequestedSettings:
+    """The server's settings when given, else the variant's overrides: what is known of its preset."""
+    settings = variant.overrides if resolved_settings is None else _resolved(resolved_settings, variant.id)
+    try:
+        return RequestedSettings.model_validate(dict(settings))
+    except ValidationError as error:
+        raise ConfigError(f"Variant {variant.id!r} has settings that cannot be read: {error}") from error
 
 
 def _resolved_diffs(
     resolved_settings: Mapping[str, Mapping[str, JsonValue]], reference: Variant, variant: Variant
 ) -> list[FieldDiff]:
-    """Diffs over the server's settings. A variant it did not resolve is a caller error."""
-    for needed in (reference.id, variant.id):
-        if needed not in resolved_settings:
-            raise ConfigError(f"No resolved settings for variant {needed!r}.")
+    """Diffs over the server's settings."""
     return diff_settings(
-        _with_variant_fields(resolved_settings[reference.id], reference),
-        _with_variant_fields(resolved_settings[variant.id], variant),
+        _with_variant_fields(_resolved(resolved_settings, reference.id), reference),
+        _with_variant_fields(_resolved(resolved_settings, variant.id), variant),
     )
 
 
@@ -250,11 +281,14 @@ def _time_range(
     manifest: ResolvedManifest,
     estimates: Estimates,
     tasks: list[TaskPlan],
+    slots: Sequence[int],
     calibration: Sequence[SampleRecord] | None,
     calibration_run: str | None,
 ) -> tuple[float | None, float | None, str]:
-    """Seconds over variants, tasks, repeats (no swaps; None unless every count is known) and the basis."""
+    """Seconds over variants, tasks, repeats (no swaps; None unless every count is known) and the basis.
+    A variant's per-sample time is divided by its slots, the samples it runs at once."""
     known = all(task.samples is not None for task in tasks)
+    variant_share = sum(1 / count for count in slots)
     low_total = 0.0
     high_total = 0.0
     measured = 0
@@ -273,7 +307,7 @@ def _time_range(
             measured += 1
             low, high = nearest_rank(seconds, LOW_PERCENTILE), nearest_rank(seconds, HIGH_PERCENTILE)
         if task.samples is not None:
-            passes = len(manifest.variants) * manifest.repeats * task.samples
+            passes = variant_share * manifest.repeats * task.samples
             low_total += passes * low
             high_total += passes * high
     if measured == 0:

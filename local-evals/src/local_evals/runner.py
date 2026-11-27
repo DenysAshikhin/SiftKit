@@ -136,15 +136,18 @@ def _repeat_generation(generation: GenerationProfile, repeat: int) -> Generation
     return generation.model_copy(update={"seed": generation.seed + repeat - 1})
 
 
-def _model(context: RunContext, variant: Variant) -> ModelRef:
+def _model(context: RunContext, variant: Variant, identity: Identity | None) -> ModelRef:
     if isinstance(context.target, MockTarget):
         return MockModel(context.target.evaluator_args)
+    if identity is None:
+        raise RunError(f"Variant {variant.id!r} has no verified identity; refusing to run it.")
     return LiveModel(
         variant.preset,
         context.manifest.endpoint,
         context.target.api_key,
         overrides=variant.overrides,
         emulate_tools=variant.tool_mode == "emulated",
+        connections=identity.requested.settings.slots(),
     )
 
 
@@ -175,7 +178,7 @@ def run_unit(
                 task=entry.task,
                 factory=spec.factory,
                 task_args=entry.task_args,
-                model=_model(context, variant),
+                model=_model(context, variant, identity),
                 sample_ids=frozen.ids() if frozen is not None else None,
                 limit=entry.limit,
                 generation=generation,

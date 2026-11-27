@@ -27,6 +27,8 @@ class LiveModel:
     overrides: Mapping[str, JsonValue]
     # Tools are described in the prompt and parsed from the reply instead of sent natively.
     emulate_tools: bool
+    # Samples sent at once: the variant's resolved ParallelSlots.
+    connections: int
 
 
 @dataclass(frozen=True)

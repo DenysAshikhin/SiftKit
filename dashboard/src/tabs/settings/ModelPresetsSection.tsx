@@ -5,7 +5,7 @@ import { parseFloatInput, parseIntegerInput } from '../../lib/format.ts';
 import { summarizeModelPresetGroup, type ModelPresetGroupId } from './model-preset-groups.ts';
 import { SettingsSectionField } from '../../settings/SettingsFields.tsx';
 import { VisionPresetControls, ModelPresetControl } from './VisionPresetControls.tsx';
-import { CACHE_AUTO_LABEL, CACHE_CONTEXTS_LABEL, HYBRID_DRAFT_TOKENS_LABEL, NGRAM_RAM_LABEL, RAM_DISK_CACHE_LABEL, RAM_DISK_SHARING_NOTE, RAM_DISK_SIZE_LABEL, SPARSE_DRAFT_HEAD_LABEL } from '../../settings-sections.ts';
+import { CACHE_AUTO_LABEL, CACHE_CONTEXTS_LABEL, DRAFT_MAX_ROWS_LABEL, HYBRID_DRAFT_TOKENS_LABEL, NGRAM_RAM_LABEL, RAM_DISK_CACHE_LABEL, RAM_DISK_SHARING_NOTE, RAM_DISK_SIZE_LABEL, SPARSE_DRAFT_HEAD_LABEL } from '../../settings-sections.ts';
 import { getModelPresetAssignments } from '../../model-runtime-presets.ts';
 import { ModelIdleActionSchema, ModelKvCacheQuantizationSchema, ReasoningEffortSchema, type ModelProfile } from '@siftkit/contracts';
 import {
@@ -436,6 +436,7 @@ export function ModelPresetsSection({
             </>
           ) : null}
           <PresetIntegerControl preset={preset} profile={profile} field="HybridDraftTokens" label={HYBRID_DRAFT_TOKENS_LABEL} modelPresetActions={modelPresetActions} />
+          <PresetIntegerControl preset={preset} profile={profile} field="DraftMaxRows" label={DRAFT_MAX_ROWS_LABEL} modelPresetActions={modelPresetActions} />
         </>
       ))}
 

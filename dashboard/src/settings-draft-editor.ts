@@ -61,6 +61,7 @@ export type ModelIntegerField =
   | 'TopK'
   | 'SpeculativeDraftMax'
   | 'HybridDraftTokens'
+  | 'DraftMaxRows'
   | 'SparseDraftHead'
   | 'ReasoningBudget'
   | 'StartupTimeoutMs'

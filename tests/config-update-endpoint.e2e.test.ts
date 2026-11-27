@@ -162,6 +162,25 @@ test('PUT /config round-trips the draft settings HybridDraftTokens and SparseDra
   }
 });
 
+test('PUT /config round-trips DraftMaxRows 0 to 12', async () => {
+  const { server, close } = await startServerWithRuntime('siftkit-config-draft-max-rows-');
+  try {
+    const config = await readConfigBody(server.baseUrl);
+    const activePreset = asObjectArray(asObject(asObject(config.Server).ModelPresets).Presets)[0];
+    assert.ok(activePreset, 'expected at least one model preset');
+    assert.equal(activePreset.DraftMaxRows, 0, 'DraftMaxRows must start at its default');
+    activePreset.DraftMaxRows = 12;
+
+    const saved = await requestJson(`${server.baseUrl}/config`, { method: 'PUT', body: JSON.stringify(config) });
+    assert.equal(saved.statusCode, 200);
+
+    const persisted = asObjectArray(asObject(asObject((await readConfigBody(server.baseUrl)).Server).ModelPresets).Presets)[0];
+    assert.equal(persisted?.DraftMaxRows, 12, 'DraftMaxRows must persist');
+  } finally {
+    await close();
+  }
+});
+
 test('rejects a config payload that normalization refuses', async () => {
   const server = await DashboardTestServer.start('siftkit-config-invalid-');
   try {

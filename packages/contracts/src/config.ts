@@ -85,6 +85,8 @@ const ModelPresetSettingsShape = {
   HybridDraftTokens: z.number().int().nonnegative(),
   /** MTP drafts through a sparse LM head of this many most-frequent vocabulary columns; exllamav3 clamps it to the vocabulary. 0 keeps the full head. */
   SparseDraftHead: z.number().int().nonnegative(),
+  /** Ceiling on the decoding rows of a speculative round (requests in the batch x (1 + draft tokens)); 0 means no ceiling. */
+  DraftMaxRows: z.number().int().nonnegative(),
   ReasoningBudget: z.number(),
   ReasoningBudgetMessage: z.string().nullable(), StartupTimeoutMs: z.number(), HealthcheckTimeoutMs: z.number(),
   HealthcheckIntervalMs: z.number(), SleepIdleSeconds: z.number(), IdleAction: ModelIdleActionSchema,
@@ -99,7 +101,7 @@ export const ModelPresetFieldSchema = z.enum([
   'CacheRecurrentRam', 'CacheAuto', 'CacheContexts', 'DiskCacheDir', 'DiskCacheSizeMiB', 'DiskCacheCheckpointInterval', 'RamDiskCache', 'RamDiskCacheGiB', 'NgramRam', 'KvCacheQuantization', 'Temperature', 'TopP', 'TopK', 'MinP', 'PresencePenalty',
   'RepetitionPenalty', 'Reasoning', 'ReasoningEffort', 'ReasoningContent', 'PreserveThinking',
   'MaintainPerStepThinking',
-  'SpeculativeEnabled', 'SpeculativeDraftMax', 'SpeculativeDynamic', 'HybridDraftTokens', 'SparseDraftHead', 'ReasoningBudget',
+  'SpeculativeEnabled', 'SpeculativeDraftMax', 'SpeculativeDynamic', 'HybridDraftTokens', 'SparseDraftHead', 'DraftMaxRows', 'ReasoningBudget',
   'ReasoningBudgetMessage', 'StartupTimeoutMs', 'HealthcheckTimeoutMs', 'HealthcheckIntervalMs',
   'SleepIdleSeconds', 'IdleAction', 'VisionEnabled', 'VisionOffload', 'VisionImageRetention',
   'VisionMaxImagePixels', 'UnlockAllSettings',

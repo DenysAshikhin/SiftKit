@@ -50,6 +50,7 @@ const Exl3BaseLaunchEnvironmentSchema = z.object({
   TABBY_DRAFT_MODEL_DYNAMIC_DRAFT: z.enum(['true', 'false']),
   /** Prompt-lookup draft length; Tabby applies it with or without a draft mode, '0' disables. */
   TABBY_DRAFT_MODEL_HYBRID_DRAFT_TOKENS: NonNegativeIntegerEnv,
+  TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS: NonNegativeIntegerEnv,
   /** Omitted when speculation is off: Tabby ignores a sparse head without a drafter. '0' keeps the full head. */
   TABBY_DRAFT_MODEL_SPARSE_DRAFT_HEAD: NonNegativeIntegerEnv.optional(),
   TABBY_MODEL_VISION: z.enum(['true', 'false']),
@@ -183,6 +184,7 @@ export class Exl3PresetAdapter {
       ...(draftCacheMode === null ? {} : { TABBY_DRAFT_MODEL_DRAFT_CACHE_MODE: draftCacheMode }),
       TABBY_DRAFT_MODEL_DYNAMIC_DRAFT: envFlag(preset.SpeculativeEnabled && preset.SpeculativeDynamic),
       TABBY_DRAFT_MODEL_HYBRID_DRAFT_TOKENS: String(preset.HybridDraftTokens),
+      TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS: String(preset.DraftMaxRows),
       ...(preset.SpeculativeEnabled ? { TABBY_DRAFT_MODEL_SPARSE_DRAFT_HEAD: String(preset.SparseDraftHead) } : {}),
       TABBY_MODEL_VISION: envFlag(preset.VisionEnabled),
       TABBY_MODEL_VISION_OFFLOAD: envFlag(preset.VisionOffload),

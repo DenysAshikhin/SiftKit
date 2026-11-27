@@ -76,7 +76,7 @@ def test_every_shipped_experiment_resolves_with_frozen_samples_for_every_entry()
         assert {variant.tool_mode for variant in manifest.variants} == {"emulated"}, path.name
 
 
-def test_kv_quant_offline_plan_has_one_diff_and_no_warning() -> None:
+def test_kv_quant_offline_plan_has_one_diff_no_warning_and_four_slots() -> None:
     plan = build_plan(
         resolve_experiment(CONFIGS, MANIFESTS, EXPERIMENTS / "kv_quant.yaml"),
         load_yaml(CONFIGS / "tasks.yaml", TaskCatalog),
@@ -90,3 +90,7 @@ def test_kv_quant_offline_plan_has_one_diff_and_no_warning() -> None:
     assert candidate.diffs == [FieldDiff(field="KvCacheQuantization", reference=None, variant="f16")]
     assert candidate.warnings == []
     assert plan.warnings == []
+    assert [(entry.variant.id, entry.slots, entry.warnings) for entry in plan.variants] == [
+        ("kv-q8", 4, []),
+        ("kv-f16", 4, []),
+    ]

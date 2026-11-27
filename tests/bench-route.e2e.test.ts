@@ -348,6 +348,7 @@ test('every whitelisted override changes the residency identity', async () => {
     [{}, { SpeculativeEnabled: !s.SpeculativeEnabled }],
     [{}, { SpeculativeDraftMax: s.SpeculativeDraftMax + 1 }],
     [{}, { HybridDraftTokens: s.HybridDraftTokens + 1 }],
+    [{}, { DraftMaxRows: s.DraftMaxRows + 1 }],
     [{ SpeculativeEnabled: true }, { SpeculativeEnabled: true, SpeculativeDynamic: !s.SpeculativeDynamic }],
     [{ SpeculativeEnabled: true }, { SpeculativeEnabled: true, SparseDraftHead: s.SparseDraftHead + 1024 }],
     [{}, { RamDiskCache: !s.RamDiskCache }],
