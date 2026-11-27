@@ -1,5 +1,6 @@
 # KV-cache precision on the dense 27B. Both variants use an 81920-token cache so that f16 fits in VRAM
-# with four concurrent samples.
+# with four concurrent samples. Four 32768-token answers can outgrow that cache; the engine then
+# evicts and reloads pages, and `plan` warns about it.
 # tool_mode is emulated: quick has tool tasks and this engine does not parse native tool calls.
 name: kv-quant-27b
 endpoint: siftkit-local

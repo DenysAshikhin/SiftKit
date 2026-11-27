@@ -1,4 +1,5 @@
-max_wall_minutes: 120
+max_wall_minutes: 300
 max_retries: 1
-request_timeout_seconds: 900
+# Covers a 32768-token answer at a shared decode rate plus a wait for cache.
+request_timeout_seconds: 1800
 allow_cloud: false

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from inspect_ai import Task
 from inspect_ai.model import ChatMessage, ChatMessageUser, Content, ContentImage, ContentText, ModelOutput
+from inspect_ai.solver import Generate, Solver, TaskState, solver
 from pydantic import JsonValue
 
 from local_evals.config import GenerationProfile
@@ -294,3 +295,29 @@ def test_a_missing_primary_metric_is_an_infrastructure_error_that_names_what_exi
         and "structured_scorer.absent" in sample.error
         and "structured_scorer" in sample.error
     )
+
+
+@solver
+def refused_request() -> Solver:
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        raise RuntimeError("model call refused")
+
+    return solve
+
+
+def structured_output_with_a_refused_request() -> Task:
+    """The structured task failing before any model output, as a request the engine rejects does."""
+    built = structured_output()
+    return Task(dataset=built.dataset, solver=refused_request(), scorer=built.scorer)
+
+
+def test_a_sample_that_failed_before_any_model_output_is_an_infrastructure_error(tmp_path: Path) -> None:
+    evaluator = InspectEvaluator()
+    refused = dataclasses.replace(
+        request(tmp_path / "log", ["{}"], limit=1),
+        factory="tests.test_inspect_evaluator:structured_output_with_a_refused_request",
+    )
+    sample = next(iter(evaluator.read_samples(evaluator.run(refused))))
+    assert sample.status == "infra_error" and sample.score is None
+    assert sample.finish_reason is None
+    assert sample.error is not None and "model call refused" in sample.error

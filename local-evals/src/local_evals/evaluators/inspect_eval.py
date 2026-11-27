@@ -234,6 +234,8 @@ def _normalize(
             f"available: {', '.join(sorted(metrics)) if metrics else 'none'}"
         )
     usage = sample.output.usage
+    # A sample that failed before any model output has no choice to read a stop reason from.
+    stop_reason = sample.output.choices[0].stop_reason if sample.output.choices else None
     limit_type = sample.limit.type if sample.limit is not None else None
     return EvaluatedSample(
         task=task,
@@ -247,8 +249,8 @@ def _normalize(
         status=classify_status(
             errored=sample.error is not None,
             timed_out=limit_type in ("time", "working"),
-            input_too_long=sample.output.stop_reason == "model_length",
-            output_truncated=sample.output.stop_reason == "max_tokens",
+            input_too_long=stop_reason == "model_length",
+            output_truncated=stop_reason == "max_tokens",
             score=score,
             override=override,
         ),
@@ -257,7 +259,7 @@ def _normalize(
         reasoning_tokens=usage.reasoning_tokens if usage is not None else None,
         total_seconds=sample.total_time,
         working_seconds=sample.working_time,
-        finish_reason=sample.output.stop_reason,
+        finish_reason=stop_reason,
         model_calls=sum(1 for event in sample.events if event.event == "model"),
         tool_calls=sum(1 for event in sample.events if event.event == "tool"),
         # Inspect does not expose per-sample HTTP retries.
