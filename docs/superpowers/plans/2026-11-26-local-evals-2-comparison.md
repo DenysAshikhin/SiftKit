@@ -29,7 +29,7 @@ Each task gives the goal, the files, the decisions already made (names, signatur
 | Name | Where | Used here for |
 |---|---|---|
 | `BenchClient`, `Identity`, `ChatResponse` | `siftkit.py` | Overrides are added to its calls. |
-| `Evaluator`, `TaskRunRequest`, `RawLogRef`, `classify_status` | `evaluators/base.py` | Gains sample listing, metrics, content hashes, extra headers. |
+| `Evaluator`, `TaskRunRequest`, `RawLogRef`, `LiveModel`, `MockModel`, `classify_status` | `evaluators/base.py` | Gains sample listing, metrics, content hashes; `LiveModel` gains overrides. |
 | `InspectEvaluator` | `evaluators/inspect_eval.py` | Same. |
 | `EvaluatedSample`, `SampleRecord`, `MODEL_OUTCOMES` | `records.py` | `EvaluatedSample` gains `metrics` and `content_hash`; `SampleRecord` inherits them. |
 | `ResolvedManifest`, `Suite`, `SuiteTask`, `TaskSpec`, `TaskCatalog` | `config.py` | Replaced or extended as stated in Tasks 6 and 8. |
@@ -48,7 +48,7 @@ Each task gives the goal, the files, the decisions already made (names, signatur
 | `src/status-server/routes/bench.ts` (modify) | Reads the header, rejects unloadable variants with 400. |
 | `tests/model-request-context.test.ts`, `tests/bench-route.e2e.test.ts` (modify) | Tests. |
 | `local-evals/src/local_evals/siftkit.py` (modify) | Overrides on every call. |
-| `local-evals/src/local_evals/evaluators/base.py`, `inspect_eval.py` (modify) | `list_samples`, metrics, content hash, extra headers. |
+| `local-evals/src/local_evals/evaluators/base.py`, `inspect_eval.py` (modify) | `list_samples`, one task builder, metrics, content hash, variant overrides. |
 | `local-evals/src/local_evals/samples.py` (create) | Seeded stratified selection, frozen sample manifests. |
 | `local-evals/src/local_evals/config.py` (modify) | `Variant`, experiment file, one resolved manifest for both run kinds. |
 | `local-evals/src/local_evals/runner.py` (replace) | `run_manifest`: variants, units, repeats, resume. |
@@ -329,7 +329,7 @@ def overrides_headers(overrides: Overrides | None) -> dict[str, str]:
 class RequestedIdentity(_Wire):
     presetId: str
     overrides: dict[str, JsonValue]
-    settings: dict[str, JsonValue]
+    settings: RequestedSettings          # as built in plan 1: typed, other preset fields kept
 
 class BenchClient:
     def identity(self, model: str, overrides: Overrides | None = None) -> Identity: ...
@@ -340,7 +340,7 @@ class BenchClient:
 ```
 
 - `identity` sends overrides in the body (`{"model": ..., "overrides": {...}}`, the key omitted when empty); the other three send the header.
-- `FakeBench` gains `resident_overrides: dict[str, Any]` (default `{}`) and `unloadable: frozenset[str]` (default empty; override keys the fake rejects with 400, standing for a variant that cannot load).
+- `FakeBench` gains `resident_overrides: dict[str, JsonValue]` (default `{}`) and `unloadable: frozenset[str]` (default empty; override keys the fake rejects with 400, standing for a variant that cannot load).
   - Identity: `matches` is true when `resident == model` and the request's overrides equal `resident_overrides`. `requested.overrides` echoes the request; `requested.settings` is the base settings with the overrides merged in. `residency.keyHash` is `RESIDENCY` for no overrides, otherwise the first 16 hex digits of the SHA-256 of the sorted-key JSON of the overrides.
   - Chat: reads the header; a header key in `unloadable` answers 400 `{"error": "variant cannot be loaded"}`; otherwise it sets `resident_overrides` to the header's overrides (the fake "loads" the variant), increments `generation` when they changed, and returns the matching residency header.
 
@@ -359,7 +359,7 @@ def test_overrides_travel_in_the_header_for_chat_and_in_the_body_for_identity() 
     assert loaded.status_code == 200 and loaded.generation == 4
     assert identity.resident.matches is True
     assert identity.requested.overrides == variant
-    assert identity.requested.settings["NumCtx"] == 32768
+    assert identity.requested.settings.NumCtx == 32768
     assert identity.residency.keyHash == loaded.residency != RESIDENCY
     assert client.identity("preset-a").resident.matches is False
     sent = fake.requests[1]
@@ -379,9 +379,9 @@ Run: `pytest tests/test_siftkit.py -v` — expected before implementing: FAIL, `
 
 ---
 
-### Task 5: Metrics, content hashes and extra headers in the evaluator boundary
+### Task 5: Metrics, content hashes and variant overrides in the evaluator boundary
 
-**Goal:** A normalized sample carries every numeric score component, the hash of the content it was scored on, and a named primary metric; a run can attach request headers.
+**Goal:** A normalized sample carries every numeric score component, the hash of the content it was scored on, and a named primary metric; a live model reference names its variant, and the adapter sends it.
 
 **Files:**
 - Modify: `local-evals/src/local_evals/evaluators/base.py`
@@ -397,7 +397,14 @@ Run: `pytest tests/test_siftkit.py -v` — expected before implementing: FAIL, `
 class TaskRunRequest:
     ...                                   # plan 1 fields, unchanged
     primary_metric: str | None            # None: the first scorer's scalar value
-    extra_headers: Mapping[str, str]
+
+@dataclass(frozen=True)
+class LiveModel:
+    preset: str
+    endpoint: Endpoint
+    api_key: str | None
+    # Preset overrides naming the variant; empty for the saved preset.
+    overrides: Mapping[str, JsonValue]
 
 @dataclass(frozen=True)
 class RawLogRef:
@@ -422,8 +429,8 @@ def content_hash(input_text: str, target: Sequence[str], choices: Sequence[str])
 - Metric names: `<scorer>` for a scalar score, `<scorer>.<key>` for each numeric entry of a dict-valued score. Values go through the harness's own float conversion, so `C`/`I` become 1.0/0.0. Non-numeric entries are skipped.
 - `score` is `metrics[primary_metric]` when a primary metric is named, else the first scorer's scalar value. A named primary metric that is absent from a sample makes that sample `infra_error` with `error` naming the missing metric and listing the available ones.
 - Inspect input normalization for the hash: a string input is used as is; a message list becomes the JSON of `[[role, text], ...]`. Target is always a list of strings. Choices is the sample's choices or `[]`.
-- Headers: pass `extra_headers` through Inspect's generation config. Gate before coding: `python -c "from inspect_ai.model import GenerateConfig; print('extra_headers' in GenerateConfig.model_fields)"`. If it prints `False`, pass them as `model_args={"default_headers": ...}` merged over the request's model args instead. Either way the wire test below is the proof. If neither reaches the wire, stop and report: the spec's fallback (overrides in `extra_body`) needs a route change.
-- Plan 1 call sites and tests are updated for the new required fields: `primary_metric=None, extra_headers={}`.
+- A variant belongs to the model reference, not to the request: `TaskRunRequest` gets no header field. The Inspect adapter turns `request.model.overrides` into request headers with `overrides_headers` from `siftkit.py` (the one place that knows the header name) and passes them through Inspect's generation config (`extra_headers`); no overrides means no header. Gate before coding: `python -c "from inspect_ai.model import GenerateConfig; print('extra_headers' in GenerateConfig.model_fields)"`. If it prints `False`, pass them as `model_args={"default_headers": ...}` beside the API key instead. Either way the wire test below is the proof. If neither reaches the wire, stop and report: the spec's fallback (overrides in `extra_body`) needs a route change.
+- Plan 1 call sites and tests are updated for the new required fields: `primary_metric=None` on the request and `overrides={}` on every `LiveModel`.
 
 **Failing tests:**
 
@@ -456,14 +463,15 @@ Append to `tests/test_inspect_wire.py`:
 
 ```python
 def test_variant_overrides_reach_the_endpoint_as_a_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SIFTBENCH_BASE_URL", raising=False)
+    monkeypatch.delenv("SIFTBENCH_API_KEY", raising=False)
     with capture_server() as server:
-        monkeypatch.setenv("SIFTBENCH_BASE_URL", server.base_url)
-        monkeypatch.setenv("SIFTBENCH_API_KEY", "local")
+        endpoint = Endpoint(base_url=server.base_url, api_key_env=None)
         InspectEvaluator().run(TaskRunRequest(
-            task="local_evals/structured_output", task_args={}, model=LiveModel(preset="preset-a", endpoint=ENDPOINT, api_key=None),  # as built: a ModelRef, not a string
+            task="local_evals/structured_output", task_args={},
+            model=LiveModel(preset="preset-a", endpoint=endpoint, api_key=None, overrides={"NumCtx": 32768}),
             sample_ids=["so-001"], limit=None, generation=GENERATION, max_tokens=256, max_retries=1,
             timeout_seconds=60, log_dir=tmp_path / "log", primary_metric=None,
-            extra_headers={"x-siftkit-bench-overrides": '{"NumCtx":32768}'},
         ))
     assert server.chat_requests()[0].headers["x-siftkit-bench-overrides"] == '{"NumCtx":32768}'
 ```
@@ -472,18 +480,20 @@ Run: `pytest tests/test_inspect_evaluator.py tests/test_inspect_wire.py -v` — 
 
 **Acceptance:** the override header is observed on the wire; two runs of the same samples produce equal content hashes; record the header mechanism used (`extra_headers` or `default_headers`) in the README capability table.
 
+**As built after review.** Tasks 4-5: canonical JSON, digests, indented JSON and fixture reading live in `jsonio.py` (`canonical_json`, `digest_of`, `indented_json`, `read_jsonl_models`). `input_text` is public and rejects a non-text input part. A missing named primary metric is `infra_error` only after the limit statuses, through `classify_status`. A sample also records `score_metric`, the metric its score was read from.
+
 ---
 
 ### Task 6: Catalogue fields and sample listing
 
-**Goal:** The catalogue says how to build each task and which metric is primary; an evaluator can list a task's samples without calling a model.
+**Goal:** The catalogue says how to build each task and which metric is primary; the adapter builds every task one way; an evaluator can list a task's samples without calling a model.
 
 **Files:**
 - Modify: `local-evals/src/local_evals/config.py` (`TaskSpec`)
 - Modify: `local-evals/src/local_evals/evaluators/base.py`, `inspect_eval.py`
-- Modify: `local-evals/src/local_evals/tasks/inspect_bindings.py`
-- Modify: `local-evals/configs/tasks.yaml`
-- Test: `local-evals/tests/test_inspect_evaluator.py`, `local-evals/tests/test_config.py`
+- Modify: `local-evals/src/local_evals/runner.py` (the one `TaskRunRequest` call site)
+- Modify: `local-evals/configs/tasks.yaml`, `local-evals/README.md` (where catalogue entries are described)
+- Test: `local-evals/tests/test_inspect_evaluator.py`, `local-evals/tests/test_config.py`, `local-evals/tests/test_runner.py`
 
 **Decisions:**
 
@@ -491,8 +501,8 @@ Run: `pytest tests/test_inspect_evaluator.py tests/test_inspect_wire.py -v` — 
 class TaskSpec(Strict):
     id: str
     evaluator: Literal["inspect"]
-    # "module:function" of the task factory in the evaluator's package; null for tasks in this package.
-    factory: str | None
+    # "module:function" of the task factory. Every task, upstream or in this package, is built by importing it.
+    factory: str
     sandbox: bool
     judge: bool
     # Needs native or emulated tool calling.
@@ -511,6 +521,12 @@ class TaskSpec(Strict):
 
 # base.py
 @dataclass(frozen=True)
+class TaskRunRequest:
+    task: str
+    factory: str                          # from the catalogue entry
+    ...                                   # the other fields, unchanged
+
+@dataclass(frozen=True)
 class SampleInfo:
     sample_id: str
     content_hash: str
@@ -518,48 +534,47 @@ class SampleInfo:
 
 class Evaluator(Protocol):
     name: str
-    def list_samples(self, task: str, task_args: Mapping[str, JsonValue], factory: str | None,
+    def list_samples(self, task: str, task_args: Mapping[str, JsonValue], factory: str,
                      stratify_by: str | None) -> list[SampleInfo]: ...
     def run(self, request: TaskRunRequest) -> RawLogRef: ...
     def read_samples(self, log: RawLogRef) -> Iterator[EvaluatedSample]: ...
 ```
 
-- `inspect_bindings.LOCAL_TASKS` is an explicit mapping from local task id to its `@task` function; `local_evals/structured_output` is its first entry. The adapter's local-task branch becomes a lookup in it; an unknown `local_evals/...` id is still an `EvaluatorError`.
-- `list_samples` builds the task (local: from `LOCAL_TASKS`; upstream: imports `factory` and calls it with `task_args`), reads its dataset, and returns one `SampleInfo` per sample with the same `content_hash` function `read_samples` uses. A missing `factory` for an upstream task, an import failure, or a dataset that cannot be loaded is an `EvaluatorError` naming the task. A sample without an id is an `EvaluatorError`: an unstable id cannot be frozen.
-- `stratum` is `str(sample.metadata[stratify_by])`, or `None` when `stratify_by` is null. A sample lacking the key is an `EvaluatorError`.
-- `configs/tasks.yaml`: the two plan-1 entries gain `factory` (`inspect_evals.gsm8k:gsm8k` and `null`), `tools: false`, `gated: false`, `primary_metric: null`, `report_metrics: []`, `stratify_by: null`. Confirm the gsm8k import path: `python -c "from inspect_evals.gsm8k import gsm8k"`.
+- **As built, replacing the earlier `LOCAL_TASKS` design:** there is one way to build a task. The adapter imports the factory's module, takes the function, calls it with `**task_args` and requires an Inspect `Task`. Both `run` and `list_samples` use that one builder. Plan 1's two paths go away completely: the registry-name path for upstream tasks (`tasks="inspect_evals/..."` with `task_args=` handed to Inspect) and the hardcoded `local_evals/structured_output` branch (`_resolve_task`, `LOCAL_PREFIX`, the adapter's imports of `structured_output` and `DEFAULT_FIXTURE`). `run` always passes the built `Task` and no `task_args` to Inspect. There is no id-to-function mapping in Python: the catalogue is the only place that names factories.
+- Build failures are an `EvaluatorError` naming the task id and the factory: a factory string that is not `module:function`, a module that does not import, a missing or non-callable attribute, a result that is not a `Task`, and anything the factory call raises (it is third-party code that may load a dataset, so that one call is wrapped broadly and the cause is chained).
+- `list_samples` builds the task, reads its dataset, and returns one `SampleInfo` per sample using the same `content_hash`, `input_text` and target normalization `read_samples` uses (make the target helper take the target value, so both callers share it). A sample without an id is an `EvaluatorError`: an unstable id cannot be frozen.
+- `stratum` is `str(sample.metadata[stratify_by])`, or `None` when `stratify_by` is null. A sample lacking the key is an `EvaluatorError` naming the key.
+- The runner's `TaskRunRequest` takes `factory` and `primary_metric` from the catalogue entry it already looks up (`catalog.get(...)`); the hardcoded `primary_metric=None` goes.
+- `configs/tasks.yaml`: the two plan-1 entries gain `factory` (`inspect_evals.gsm8k:gsm8k` and `local_evals.tasks.inspect_bindings:structured_output`; both import paths are confirmed), `tools: false`, `gated: false`, `primary_metric: null`, `report_metrics: []`, `stratify_by: null`.
 
-**Failing test** (append to `tests/test_inspect_evaluator.py`):
+**Failing tests:**
+
+`tests/test_inspect_evaluator.py` (the `request` helper gains the structured task's factory):
 
 ```python
+FACTORY = "local_evals.tasks.inspect_bindings:structured_output"
+
+
 def test_list_samples_matches_what_a_run_scores_and_calls_no_model(tmp_path: Path) -> None:
     evaluator = InspectEvaluator()
-    listed = evaluator.list_samples(TASK, {}, None, None)
+    listed = evaluator.list_samples(TASK, {}, FACTORY, None)
     assert [info.sample_id for info in listed] == [case.id for case in CASES]
     assert all(info.stratum is None for info in listed)
 
     scored = {sample.sample_id: sample.content_hash
               for sample in evaluator.read_samples(evaluator.run(request(tmp_path / "log", ["{}"] * 6, limit=None)))}
     assert {info.sample_id: info.content_hash for info in listed} == scored
-
-
-def test_list_samples_errors_name_the_task() -> None:
-    evaluator = InspectEvaluator()
-    with pytest.raises(EvaluatorError, match="no_such_task"):
-        evaluator.list_samples("local_evals/no_such_task", {}, None, None)
-    with pytest.raises(EvaluatorError, match="inspect_evals/upstream"):
-        evaluator.list_samples("inspect_evals/upstream", {}, None, None)
-    with pytest.raises(EvaluatorError, match="not.a.module"):
-        evaluator.list_samples("inspect_evals/upstream", {}, "not.a.module:task", None)
-    with pytest.raises(EvaluatorError, match="difficulty"):
-        evaluator.list_samples(TASK, {}, None, "difficulty")
 ```
 
-Add to `tests/test_config.py`: the shipped catalogue loads with the new fields, and a catalogue entry missing `factory` is a `ConfigError`.
+One further test, every case an `EvaluatorError` whose message names the task id: a factory without a colon; `not.a.module:task` (message also names `not.a.module`); `local_evals.tasks.inspect_bindings:absent`; `builtins:dict` (the result is not a `Task`); the structured factory called with an unknown task argument; `stratify_by="difficulty"` on the structured task (message names `difficulty`); and `run` with an unbuildable factory raises the same error as `list_samples`. The existing unknown-local-task assertion is replaced by these.
 
-Run: `pytest tests/test_inspect_evaluator.py tests/test_config.py -v`.
+`tests/test_config.py`: the shipped catalogue loads with the new fields, and a catalogue entry missing `factory` is a `ConfigError`.
 
-**Acceptance:** listed and scored content hashes are equal for the same samples; listing makes no model call (the mock model's outputs are untouched).
+`tests/test_runner.py`: the request the runner hands the evaluator carries the catalogue entry's `factory` and `primary_metric` (use a catalogue built in the test with a non-null `primary_metric`).
+
+Run: `pytest tests/test_inspect_evaluator.py tests/test_config.py tests/test_runner.py -v`.
+
+**Acceptance:** listed and scored content hashes are equal for the same samples; listing makes no model call; `_resolve_task`, `LOCAL_PREFIX` and the string `local_evals/structured_output` no longer appear in `evaluators/inspect_eval.py`.
 
 ---
 
@@ -590,7 +605,7 @@ class SampleManifest(Strict):
     population: int
     samples: list[FrozenSample]
 
-    def digest(self) -> str: ...             # SHA-256 of the canonical JSON
+    def digest(self) -> str: ...             # digest_of (jsonio.py) over the dumped model
     def ids(self) -> list[str]: ...
 
 def select_samples(population: Sequence[SampleInfo], count: int, seed: int) -> list[SampleInfo]: ...
@@ -602,7 +617,7 @@ def verify(manifest: SampleManifest, scored: Mapping[str, str]) -> list[str]:
 ```
 
 Selection algorithm, stated so two implementations agree:
-1. Order key of a sample: `sha256(f"{seed}:{sample_id}")` as hex. It depends on nothing but the seed and the id, so reordering the population changes nothing.
+1. Order key of a sample: `digest_of([seed, sample_id])` from `jsonio.py` (the one place that hashes). It depends on nothing but the seed and the id, so reordering the population changes nothing.
 2. `count >= len(population)` selects everything.
 3. Without strata (every `stratum` is `None`): take the `count` smallest order keys.
 4. With strata: quota for stratum `s` is `count * size(s) / len(population)`. Give each stratum the floor of its quota, then give the remaining seats one at a time to the largest fractional parts, ties broken by stratum name. Then, while `count >= number of strata` and some stratum has zero seats, move one seat to it from the stratum that currently has the most seats (ties by name). Within a stratum take the smallest order keys.
@@ -675,6 +690,8 @@ Run: `pytest tests/test_samples.py -v` — expected before implementing: `Module
 
 **Acceptance:** the four parametrized allocations pass exactly; a manifest file contains no prompt text.
 
+**As built after review.** Task 7: `select_samples` clamps the count instead of branching for take-all; `load_manifest` has one error path.
+
 ---
 
 ### Task 8: One manifest for suite runs and experiments
@@ -682,13 +699,16 @@ Run: `pytest tests/test_samples.py -v` — expected before implementing: `Module
 **Goal:** A suite run is an experiment with one variant. Replace the suite-only manifest; do not keep both.
 
 **Files:**
-- Modify: `local-evals/src/local_evals/config.py`
+- Modify: `local-evals/src/local_evals/config.py` (file schemas: `Variant`, `SuiteTask`, `Suite`, `ExperimentFile`; `ResolvedManifest` and `resolve_manifest` leave it)
+- Create: `local-evals/src/local_evals/manifest.py` (`ResolvedManifest`, `resolve_manifest`, `resolve_experiment`)
 - Modify: `local-evals/src/local_evals/runstore.py`
-- Modify: `local-evals/tests/test_config.py`, `tests/test_runstore.py`
+- Modify: `local-evals/src/local_evals/runner.py`, `local-evals/src/local_evals/cli.py` (call sites only, see below)
+- Test: `local-evals/tests/test_config.py`, `local-evals/tests/test_manifest.py` (new), `local-evals/tests/test_runstore.py`; other tests only where an import or a call site moved
 
 **Decisions:**
 
 ```python
+# config.py
 VARIANT_ID = r"^[a-z0-9][a-z0-9._-]*$"
 
 class Variant(Strict):
@@ -705,7 +725,7 @@ class SuiteTask(Strict):
     # Labels this entry when a suite lists one task more than once.
     name: str | None = None
     limit: int | None = None
-    # Path under manifests/ of the frozen sample manifest. Exclusive with `limit`.
+    # Path under the manifests directory of the frozen sample manifest. Exclusive with `limit`.
     sample_manifest: str | None = None
     max_tokens: int
     task_args: dict[str, JsonValue] = {}
@@ -728,6 +748,7 @@ class ExperimentFile(Strict):
     # The single field this experiment means to vary; null for a deployment comparison.
     changed_field: str | None
 
+# manifest.py
 class ResolvedManifest(Strict):
     kind: Literal["suite", "experiment"]
     name: str
@@ -741,7 +762,8 @@ class ResolvedManifest(Strict):
     repeats: int
     changed_field: str | None
     provenance: dict[str, ModelProvenance | None]      # by preset id
-    sample_manifests: dict[str, str]                   # task key -> manifest digest; only tasks that have one
+    # Task key -> the frozen sample manifest itself; only tasks that have one.
+    sample_manifests: dict[str, SampleManifest]
 
     def digest(self) -> str: ...
     def protocol_digest(self) -> str:
@@ -753,164 +775,315 @@ def resolve_manifest(config_dir: Path, manifests_dir: Path, *, endpoint: str, mo
 def resolve_experiment(config_dir: Path, manifests_dir: Path, path: Path) -> ResolvedManifest: ...
 ```
 
+- **As built, differing from the first draft of this task:**
+  - `ResolvedManifest` and the resolvers live in the new `manifest.py`, because they need `SampleManifest` from `samples.py`, which itself imports `config.py`. `config.py` keeps only what is read from config files. Importers are updated; nothing is re-exported from `config.py`.
+  - The resolved manifest embeds the frozen sample manifests (ids and content hashes), not just their digests. The planned ids therefore travel in `manifest.resolved.json`, both digests cover them, and nobody loads a sample manifest a second time: later tasks take no separate `sample_manifests` argument and write no `samples.manifest.json`.
+  - `RunStore` reads its manifest back with `manifest()` (not `load_manifest`, which is the sample-manifest reader in `samples.py`), and asks `has_unit(...)` for one unit instead of listing completed units, so a file name never has to be decoded back into a task key.
+- Both digests use `digest_of` from `jsonio.py`. `protocol_digest` covers generation, suite, repeats and sample manifests; it excludes endpoint, variants, provenance, limits, name, kind, reference and changed field.
 - `resolve_manifest` yields `kind="suite"`, `name=<suite>`, one variant `Variant(id=<model>, preset=<model>)`, `reference=<model>`, `repeats=1`, `changed_field=None`. A preset id that does not match `VARIANT_ID` is a `ConfigError` telling the user to run it through an experiment file with an explicit variant id.
-- Both resolvers load every `sample_manifest` named by the suite, check its `task` and `task_args` against the suite entry (a mismatch is a `ConfigError` naming both), and store its digest. A named manifest file that does not exist is a `ConfigError` that says to run `local-evals freeze`.
-- A suite entry with both `limit` and `sample_manifest` is a `ConfigError`. An experiment (`kind="experiment"`) whose suite has an entry without `sample_manifest` is a `ConfigError`: a comparison needs frozen samples.
-- `protocol_digest` excludes endpoint, variants, provenance, limits and name.
-- `RunStore.create` is unchanged in signature and writes the new manifest. `RunStatus` gains `"paused_manual_swap"`.
-- New `RunStore` members:
+- Both resolvers load every `sample_manifest` named by the suite with `samples.load_manifest`, check its `task` and `task_args` against the suite entry (a mismatch is a `ConfigError` naming both), and embed it. A named manifest file that does not exist is a `ConfigError` that says to run `local-evals freeze`; any other `SampleManifestError` becomes a `ConfigError` with its message.
+- A suite entry with both `limit` and `sample_manifest` is a `ConfigError`. An experiment whose suite has an entry without `sample_manifest` is a `ConfigError`: a comparison needs frozen samples.
+- Every validation failure of an experiment file (variant count, duplicate ids, bad id, reference not among the variants, repeats out of range) is a `ConfigError` naming the offending value. Put each rule in the model that owns the field, so loading the file through `load_yaml` reports it.
+- `RunStatus` gains `"paused_manual_swap"`. `RunStore.create` keeps its signature and writes the new manifest.
+- `RunStore` members:
 
 ```python
-    def load_manifest(self) -> ResolvedManifest: ...                       # from manifest.resolved.json
-    def unit_path(self, variant: str, task_key: str, repeat: int) -> Path: ...   # units/<variant>/<key>.r<n>.jsonl
+    def manifest(self) -> ResolvedManifest: ...                            # from manifest.resolved.json
+    def unit_path(self, variant: str, task_key: str, repeat: int) -> Path: ...   # units/<variant>/<file key>.r<n>.jsonl
     def write_unit(self, variant: str, task_key: str, repeat: int, records: Sequence[dict[str, JsonValue]]) -> None: ...
-    def completed_units(self) -> set[tuple[str, str, int]]: ...
+    def has_unit(self, variant: str, task_key: str, repeat: int) -> bool: ...
     def rebuild_samples(self) -> None: ...                                 # samples.jsonl := all unit files, atomically
     def variant_dir(self, variant: str) -> Path: ...                       # variants/<variant>/
-    def raw_dir(self, variant: str, evaluator: str, task_key: str, repeat: int) -> Path: ...
+    def raw_dir(self, variant: str, evaluator: str, task_key: str, repeat: int) -> Path: ...   # .../<file key>/r<n>
 ```
 
-- A unit file is written whole with the atomic write, so a unit either exists completely or not at all. `samples.jsonl` is derived from unit files and is never appended to.
-- `raw_dir` gains the repeat (`.../<key>/r<n>`); the plan-1 three-argument form is removed and its call sites updated.
+- One private function in `runstore.py` turns a task key into a file-name part (today's `/` to `__`); `raw_dir` and `unit_path` both use it.
+- A unit file is written whole with the atomic write, so a unit either exists completely or not at all. `samples.jsonl` is derived from the unit files (sorted by path) and nothing appends to it once the runner is rewritten in Task 9.
+- `raw_dir` gains the repeat; the three-argument form is removed and its call sites updated.
+- Call sites, kept mechanical because Task 9 replaces the runner and Tasks 13 and 16 the CLI output: `runner.py` and `cli.py` read the reference variant (`manifest.variant(manifest.reference)`), its preset and that preset's provenance wherever they read `manifest.model` or `manifest.provenance` today; the runner passes repeat `1` to `raw_dir` and keeps appending to `samples.jsonl` until Task 9. The CLI gains a global `--manifests-dir` option beside `--config-dir` (default `manifests`) and passes it to the resolver; `report` reads the manifest with `store.manifest()`. No output shape changes in this task.
 
-**Failing test:** in `tests/test_config.py`, replace the plan-1 manifest assertions with these scenarios (write each as a test):
+**Failing tests:**
 
-1. `resolve_manifest(..., model="exl3-3-8-27b-5bpw", suite="smoke", ...)` has `kind == "suite"`, one variant whose id and preset are the model, `reference` equal to it, `repeats == 1`, `sample_manifests == {}`, and provenance for that preset with `nominal_bpw == 5.0`.
+`tests/test_config.py` keeps the file-schema tests and gains: a suite with duplicate task keys, and a suite entry with both `limit` and `sample_manifest`, are `ConfigError`s naming the entry.
+
+`tests/test_manifest.py` (the plan-1 manifest assertions move here from `tests/test_config.py`), one test per scenario:
+
+1. `resolve_manifest(..., model="exl3-3-8-27b-5bpw", suite="smoke", ...)` has `kind == "suite"`, one variant whose id and preset are the model, `reference` equal to it, `repeats == 1`, `sample_manifests == {}`, and provenance for that preset with `nominal_bpw == 5.0`; a preset without a provenance entry resolves with `None` for it; a preset id `Bad Id` is a `ConfigError` mentioning an experiment file.
 2. Two resolutions with different generation profiles have different `protocol_digest()`; two resolutions that differ only in `model` have equal `protocol_digest()` and different `digest()`.
-3. An experiment file in `tmp_path` with two variants over a suite whose only entry names a manifest written by `write_manifest` resolves with `kind == "experiment"`, both variants, and `sample_manifests == {<key>: <digest>}`.
-4. Each of these is a `ConfigError` naming the offending value: reference not among variants; duplicate variant ids; one variant; variant id `Bad Id`; `repeats: 0`; suite entry with `limit` and `sample_manifest`; experiment over a suite entry without a manifest; manifest file missing (message contains `freeze`); manifest `task_args` differing from the suite entry; duplicate task keys in a suite.
+3. An experiment file in `tmp_path` with two variants over a suite (also in `tmp_path`) whose only entry names a manifest written by `write_manifest` resolves with `kind == "experiment"`, both variants, and `sample_manifests == {<key>: <that manifest>}`; rewriting the manifest file with one changed content hash changes both `digest()` and `protocol_digest()`.
+4. Each of these is a `ConfigError` naming the offending value: reference not among variants; duplicate variant ids; one variant; variant id `Bad Id`; `repeats: 0`; experiment over a suite entry without a manifest; manifest file missing (message contains `freeze`); manifest `task_args` differing from the suite entry; manifest `task` differing from the suite entry.
 
-In `tests/test_runstore.py` add: `write_unit` then `completed_units()` and `rebuild_samples()` produce exactly the unit's rows; writing the same unit twice leaves one copy; a `.tmp` file left in `units/` is ignored; `load_manifest()` round-trips the manifest.
+`tests/test_runstore.py` adds: `write_unit` then `has_unit` and `rebuild_samples()` produce exactly the unit's rows, and a unit that was not written is not there; writing the same unit twice leaves one copy; a `.tmp` file left in `units/` is ignored; `manifest()` round-trips the manifest; `raw_dir` separates repeats.
 
-Run: `pytest tests/test_config.py tests/test_runstore.py -v`.
+Run: `pytest tests/test_config.py tests/test_manifest.py tests/test_runstore.py -v`, then the whole suite.
 
-**Acceptance:** no code path refers to `ResolvedManifest.model` or `.provenance` as a single value; `grep -rn "manifest\.model\b" src` prints nothing.
+**Acceptance:** no code path refers to `ResolvedManifest.model` or `.provenance` as a single value (`grep -rn "manifest\.model\b" src` prints nothing); `config.py` does not import `samples.py`; the whole suite is green, including the CLI mock round trip.
+
+**As built after review.** Task 8: one private assembler serves both resolvers. `ResolvedManifest` also has `reference_variant`, `run_order()`, `planned_samples()` and `planned_pairs()`. JSONL lines are canonical JSON. An empty suite entry `name` and a reference variant with `swap: manual` are rejected.
 
 ---
 
-### Task 9: The runner, rewritten around variants and units
+### Task 9a: Run records, issues and environment, shaped for variants
+
+**Goal:** Everything the variant runner writes has a shape before the runner is rewritten: a record's repeat is run context, an issue names its variant, and the environment is split into the host (once per run) and what served one variant.
+
+**Files:**
+- Modify: `local-evals/src/local_evals/records.py`, `local-evals/src/local_evals/environment.py`, `local-evals/src/local_evals/siftkit.py` (`RequestedSettings`), `local-evals/src/local_evals/runstore.py`
+- Modify (call sites only): `local-evals/src/local_evals/evaluators/inspect_eval.py`, `local-evals/src/local_evals/runner.py`, `local-evals/src/local_evals/report.py`, `local-evals/src/local_evals/cli.py`
+- Test: `local-evals/tests/test_environment.py`, `local-evals/tests/test_classify.py`, `local-evals/tests/test_runstore.py`, `local-evals/tests/test_report.py`, `local-evals/tests/test_runner.py`
+
+**Decisions:**
+
+```python
+# records.py
+class EvaluatedSample(BaseModel):
+    ...                                   # as built, minus `repeat`
+
+class SampleRecord(EvaluatedSample):
+    ...                                   # as built
+    repeat: int                           # run context, set by the runner: 1..repeats
+
+IssueCategory = Literal["skipped", "unavailable", "infra_error"]
+
+class RunIssue(BaseModel):                # one errors.jsonl row; replaces TaskIssue
+    variant: str
+    task: str | None                      # the task key; None when the issue concerns the whole variant
+    category: IssueCategory
+    detail: str
+
+# runstore.py
+VariantStatus = Literal["awaiting_manual_swap", "ready", "infeasible", "completed"]
+
+class VariantState(BaseModel):            # variants/<id>/state.json
+    status: VariantStatus
+    detail: str | None
+
+class RunStore:
+    def write_variant_state(self, variant: str, state: VariantState) -> None: ...
+    def variant_state(self, variant: str) -> VariantState | None: ...     # None when the file does not exist
+
+# environment.py
+class Environment(Strict):                # environment.json: the host, once per run
+    started_at_utc: str
+    os: str
+    cpu: str | None
+    python: str
+    gpu: Gpu | None
+    packages: dict[str, str | None]
+    siftkit: GitState | None
+    unavailable: dict[str, str]
+    scrubbed_env: list[str]
+    mocked: bool
+
+class ModelFile(Strict):
+    name: str
+    size: int
+    modified_utc: str
+    # Only for .json files up to HASHED_FILE_LIMIT_BYTES; weight files are listed, never read.
+    sha256: str | None
+
+class VariantEnvironment(Strict):         # variants/<id>/environment.json: what served one variant
+    identity: Identity | None
+    tabbyapi: GitState | None
+    exllamav3_version: str | None
+    model_files: list[ModelFile] | None
+    unavailable: dict[str, str]
+
+HASHED_FILE_LIMIT_BYTES = 1024 * 1024
+
+def collect_host(repo_root: Path, started_at: datetime, *, scrubbed_env: list[str], mocked: bool) -> Environment: ...
+def collect_variant(identity: Identity | None) -> VariantEnvironment: ...
+def model_files(model_path: Path) -> list[ModelFile] | Unavailable: ...
+```
+
+- `repeat` is no longer something an evaluator reports (it ran one repeat and cannot know which); the adapter stops setting it and `to_record` takes it. The plan-1 runner passes `1` until Task 9b.
+- `TaskIssue` and `TaskIssueCategory` are renamed everywhere (`RunIssue`, `IssueCategory`); no alias stays. The plan-1 runner writes the reference variant's id on every issue. The report's section for work that produced no samples shows the variant beside the task.
+- `collect_environment` is replaced by `collect_host` and `collect_variant`; the fields move as shown and each `unavailable` map holds only its own probes. `collect_variant(None)` (a mock run) has every field `None` and an empty `unavailable`, as plan 1 does for a mock run today.
+- `model_files` lists the top-level files of the directory, sorted by name, with size and modification time; it hashes only `.json` files no larger than the limit. A missing directory is `Unavailable` with a reason, recorded under `unavailable["model_files"]`. The directory is `identity.requested.settings.ModelPath`; `RequestedSettings` gains `ModelPath: str | None = None`, and an identity without it is also recorded as unavailable with a reason. Hashing file bytes uses `hashlib` here: it is a file hash, not a digest of a JSON value.
+- The plan-1 runner writes `environment.json` (host) and `variants/<reference id>/environment.json`; `report.py` and `cli.py` read both. `render_markdown` takes the host environment and the reference variant's environment as two arguments. Nothing else about the report changes in this task.
+- The runner catches `EvaluatorError` only around an evaluator call. Since Task 6 a task's dataset is loaded when the task is built, inside the adapter's own error handling, so the plan-1 `ValueError`/`OSError` clauses have nothing left to catch; anything else an evaluator raises is a defect and must surface.
+
+**Failing tests:**
+
+- `tests/test_environment.py`: `model_files` on a `tmp_path` directory holding `config.json` and a sparse 3 MiB `model.safetensors` lists both with sizes, hashes only `config.json`, and returns `Unavailable` for a missing directory; `collect_variant` for an identity whose `ModelPath` is that directory carries the files, and for an identity without `ModelPath` records the reason under `unavailable["model_files"]`; `collect_host` holds no identity and `collect_variant(None)` is all `None`.
+- `tests/test_classify.py`: a `SampleRecord` carries `repeat`; an `EvaluatedSample` has no such field.
+- `tests/test_runstore.py`: a variant state round-trips; a variant without one reads as `None`.
+- `tests/test_report.py`: an issue row with a variant and no task renders under its variant.
+- `tests/test_runner.py`: the mock run writes both environment files and the reference variant's id on its issue rows.
+
+Run the whole suite.
+
+**Acceptance:** `grep -rn "TaskIssue\|collect_environment" src tests` prints nothing; the CLI mock round trip passes.
+
+**As built after review.** Task 9a: `SampleStatus` has seven values (`unavailable` and `skipped` are issue categories only). Records also carry `task_key`, the suite entry they belong to. The report lists the uncaptured facts of both environments. `RunStore` owns every run file through typed methods (`state`, `manifest`, `samples`, `environment`, `issues`, `variant_state`, `variant_environment`).
+
+---
+
+### Task 9b: The runner, rewritten around variants and units
 
 **Goal:** `run_manifest` replaces `run_suite`. It evaluates one variant completely before the next, verifies what is loaded before and after, and writes each `(variant, task, repeat)` unit atomically.
 
 **Files:**
 - Replace: `local-evals/src/local_evals/runner.py`
+- Modify: `local-evals/src/local_evals/cli.py` (the `run_suite` call site)
 - Create: `local-evals/tests/scripted_evaluator.py`
 - Replace: `local-evals/tests/test_runner.py`
+- Modify: `local-evals/tests/test_samples.py` (its own stub evaluator is replaced by the shared one)
 
 **Decisions:**
 
 ```python
 @dataclass(frozen=True)
-class LiveTarget:
+class LiveTarget:                        # as built
     client: BenchClient
-    api_key: str | None                  # as built in plan 1: no test-only fields; tests stub the Evaluator
+    api_key: str | None
 
 @dataclass(frozen=True)
-class MockTarget:
-    # Mock-model arguments per variant id; a variant without an entry uses the mock model's default output.
-    model_args: Mapping[str, Mapping[str, object]]
+class MockTarget:                        # as built: one set of mock-model arguments for every variant
+    evaluator_args: Mapping[str, object]
 
 def run_manifest(manifest: ResolvedManifest, catalog: TaskCatalog, evaluators: Mapping[str, Evaluator], target: Target,
-                 runs_root: Path, repo_root: Path, now: datetime, *, sample_manifests: Mapping[str, SampleManifest],
-                 resume: RunStore | None = None) -> RunStore: ...
+                 runs_root: Path, repo_root: Path, now: datetime) -> RunStore: ...
 ```
 
-Order of work:
-1. Scrub cloud keys, assert the model string is local, check every suite task is catalogued.
-2. Variants run in this order: the reference, then the others in manifest order.
-3. Per variant, *prepare*: a one-token warm chat carrying the variant's overrides, then `identity(preset, overrides)`, which must report `matches`. The identity is written to `variants/<id>/environment.json` together with the Tabby commit, the ExLlamaV3 version and the model directory fingerprint derived from it (plan 1's `collect_environment` splits into `collect_host()` for `environment.json` and `collect_variant(identity)`).
-   - `environment.model_fingerprint(model_path: Path) -> dict[str, JsonValue] | None`: for the directory named by the identity's `ModelPath`, the sorted list of file names with sizes and modification times, plus the SHA-256 of each `.json` file no larger than 1 MiB. Weight files are listed, never read. A missing directory gives `None`.
-4. The run directory is created after the reference variant prepared successfully. If that prepare fails, raise `RunError` and create nothing. On creation the frozen sample manifests in use are written to `samples.manifest.json` (task key to manifest), so the planned ids travel with the run.
-5. A non-reference variant whose warm chat answers an HTTP error, or whose identity does not match, is *infeasible*: write `variants/<id>/state.json` `{"status": "infeasible", "detail": ...}`, append one `errors.jsonl` row with category `unavailable`, and go on to the next variant. It is never scored as zero.
-6. A `swap: manual` variant: before preparing it, if `variants/<id>/state.json` does not say `ready`, write `{"status": "awaiting_manual_swap"}`, finish the run as `paused_manual_swap` and return. Resuming (Task 10) confirms the backend changed.
-7. Per task, per repeat `r` in `1..repeats`: skip if the unit is already complete. Otherwise read the runtime generation, run the evaluator, read its samples, read the generation again, verify content hashes against the frozen manifest, write the unit, rebuild `samples.jsonl`.
-   - The request's `sample_ids` are the frozen manifest's ids when the entry has one, else `None` with the entry's `limit`.
-   - The seed for repeat `r` is `generation.seed + r - 1` (or `None` when the profile has no seed). It is recorded on every record; `repeat` on the record is `r`.
-   - `extra_headers` is `overrides_headers(variant.overrides)`. `model_args` gains `emulate_tools: True` when `variant.tool_mode == "emulated"`.
-   - `primary_metric` comes from the catalogue entry.
-   - A task with `tools: true` and a variant in `native` mode is run as is; nothing is skipped here. `doctor` already reported whether native tools work.
-   - Content-hash drift (`samples.verify` returns ids): the unit is not written; one `errors.jsonl` row with category `infra_error` names the ids; the run continues.
-   - An evaluator failure: as plan 1, one `errors.jsonl` row, the run continues, the unit is not written.
-   - Wall-clock cap, sandbox without Docker: as plan 1 (`skipped`, `unavailable`).
-8. After a variant's last unit, `identity` again. If `matches` is false, append an `errors.jsonl` row with category `infra_error` and detail `variant <id> was no longer resident after its last sample`; the records stay, already carrying the generation numbers that show where it changed.
-9. `variants/<id>/state.json` ends as `completed`. The run finishes `completed`, `aborted_wall_cap` or `paused_manual_swap`.
+There is no `resume` parameter and no `sample_manifests` argument: the frozen samples are in the manifest (Task 8), and Task 10 adds resuming.
 
-`tests/scripted_evaluator.py` — a test double implementing the `Evaluator` protocol without Inspect:
+Order of work:
+1. Scrub cloud keys; check every suite task is catalogued.
+2. Variants run in this order: the reference, then the others in manifest order.
+3. Per variant, *prepare*. Live target: a one-token warm chat carrying the variant's overrides, then `identity(preset, overrides)`, which must report `matches`. Mock target: no identity. The result is written to `variants/<id>/environment.json` with `collect_variant`.
+4. The run directory is created after the reference variant prepared successfully. If that prepare fails, raise `RunError` and create nothing. `environment.json` is written once with `collect_host`.
+5. A non-reference variant whose warm chat answers an HTTP error, or whose identity does not match, is *infeasible*: its variant state is `infeasible` with the detail, one issue row with category `unavailable` and no task names it, and the run goes on to the next variant. It is never scored as zero.
+6. A `swap: manual` variant: before preparing it, if its variant state is not `ready`, write `awaiting_manual_swap`, finish the run as `paused_manual_swap` and return. Resuming (Task 10) confirms the backend changed.
+7. Per suite entry, per repeat `r` in `1..repeats`: skip if `store.has_unit(...)`. Otherwise read the runtime generation, run the evaluator, read its samples, read the generation again, verify content hashes against the frozen manifest, write the unit, rebuild `samples.jsonl`.
+   - The request's `sample_ids` are the frozen manifest's ids when the entry has one (`limit=None`), else `None` with the entry's `limit`.
+   - The request's generation profile for repeat `r` carries seed `generation.seed + r - 1` (or `None` when the profile has no seed). The record carries that seed and `repeat = r`.
+   - The request's model is `LiveModel(variant.preset, manifest.endpoint, target.api_key, overrides=variant.overrides)` or the mock model; `factory` and `primary_metric` come from the catalogue entry; the log directory is `store.raw_dir(variant.id, evaluator.name, entry.key, r)`.
+   - Records carry `variant_id = variant.id`, `experiment_id = manifest.name` for an experiment and `None` for a suite run, and the residency hash of the identity the variant was prepared with.
+   - `Variant.tool_mode` is not acted on in this task: emulated tools are wired in Task 11, where a task with tools exists to prove it on the wire.
+   - Content-hash drift (`samples.verify` returns ids): the unit is not written; one issue row with category `infra_error` names the ids; the run continues.
+   - An `EvaluatorError`: one issue row with category `infra_error`, the unit is not written, the run continues.
+   - Wall-clock cap and sandbox without Docker: as plan 1 (`skipped`, `unavailable`), checked before each unit; a capped run finishes `aborted_wall_cap`.
+8. After a variant's last unit, `identity` again. If `matches` is false, append an issue row with category `infra_error` and detail `variant <id> was no longer resident after its last sample`; the records stay, already carrying the generation numbers that show where it changed.
+9. The variant state ends as `completed`. The run finishes `completed`, `aborted_wall_cap` or `paused_manual_swap`.
+
+Keep the functions small and named for what they do (prepare a variant, run one unit); do not pass callbacks between them.
+
+`tests/scripted_evaluator.py` is the one evaluator test double; `tests/test_samples.py` and `tests/test_runner.py` both use it and their own stubs go.
 
 ```python
 @dataclass
 class ScriptedEvaluator:
-    """Returns scripted outcomes per (variant header, task, sample id); can fail on chosen calls."""
+    """Implements the Evaluator protocol without Inspect: scripted outcomes, chosen failures."""
     name: str = "scripted"
-    # Maps (overrides-header value or "", sample id) to a score in [0, 1] or a SampleStatus for operational outcomes.
+    # (canonical JSON of the request model's overrides, "{}" for none or for the mock model; sample id)
+    # -> a score in [0, 1], or a SampleStatus for an operational outcome. Unscripted samples score 1.0.
     outcomes: dict[tuple[str, str], float | SampleStatus] = field(default_factory=lambda: {})
-    population: dict[str, list[SampleInfo]] = field(default_factory=lambda: {})
+    population: dict[str, list[SampleInfo]] = field(default_factory=lambda: {})   # by task id
     fail_on_call: set[int] = field(default_factory=lambda: set())     # 1-based call numbers that raise EvaluatorError
     interrupt_on_call: int | None = None                              # raises KeyboardInterrupt
     calls: list[TaskRunRequest] = field(default_factory=lambda: [])
     drift: set[str] = field(default_factory=lambda: set())            # sample ids scored with a changed content hash
 ```
 
-`run` writes a JSON file of the request's results into `log_dir`; `read_samples` reads it back. A sample with no scripted outcome scores 1.0. The catalogue used by runner tests marks its tasks `evaluator: inspect` and the tests pass `{"inspect": ScriptedEvaluator()}`, so no catalogue change is needed.
+`run` writes a JSON file of the request's results into `log_dir`; `read_samples` reads it back; `list_samples` returns `population[task]`. The catalogue used by runner tests marks its tasks `evaluator: inspect` and the tests pass `{"inspect": ScriptedEvaluator()}`.
 
-**Failing test:** `tests/test_runner.py`, one test per scenario. Shared setup: a suite with two tasks (`t1`, `t2`) each with a frozen manifest of four ids (`a`..`d`) built in `tmp_path`; a manifest with reference variant `ref` and candidate `cand` with overrides `{"NumCtx": 32768}`; `FakeBench`; `ScriptedEvaluator`.
+**Failing test:** `tests/test_runner.py`, one test per scenario. Shared setup: a suite with two entries (`t1`, `t2`) each with a frozen manifest of four ids (`a`..`d`) built in `tmp_path`; an experiment manifest with reference variant `ref` and candidate `cand` with overrides `{"NumCtx": 32768}`; `FakeBench`; `ScriptedEvaluator`.
 
-1. **Two variants, units and order.** `ref` runs both tasks before `cand` starts (assert on `evaluator.calls` order and on each call's `extra_headers`). Unit files exist for all four units. `samples.jsonl` has 16 rows; every row has `variant_id`, `repeat == 1`, `seed == 42`, a 64-character `content_hash`, and `residency_hash` differing between the two variants. `variants/ref/environment.json` holds an identity with `overrides == {}` and `variants/cand/environment.json` one with `overrides == {"NumCtx": 32768}`. State is `completed`.
-2. **Repeats.** `repeats=3` gives three calls per unit with seeds 42, 43, 44 and three unit files per task; records carry `repeat` 1..3.
-3. **Emulated tools.** A variant with `tool_mode="emulated"` passes `emulate_tools=True` in `model_args`; a native variant does not pass the key.
-4. **Reference cannot load.** `FakeBench(chat_status=502)`: `RunError`, `runs_root` is empty.
-5. **Candidate cannot load.** `FakeBench(unloadable=frozenset({"NumCtx"}))`: the run completes; `variants/cand/state.json` is `infeasible`; `samples.jsonl` has only `ref` rows; `errors.jsonl` has one `unavailable` row naming `cand`.
-6. **Evaluator failure.** `fail_on_call={2}`: the second unit is absent, one `infra_error` row, the remaining units exist, state `completed`.
-7. **Content drift.** `drift={"b"}` on one task: that unit is absent and the `errors.jsonl` row names `b`.
-8. **Reload mid-variant.** A `FakeBench` whose `generation` is bumped by the test between the unit's two identity reads (subclass the scripted evaluator's `run` to bump it): the unit's records have `generation_start != generation_end`.
-9. **Manual swap.** A second variant with `swap="manual"`: the run returns with state `paused_manual_swap`, `ref` complete, `variants/<id>/state.json` `awaiting_manual_swap`, no calls made for it.
-10. **Model fingerprint.** `model_fingerprint` on a `tmp_path` directory holding `config.json` and a 3 MiB `model.safetensors`: both are listed with sizes; only `config.json` has a hash; a missing directory returns `None`.
-11. **Mock target.** `MockTarget({})` with the real `InspectEvaluator` and the structured task over a frozen manifest of its six ids: six rows, `environment.json` `mocked: true`, and `variants/<id>/environment.json` has `identity: null`.
+1. **Two variants, units and order.** `ref` runs both entries before `cand` starts (assert on `evaluator.calls` order and on each call's `model.overrides`). Unit files exist for all four units. `samples.jsonl` has 16 rows; every row has `variant_id`, `experiment_id` equal to the manifest name, `repeat == 1`, `seed == 42`, a 64-character `content_hash`, and `residency_hash` differing between the two variants. `variants/ref/environment.json` holds an identity with `overrides == {}` and `variants/cand/environment.json` one with `overrides == {"NumCtx": 32768}`. Both variant states are `completed`; the run state is `completed`.
+2. **Repeats.** `repeats=3` gives three calls per unit with seeds 42, 43, 44 on the request's generation profile, three unit files per entry and three separate raw directories; records carry `repeat` 1..3.
+3. **Reference cannot load.** `FakeBench(chat_status=502)`: `RunError`, `runs_root` is empty.
+4. **Candidate cannot load.** `FakeBench(unloadable=frozenset({"NumCtx"}))`: the run completes; the candidate's variant state is `infeasible`; `samples.jsonl` has only `ref` rows; `errors.jsonl` has one `unavailable` row with `variant == "cand"` and no task.
+5. **Evaluator failure.** `fail_on_call={2}`: the second unit is absent, one `infra_error` row naming its variant and task key, the remaining units exist, state `completed`.
+6. **Content drift.** `drift={"b"}` on one entry: that unit is absent and the issue row names `b`.
+7. **Reload mid-unit.** A `ScriptedEvaluator` subclass whose `run` bumps the fake's `generation`: the unit's records have `generation_start != generation_end`.
+8. **No longer resident after the last unit.** The same kind of subclass changes the fake's resident overrides during the variant's last call: one `infra_error` row with the detail from step 8, and the records stay.
+9. **Manual swap.** A second variant with `swap="manual"`: the run returns with state `paused_manual_swap`, `ref` complete, the manual variant's state `awaiting_manual_swap`, no calls made for it.
+10. **Wall-clock cap.** Limits with a cap of zero minutes: no unit is written, every unit has a `skipped` row, state `aborted_wall_cap`.
+11. **Sandbox without Docker.** A catalogue entry with `sandbox: true` while `shutil.which` finds no `docker`: an `unavailable` row for that entry, the other entry runs.
+12. **Suite run with a limit.** A suite manifest (one variant, no frozen samples, `limit: 2`): the request carries `limit == 2` and `sample_ids is None`; records have `experiment_id is None`.
+13. **Mock target.** `MockTarget` with the real `InspectEvaluator` and the structured task over a frozen manifest of its six ids: six rows, `environment.json` `mocked: true`, and the variant's environment has `identity: null`.
+14. **Catalogue fields reach the request.** A catalogue entry with a non-null `primary_metric`: the request carries its `factory` and `primary_metric`.
 
 Run: `pytest tests/test_runner.py -v` — expected before implementing: `ImportError: cannot import name 'run_manifest'`.
 
-**Acceptance:** `run_suite` no longer exists (`grep -rn "run_suite" src tests` prints nothing); a unit file is either complete or absent in every scenario.
+**Acceptance:** `run_suite` no longer exists (`grep -rn "run_suite" src tests` prints nothing); a unit file is either complete or absent in every scenario; the CLI mock round trip passes through `run_manifest`.
+
+**As built after review.** Task 9b: past the wall-clock cap a later variant is not prepared (one variant-level `skipped` row), and a variant the cap cut short gets no `completed` state.
 
 ---
 
 ### Task 10: Resume
 
-**Goal:** An interrupted or paused run continues in place, redoing only incomplete units, and only when nothing about it changed.
+**Goal:** An interrupted, capped or paused run continues in place, redoing only incomplete units, and only when nothing about it changed.
 
 **Files:**
-- Modify: `local-evals/src/local_evals/runner.py`
-- Test: `local-evals/tests/test_resume.py`
+- Modify: `local-evals/src/local_evals/runner.py`, `local-evals/src/local_evals/runstore.py`, `local-evals/src/local_evals/environment.py` (`VariantEnvironment` only)
+- Modify: `local-evals/src/local_evals/cli.py` only where it reads `state.json`
+- Test: `local-evals/tests/test_resume.py` (new), `local-evals/tests/test_runstore.py`
 
 **Decisions:**
 
 ```python
+# runstore.py
+RunStatus = Literal["running", "completed", "aborted_wall_cap", "paused_manual_swap"]   # "failed" was never written; it goes
+
+class RunState(Strict):                   # state.json
+    status: RunStatus
+    manifest_digest: str
+    started_at_utc: str
+    finished_at_utc: str | None
+
+class RunStore:
+    def state(self) -> RunState: ...                     # RunStoreError when the file does not validate
+    def reopen(self) -> None: ...                        # status back to "running", finished_at_utc None
+    def set_aside_raw(self, variant: str, evaluator: str, task_key: str, repeat: int) -> None:
+        """Moves a unit's earlier evaluator logs to r<n>.interrupted-<k>, k the first free number; no-op when there are none."""
+
+# environment.py
+class VariantEnvironment(Strict):
+    ...
+    def backend(self) -> tuple[EngineIdentity | None, GitState | None, str | None]:
+        """What identifies the backend build: the engine block of the identity, the Tabby commit, the ExLlamaV3 version."""
+
+# runner.py
 def resume_run(store: RunStore, catalog: TaskCatalog, evaluators: Mapping[str, Evaluator], target: Target,
-               repo_root: Path, *, current: ResolvedManifest, sample_manifests: Mapping[str, SampleManifest]) -> RunStore: ...
+               *, current: ResolvedManifest) -> RunStore: ...
 ```
 
-- `current` is the manifest resolved again from today's config files. Resume is refused with `RunError` when `current.digest()` differs from the digest in `state.json`; the message names the first top-level manifest field that differs. Sample manifests are part of the digest, so a re-frozen manifest is refused by the same check.
-- A run whose state is `completed` is returned unchanged.
-- Completed units are skipped. An incomplete unit is rerun whole; its earlier evaluator logs are first moved to `raw/<variant>/<evaluator>/<key>/r<n>.interrupted-<k>/` and kept.
-- A variant in state `infeasible` is not retried.
-- A variant `awaiting_manual_swap`: prepare it; require that its engine fingerprint (interpreter path, working directory, entrypoint, environment, Tabby commit, ExLlamaV3 version) differs from the reference variant's recorded one. If it is identical, raise `RunError("The backend is unchanged since the reference variant ran; change it, then resume.")`. Otherwise mark it `ready` and continue.
-- Before continuing a variant that already has completed units, prepare it again and require the same residency hash those units recorded; a different hash is a `RunError`, since the remaining samples would run on a different model than the earlier ones.
+- `state.json` is read and written only through `RunState`; `create`, `finish` and the CLI use it. No code reads it as a bare dict.
+- `current` is the manifest resolved again from today's config files. Resume is refused with `RunError` when `current.digest()` differs from the stored `manifest_digest`; the message names the first top-level manifest field whose value differs between `store.manifest()` and `current`. The frozen sample manifests are inside the manifest, so a re-frozen manifest is refused by the same check and the message names `sample_manifests`.
+- A run whose state is `completed` is returned unchanged, with no model request. Any other state is resumable: the state becomes `running`, a new wall-clock deadline starts, and the run ends in one of the usual final states.
+- One loop serves a fresh run and a resumed one. `run_manifest` creates the store and then hands over to the same variant loop `resume_run` uses; there is no second copy of the per-variant logic. The difference is only what the loop finds on disk:
+  - A variant whose state is `completed` or `infeasible` is not prepared and not run.
+  - A unit that exists is skipped (as today). A unit that does not exist is run whole; before the evaluator is called, `set_aside_raw` moves any earlier logs of that unit aside and keeps them.
+  - A variant that was started before (it has a recorded `VariantEnvironment`) and is prepared again must come back with the residency hash that was recorded; a different hash is a `RunError`, since its remaining samples would run on a different model than the earlier ones. The recorded environment is kept, not overwritten.
+  - A `swap: manual` variant in state `awaiting_manual_swap`: prepare it and collect its environment; its `backend()` must differ from the reference variant's recorded `backend()`. If it is identical, raise `RunError("The backend is unchanged since the reference variant ran; change it, then resume.")`. Otherwise mark it `ready` and run it. A manual variant with no state yet pauses the run, exactly as in a fresh run.
+  - The reference variant is prepared first on resume too when it is not `completed`; if that fails it is a `RunError`, as in a fresh run.
+- The wall-clock-cap message is built in one place (it is spelled twice in runner.py today).
 - `errors.jsonl` rows from the earlier attempt are kept; rows for units that then complete are not removed.
 
 Resume works on `(variant, task, repeat)` units, not single samples, as the spec states.
 
-**Failing test:** `tests/test_resume.py`, one test per scenario, same setup as Task 9:
+**Failing test:** `tests/test_resume.py`, one test per scenario, with the same setup helpers as `tests/test_runner.py` (move what both need into a shared test module instead of copying it):
 
-1. **Interrupted mid-run.** `interrupt_on_call=3` raises `KeyboardInterrupt` out of `run_manifest`; state on disk is still `running`, two units exist. `resume_run` makes exactly two more evaluator calls (units 3 and 4), state `completed`, `samples.jsonl` has 16 rows and no `(variant_id, task, sample_id, repeat)` key twice.
-2. **Changed generation profile.** Resolving `current` with another profile: `RunError` naming `generation`; no evaluator call.
-3. **Re-frozen samples.** A manifest file rewritten with another seed: `RunError` naming `sample_manifests`.
-4. **Completed run.** No evaluator call, same store.
-5. **Manual swap, backend unchanged.** `RunError` with `unchanged`; **backend changed** (the fake's engine `environment` differs): the variant runs and the run completes.
-6. **Different residency on resume.** The fake's resident hash for `cand` differs from the recorded one: `RunError`.
-7. **Interrupted logs are kept.** After scenario 1, the directory `r1.interrupted-1` exists for the rerun unit when the first attempt had written anything there.
+1. **Interrupted mid-run.** `interrupt_on_call=3` raises `KeyboardInterrupt` out of `run_manifest`; state on disk is still `running`, two units exist. `resume_run` makes exactly two more evaluator calls (units 3 and 4), state `completed`, `samples.jsonl` has 16 rows and no `(variant_id, task, sample_id, repeat)` key twice. The two completed unit files are byte-identical and keep their modification times; the fake received no warm chat for a variant that was already `completed`.
+2. **Changed generation profile.** `current` with another profile: `RunError` naming `generation`; no evaluator call, state unchanged.
+3. **Re-frozen samples.** `current` with one sample manifest's content hash changed: `RunError` naming `sample_manifests`.
+4. **Completed run.** No evaluator call, no request to the fake, same store.
+5. **Capped run.** The first attempt runs with the runner's clock patched to jump past the deadline after the first unit (the limits themselves are part of the manifest and stay the same); it ends `aborted_wall_cap`. Resumed with the real clock: the skipped units run, state `completed`, and the earlier `skipped` rows are still in `errors.jsonl`.
+6. **Manual swap, backend unchanged.** `RunError` with `unchanged`; **backend changed** (the fake's engine `environment` differs): the variant is marked `ready`, runs, and the run completes.
+7. **Different residency on resume.** The fake reports another residency hash for a variant that already has units: `RunError`.
+8. **Interrupted logs are kept.** A unit whose raw directory already holds a file when it is rerun: that file is found under `r1.interrupted-1`, and a second interruption gives `r1.interrupted-2`.
+9. **Infeasible stays infeasible.** A candidate marked `infeasible` in the first attempt gets no request on resume.
 
-Run: `pytest tests/test_resume.py -v`.
+`tests/test_runstore.py`: `state()` round-trips and a `state.json` with an unknown status is a `RunStoreError`; `reopen` and `set_aside_raw` behave as described.
 
-**Acceptance:** scenario 1's duplicate check passes; nothing under `units/` is ever rewritten for a completed unit (compare file modification times before and after resume).
+Run: `pytest tests/test_resume.py tests/test_runstore.py -v`, then the whole suite.
+
+**Acceptance:** scenario 1's duplicate and modification-time checks pass; `grep -rn '"failed"' src` prints nothing; runner.py has one variant loop.
+
+**As built after review.** Task 10: a resume refused with `RunError` restores the run state it found; `variant_environment` returns None when nothing was recorded.
 
 ---
 
@@ -923,7 +1096,8 @@ Run: `pytest tests/test_resume.py -v`.
 - Create: `local-evals/src/local_evals/tasks/tools.py`
 - Modify: `local-evals/src/local_evals/tasks/inspect_bindings.py`
 - Modify: `local-evals/configs/tasks.yaml`
-- Test: `local-evals/tests/test_tools_task.py`, `tests/test_inspect_evaluator.py`
+- Modify: `local-evals/src/local_evals/evaluators/base.py` (`LiveModel.emulate_tools`), `evaluators/inspect_eval.py`, `runner.py` (emulated tool calling, moved here from Task 9b)
+- Test: `local-evals/tests/test_tools_task.py`, `tests/test_inspect_evaluator.py`, `tests/test_inspect_wire.py`, `tests/test_runner.py`
 
 **Decisions:**
 
@@ -966,7 +1140,6 @@ class ToolScore:
     correct: float           # 1.0 only when calls and answer are both right
     calls_correct: float
     answer_correct: float
-    status: SampleStatus     # "correct" or "incorrect"
     explanation: str
 
 def load_tool_cases(path: Path) -> list[ToolCase]: ...
@@ -997,13 +1170,19 @@ Scoring rules:
 {"id":"tool-012","category":"no_tool","prompt":"In one sentence, what does the abbreviation SKU stand for?","tools":["check_inventory","lookup_order"],"expected_calls":[],"ordered":false,"answer_contains":["stock keeping unit"]}
 ```
 
-Inspect binding, `local_evals/mock_tools` in `LOCAL_TASKS`:
+Inspect binding, a `mock_tools` task function in `tasks/inspect_bindings.py`:
 - one `Sample` per case, `id=case.id`, `metadata={"case": ..., "category": case.category}`;
 - solver: the case's tools made available per sample, then generation with the tool loop; the task sets a message limit of 12 so a looping model ends as a limit, not a hang;
 - each Inspect tool is a thin wrapper over the plain function; `ToolFailure` surfaces as a tool error the model sees;
-- scorer `mock_tools_scorer` collects `ObservedCall`s from the assistant messages and tool results in the transcript, calls `score_tool_case`, and returns a dict-valued score `{"correct": ..., "calls_correct": ..., "answer_correct": ...}` with `metadata={"status": ...}`.
+- scorer `mock_tools_scorer` collects `ObservedCall`s from the assistant messages and tool results in the transcript, calls `score_tool_case`, and returns a dict-valued score `{"correct": ..., "calls_correct": ..., "answer_correct": ...}`. It claims no status: right and wrong come from the primary metric, and the adapter accepts a scorer's status only for `invalid_format` and `truncated`.
 
-Catalogue entry: `id: local_evals/mock_tools`, `factory: null`, `tools: true`, `primary_metric: mock_tools_scorer.correct`, `report_metrics: [mock_tools_scorer.calls_correct, mock_tools_scorer.answer_correct]`, `stratify_by: category`, `dataset: null`, `gated: false`, `sandbox: false`, `judge: false`.
+Emulated tool calling (as built, moved here from Task 9b because this is the first task with tools):
+- `LiveModel` gains `emulate_tools: bool`. The Inspect adapter passes the provider's `emulate_tools` model argument only when it is true (the pinned release's OpenAI-compatible provider accepts it).
+- The runner sets it from `variant.tool_mode == "emulated"`. A task with `tools: true` and a native variant runs as is; `doctor` already reported whether native tools work.
+- Proof on the wire (`tests/test_inspect_wire.py`, capture server, the mock-tool task's `tool-001`): a native model reference sends a `tools` field in the request body; an emulated one sends no `tools` field and the tool descriptions appear in the messages instead.
+- `tests/test_runner.py`: a variant with `tool_mode: emulated` produces requests whose model has `emulate_tools` true; a native variant false.
+
+Catalogue entry: `id: local_evals/mock_tools`, `factory: local_evals.tasks.inspect_bindings:mock_tools`, `tools: true`, `primary_metric: mock_tools_scorer.correct`, `report_metrics: [mock_tools_scorer.calls_correct, mock_tools_scorer.answer_correct]`, `stratify_by: category`, `dataset: null`, `gated: false`, `sandbox: false`, `judge: false`.
 
 **Failing test:** `tests/test_tools_task.py`:
 
@@ -1014,7 +1193,9 @@ In `tests/test_inspect_evaluator.py`, the dict-valued score test deferred from T
 
 Run: `pytest tests/test_tools_task.py tests/test_inspect_evaluator.py -v`.
 
-**Acceptance:** all scorer rows pass; `list_samples("local_evals/mock_tools", {}, None, "category")` returns twelve samples in five strata; `tasks/tools.py` does not import `inspect_ai`.
+**Acceptance:** all scorer rows pass; `list_samples("local_evals/mock_tools", {}, "local_evals.tasks.inspect_bindings:mock_tools", "category")` returns twelve samples in five strata; `tasks/tools.py` does not import `inspect_ai`.
+
+**As built after review.** Task 11: `ToolCase` has a required `answer_forbids` list of patterns (the fixture's `tool-009` carries the stock-count one) in place of the scorer's special case, and validates its tool names. The fixture constants are `STRUCTURED_FIXTURE` and `TOOLS_FIXTURE`.
 
 ---
 
@@ -1107,6 +1288,8 @@ REQUEST_LEVEL_FIELDS = frozenset({
 
 class Estimates(Strict): ...                       # the five pairs above, each validated low <= high
 
+# As built: the plan is printed as JSON and written to plan.json, so its parts are frozen pydantic
+# models (Strict), not dataclasses. Read `@dataclass(frozen=True)` below as `class X(Strict)`.
 @dataclass(frozen=True)
 class FieldDiff:
     field: str
@@ -1135,11 +1318,13 @@ class ExperimentPlan:
     datasets: Sequence[str]; warnings: Sequence[str]
 
 def diff_settings(reference: Mapping[str, JsonValue], variant: Mapping[str, JsonValue]) -> list[FieldDiff]: ...
-def build_plan(manifest: ResolvedManifest, catalog: TaskCatalog, sample_manifests: Mapping[str, SampleManifest],
-               estimates: Estimates, *, resolved_settings: Mapping[str, Mapping[str, JsonValue]] | None,
+def build_plan(manifest: ResolvedManifest, catalog: TaskCatalog, estimates: Estimates, *,
+               resolved_settings: Mapping[str, Mapping[str, JsonValue]] | None,
+               unloadable: Mapping[str, str],
                calibration: Sequence[SampleRecord] | None, calibration_run: str | None) -> ExperimentPlan: ...
 ```
 
+- As built: the frozen samples come from `manifest.sample_manifests`; there is no separate argument. `resolved_settings` is keyed by variant id and holds each variant's `identity.requested.settings`; `unloadable` maps a variant id to the message of an identity request that failed (empty offline). The 10th and 90th percentiles use `nearest_rank` from `stats.py` (Task 14, done first).
 - Offline (`resolved_settings=None`): diffs are computed from what the experiment file declares — `preset`, each override key, `tool_mode`, `swap` — and `resolved` is false. A differing `preset` produces the single diff `preset`, with a warning that the full difference is only known with `--resolve`.
 - With `--resolve` the CLI calls `identity` for each variant (identity never loads a model) and passes `requested.settings`; diffs are over all settings keys except `REQUEST_LEVEL_FIELDS`, plus `tool_mode`.
 - Warnings:
@@ -1147,7 +1332,7 @@ def build_plan(manifest: ResolvedManifest, catalog: TaskCatalog, sample_manifest
   - more than one diff: `variant <id> differs from the reference in <n> fields: <names>`;
   - `changed_field` set and the diff set is not exactly that field: `declared changed_field <f>, actual differences: <names>`;
   - a `swap: manual` variant: `variant <id> needs a manual backend change; the run pauses before it`;
-  - any task with `tools: true` and a variant in emulated mode: `variant <id> uses emulated tool calling; compare it only with another emulated variant`;
+  - any task with `tools: true` and variants that do not share one tool mode, once on the plan: `variants differ in tool_mode (<id>: <mode>, ...); results of tasks that need tools are not comparable between them`;
   - a variant whose identity request failed with 400 under `--resolve`: `variant <id> cannot be loaded: <message>`.
 - `model_swaps` is the number of variants (each is loaded once) and `requests` is `variants × repeats × Σ samples`, `None` when any task has no frozen manifest and no limit.
 - Time range, assumed: per sample `low = prompt_low / prefill_high + max_tokens × fraction_low / decode_high`, `high = prompt_high / prefill_low + max_tokens × fraction_high / decode_low`; total adds `model_swaps × swap_seconds`. Measured: for a task that has records in the calibration run, low and high are that task's 10th and 90th percentile `total_seconds` per sample; tasks without records fall back to the assumption and the basis string says `mixed`.
@@ -1158,7 +1343,7 @@ def build_plan(manifest: ResolvedManifest, catalog: TaskCatalog, sample_manifest
 1. `diff_settings` ignores every `REQUEST_LEVEL_FIELDS` key and reports `KvCacheQuantization` and `NumCtx` when those differ, sorted by field name.
 2. Offline plan for reference `{NumCtx: 32768}` and candidate `{NumCtx: 32768, KvCacheQuantization: "f16"}`: the candidate's diffs are exactly `[KvCacheQuantization]`, no warning, `resolved` false.
 3. `changed_field: KvCacheQuantization` with a candidate that also changes `NcpuMoe`: both warnings above are present and name `NcpuMoe`.
-4. An identical variant, a manual variant and an emulated variant on a suite with a tools task each produce their warning.
+4. An identical variant and a manual variant each produce their warning; variants of mixed tool modes on a suite with a tools task produce the one plan warning, and all-emulated variants none.
 5. With `Estimates` of `prompt [1000, 1000]`, `prefill [1000, 1000]`, `decode [10, 10]`, `output_fraction [0.5, 1.0]`, `swap [60, 60]`, one task of 4 samples at `max_tokens 100`, two variants, one repeat: `requests == 8`, `seconds_low == 8 × (1 + 5) + 120 == 168`, `seconds_high == 8 × (1 + 10) + 120 == 208`, basis `assumed (configs/estimates.yaml)`.
 6. With calibration records for that task whose `total_seconds` are all 2.0: low and high are both `8 × 2 + 120 == 136` and the basis names the run.
 7. `Estimates` with a low above its high is a `ConfigError`.
@@ -1166,6 +1351,8 @@ def build_plan(manifest: ResolvedManifest, catalog: TaskCatalog, sample_manifest
 Run: `pytest tests/test_planning.py -v`.
 
 **Acceptance:** `build_plan` performs no IO; the arithmetic cases match exactly.
+
+**As built after review.** Task 13: `Bounds` validates itself; the time range is None unless every entry's sample count is known; calibration matches on `task_key`.
 
 ---
 
@@ -1193,6 +1380,9 @@ def wilson_interval(successes: int, total: int) -> Interval | None:
 
 def paired_bootstrap(cluster_deltas: Sequence[float], *, seed: int, resamples: int = 10_000) -> Interval | None:
     """95% percentile interval of the mean paired difference, resampling whole clusters. None for no clusters."""
+
+def nearest_rank(ordered: Sequence[float], quantile: float) -> float:
+    """The nearest-rank percentile of an ascending sequence: index ceil(q * n) - 1, clamped. Used by the bootstrap and by planning."""
 ```
 
 - `mcnemar_exact`: `p = min(1, 2 × Σ_{k=0}^{min(w,l)} C(w+l, k) × 0.5^(w+l))`, computed with integers (`math.comb`) and one final division.
@@ -1261,9 +1451,9 @@ class VariantData:
     variant: Variant
     manifest: ResolvedManifest
     records: Sequence[SampleRecord]
-    identity: Mapping[str, JsonValue] | None
-    state: str                                  # completed | infeasible | ...
-    planned: Mapping[str, Sequence[str]]        # task key -> frozen sample ids, from samples.manifest.json
+    environment: VariantEnvironment | None      # as built: variants/<id>/environment.json
+    state: VariantState | None                  # as built: variants/<id>/state.json
+    planned: Mapping[str, Sequence[str]]        # task key -> frozen sample ids, from manifest.sample_manifests
 
 @dataclass(frozen=True)
 class SideSummary:
@@ -1288,11 +1478,12 @@ def compare_variants(reference: VariantData, candidate: VariantData, *, metric: 
 def render_comparison(reference: VariantData, candidate: VariantData, rows: Sequence[TaskComparison]) -> str: ...
 ```
 
+- As built: a comparison row is one suite entry, identified by its task key. Records are grouped by `record.task_key` (a suite may list one task several times, and sample ids may repeat across those entries); `TaskComparison.task` holds the key and `planned` is keyed by it. `load_variant` reads the run through `RunStore` (`manifest()`, `variant_state`, `variant_environment`, `read_jsonl`).
 - `load_variant`: a bare run id is accepted only when the run has one variant; otherwise the error lists the run's variant ids.
 - `check_compatible` raises one `CompareError` listing all of:
   - different `protocol_digest()`, naming which of generation, suite, repeats or sample manifests differs;
-  - a task present on both sides whose records differ in `evaluator`, `task_version` or `scorer`;
-  - a sample id present on both sides with different `content_hash`;
+  - a task key present on both sides whose records differ in `task`, `evaluator`, `task_version` or `scorer`;
+  - a sample id present on both sides of one task key with different `content_hash`;
   - the same run and the same variant on both sides.
   It does not require the two sides to be in the same run.
 - Metric: `metric=None` uses each record's `score` (the task's primary metric); a named metric reads `record.metrics[metric]` and applies to tasks that have it, skipping the rest.
@@ -1318,6 +1509,8 @@ Run: `pytest tests/test_compare.py -v`.
 
 **Acceptance:** the worked example's numbers match exactly; every rejection is raised before any statistic is computed.
 
+**As built after review.** Task 15: there is no `seed` parameter (the constant `BOOTSTRAP_SEED`). `VariantData.planned` holds pair counts from `ResolvedManifest.planned_pairs`. `check_compatible` also compares `score_metric`. `TaskComparison.metric` is None when neither side has a record.
+
 ---
 
 ### Task 16: Multi-variant report and CLI
@@ -1325,46 +1518,65 @@ Run: `pytest tests/test_compare.py -v`.
 **Goal:** Wire the new capabilities into commands: `freeze`, `plan`, `run --experiment`, `resume`, `compare`; make `report` handle several variants.
 
 **Files:**
-- Modify: `local-evals/src/local_evals/report.py`
-- Modify: `local-evals/src/local_evals/cli.py`
-- Modify: `local-evals/tests/test_report.py`, `tests/test_cli.py`
+- Create: `local-evals/src/local_evals/formatting.py`
+- Modify: `local-evals/src/local_evals/report.py`, `local-evals/src/local_evals/cli.py`, `local-evals/src/local_evals/compare.py` (imports only), `local-evals/src/local_evals/records.py` (`STATUS_ORDER`)
+- Modify: `local-evals/README.md` (the command list)
+- Test: `local-evals/tests/test_report.py`, `local-evals/tests/test_cli.py`, `local-evals/tests/test_formatting.py` (new)
 
 **Decisions:**
 
 ```
-local-evals freeze   --suite <name> [--task <key>] [--count N] [--seed N] [--allow-dataset-download]
+local-evals freeze   --suite <name> --seed N [--task <key>] [--count N] [--force] [--allow-dataset-download]
 local-evals plan     --experiment <file> [--resolve] [--calibrate-from <run-id>]
 local-evals run      (--suite <name> --model <preset> | --experiment <file>) [--generation <name>] [--dry-run] [--mock] [--allow-dataset-download]
-local-evals resume   --run-id <id>
+local-evals resume   --run-id <id> [--experiment <file>] [--mock]
 local-evals compare  --reference <run[:variant]> --candidate <run[:variant]> [--metric <name>]
-local-evals compare  --run-id <id>                 # the run's reference against each other variant
+local-evals compare  --run-id <id> [--metric <name>]     # the run's reference against each other variant
 local-evals report   --run-id <id> --format markdown|csv
 ```
 
-- Global `--manifests-dir` (default `manifests`) joins `--config-dir` and `--runs-dir`.
-- `freeze` writes the manifest file for each suite entry that names one (or the one `--task`); it refuses to overwrite an existing manifest unless `--force`, because re-freezing invalidates earlier runs for comparison. Without `--allow-dataset-download` the offline variables are set as in plan 1.
-- `plan` never loads a model. Without `--resolve` it contacts nothing. `run --dry-run` prints the same plan.
-- `run --experiment` builds the plan with resolved settings first, prints its warnings to stderr, writes `plan.json`, then runs. Warnings do not stop a run; a variant that cannot be loaded is reported infeasible by the runner.
-- `resume` re-resolves the manifest from the run's recorded kind: the experiment file path or the suite/model/generation names are stored in `state.json` under `source` when the run starts.
-- `report`: `summary.json` holds one summary list per variant; `report.md` has one section per variant (plan 1's table and identity lines), then, for a run with more than one variant, the comparison of each variant against the reference (Task 15's rendering) or its incompatibility/infeasibility reason; `report.csv` gains a leading `variant` column.
-- Reports show variant ids, preset ids and settings; absolute paths inside identity (`ModelPath`, interpreter, working directory) are reduced to their last path segment in `report.md` and `compare` output. The full values stay in `variants/<id>/environment.json`.
-- Exit codes as plan 1: 0, 1 (doctor), 2 (configuration, endpoint, run, compare errors).
-- `report.write_run_report(store)` owns report writing; the CLI calls it after `run` and `resume`.
+As built, differing from the first draft of this task:
+- No `plan.json` is written into a run. A plan is derived from the manifest and the catalogue, both of which the run already records, and `plan` prints it at any time.
+- `resume` stores nothing extra: a suite run is re-resolved from the names in its stored manifest (endpoint name, reference preset, suite name, generation name); an experiment run needs `--experiment <file>` again, and omitting it is a configuration error that says so. A different file is refused by the digest check in `resume_run`.
+- `freeze` takes `--seed` as a required argument; `--count` omitted freezes the whole population.
 
-**Failing test:** in `tests/test_cli.py` (mock target, structured and mock-tool tasks, experiment files written into `tmp_path`):
+Shared presentation helpers:
+- `formatting.py` holds `percent`, `identity_lines` (both moved from `report.py`) and `display_value`. `STATUS_ORDER` moves to `records.py`, beside `SampleStatus`. `report.py` and `compare.py` import from there; `compare.py` no longer imports `report.py`, so `report.py` can import `compare.py`.
+- `display_value(value: JsonValue) -> str`: a string that is an absolute path (Windows or POSIX) is shown as its last segment; anything else as its compact JSON. Reports and comparisons show variant ids, preset ids and each variant's overrides through it. The full values stay in `variants/<id>/environment.json` and the manifest.
 
-1. `freeze --suite <tmp suite>` writes the manifest; a second call exits 2 with `already frozen`; `--force` rewrites it.
-2. `plan --experiment <file> --json` prints variants, diffs and a time range, writes nothing under the runs directory, and makes no HTTP request (endpoint is the dead port from plan 1's test; the command still exits 0).
-3. `run --experiment <file> --mock --json` then `report --run-id` : the report has a section per variant, a comparison table, and `MOCKED RUN` once at the top.
+Commands:
+- `freeze` loads the suite file (not a resolved manifest: the sample manifests do not exist yet) and the catalogue, and for each suite entry that names a `sample_manifest` (or the one `--task`) calls `samples.freeze` and writes the file under the manifests directory. It refuses to overwrite an existing manifest unless `--force` (exit 2, message contains `already frozen`), because re-freezing invalidates earlier runs for comparison. An entry without `sample_manifest` named by `--task` is a configuration error. Dataset access follows `run`: without `--allow-dataset-download` a dataset-backed entry is refused and the offline variables are set.
+- `plan` never loads a model. Without `--resolve` it contacts nothing. With `--resolve` it calls `identity` for each variant and passes `requested.settings` to `build_plan`; a variant whose identity request fails is reported through `unloadable` with the error's message. `--calibrate-from` reads that run's records with `RunStore.samples()`. Text output lists, per variant, its diffs and warnings, then the tasks, the request count and the time range with its basis; `--json` prints the `ExperimentPlan`.
+- `run --dry-run` prints the same plan (offline) for either form of `run` and contacts nothing. `cli.planned_work` is removed.
+- `run --experiment`: for a live target the plan is built with resolved settings first and its warnings go to stderr; for `--mock` the offline plan's warnings do. Warnings do not stop a run; a variant that cannot be loaded is reported infeasible by the runner.
+- `run --suite --model` works as before through the same code path (a suite manifest has one variant).
+- `resume` calls `resume_run` and writes the report again. A completed run prints that there is nothing to do and exits 0.
+- `compare --reference/--candidate` loads both sides with `load_variant`; `compare --run-id` compares the run's reference with each other variant. Text output is `render_comparison`; `--json` prints the comparisons. `CompareError` exits 2.
+- Exit codes as plan 1: 0, 1 (doctor), 2 (configuration, endpoint, run, run-store and compare errors).
+
+Report:
+- `report.write_run_report(store)` owns report writing (moved from `cli.write_report`); the CLI calls it after `run` and `resume`.
+- `TaskSummary.task` is renamed `task_key`. Planned samples per entry and variant are `(frozen ids, else the entry's limit, else the records' ids) × repeats`; today's code ignores frozen manifests and repeats.
+- `summary.json` holds, per variant id, its state and its list of task summaries.
+- `report.md`: the run header once (run id, kind and name, generation profile, manifest digest, the `MOCKED RUN` banner when mocked, host facts that were not captured); then one section per variant in run order (variant id, preset, overrides through `display_value`, variant state with its detail, identity lines, variant facts that were not captured, the task table); then the issues section; then, for a run with more than one variant, the comparison of the reference with each other variant (`render_comparison`), or the `CompareError` text when the two cannot be compared.
+- `report.csv` gains a leading `variant` column.
+
+**Failing test:** in `tests/test_cli.py` (mock target, structured and mock-tool tasks, suites and experiment files written into `tmp_path` config and manifests directories):
+
+1. `freeze --suite <tmp suite> --seed 7` writes the manifest; a second call exits 2 with `already frozen`; `--force` rewrites it; `--task` naming an entry without `sample_manifest` exits 2.
+2. `plan --experiment <file> --json` prints variants, diffs and a time range, writes nothing under the runs directory, and makes no HTTP request (the endpoint is a dead port; the command still exits 0). `run --experiment <file> --dry-run` prints the same plan.
+3. `run --experiment <file> --mock --json` then `report --run-id`: the report has a section per variant, a comparison table, and `MOCKED RUN` once at the top; no `plan.json` exists in the run directory.
 4. `compare --run-id <id> --json` prints one comparison per non-reference variant; `compare --reference <id>:a --candidate <id>:a` exits 2.
-5. `resume --run-id <completed id>` exits 0 and reports nothing to do; `resume` after editing the experiment file's `repeats` exits 2 naming `repeats`.
+5. `resume --run-id <completed id> --experiment <file> --mock` exits 0 and reports nothing to do; without `--experiment` it exits 2 saying the file is needed; after editing the experiment file's `repeats` it exits 2 naming `repeats`. `resume` of a completed suite run needs no extra argument.
 6. `run --suite structured --model exl3-3-8-27b-5bpw --mock` still works and its report has one variant section and no comparison.
 
-In `tests/test_report.py`: two variants render two sections; the CSV has the `variant` column; a path `C:\models\served-model` in identity renders as `served-model`.
+In `tests/test_report.py`: two variants render two sections; the CSV has the `variant` column; planned counts use the frozen manifest and the repeats. In `tests/test_formatting.py`: `display_value` shows `C:\models\served-model` and `/models/served-model` as `served-model`, and a number or a plain word unchanged.
 
-Run: `pytest tests/test_cli.py tests/test_report.py -v`.
+Run: `pytest tests/test_cli.py tests/test_report.py tests/test_formatting.py -v`, then the whole suite.
 
-**Acceptance:** the end-to-end mock path of the spec holds: two mocked variants compare, an interrupted run resumes without duplicates (Task 10), incompatible runs are rejected (Task 15).
+**Acceptance:** the end-to-end mock path of the spec holds: two mocked variants compare, an interrupted run resumes without duplicates (Task 10), incompatible runs are rejected (Task 15); `grep -rn "planned_work\|from local_evals.report import" src/local_evals/compare.py src/local_evals/cli.py` shows no `planned_work` and no import of `report` in `compare.py`.
+
+**As built after review.** Task 16: `resume` also takes `--mock` (it must match the run) and `--allow-dataset-download`. Tasks 13-16 were done before Task 12, which freezes samples through the `freeze` command.
 
 ---
 
@@ -1400,7 +1612,7 @@ variants:
 `configs/experiments/drafting.yaml`:
 
 ```yaml
-# MTP drafting on and off. Quality should not move; speed is measured by plan 3's perf probe.
+# MTP drafting on and off. Quality should not move; this harness does not measure speed.
 name: drafting-27b
 endpoint: siftkit-local
 generation: fixed-v1
@@ -1471,7 +1683,7 @@ README additions: a "Comparing variants" section (freeze → plan → run → co
 ```powershell
 local-evals doctor --model exl3-3-8-27b-5bpw
 local-evals plan --experiment configs/experiments/kv_quant.yaml --resolve
-local-evals run --experiment configs/experiments/kv_quant.yaml
+local-evals run --experiment configs/experiments/kv_quant.yaml --allow-dataset-download
 local-evals compare --run-id <run-id>
 ```
 
@@ -1479,6 +1691,8 @@ local-evals compare --run-id <run-id>
 - [ ] **Step 5: Clean up** `.scratch/local-evals`.
 
 **Acceptance:** the spec's sub-project 2 "done when" holds under mocks; each standard task is in a suite or listed with its reason; the real comparison is either reported with its run id and coverage, or marked blocked with the commands.
+
+**As built after review.** Task 17: every variant of every shipped experiment sets `tool_mode: emulated`, because `quick` holds tool tasks and the engine parses no native tool calls. A variant's `tool_mode` and `swap` count as differences offline and with `--resolve` alike. `drafting.yaml`'s header says the harness does not measure speed. Step 3's offline plan printed one diff for `kv-f16`, 356 requests, 2 swaps and 124.4-4939.2 minutes on the assumed estimates. Step 4 was not run.
 
 ---
 

@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 import httpx
 from pydantic import JsonValue
 
-from local_evals.jsonio import JSON_OBJECT
-from local_evals.siftkit import GENERATION_HEADER, RESIDENCY_HEADER
+from local_evals.jsonio import JSON_OBJECT, digest_of
+from local_evals.siftkit import GENERATION_HEADER, OVERRIDES_HEADER, RESIDENCY_HEADER
 
 RESIDENCY = "0123456789abcdef"
 
@@ -36,6 +36,13 @@ class FakeBench:
     chat_status: int = 200
     requests: list[httpx.Request] = field(default_factory=lambda: [])
     seeded_calls: int = 0
+    resident_overrides: dict[str, JsonValue] = field(default_factory=lambda: {})
+    # Override keys the fake rejects with 400, standing for a variant that cannot load.
+    unloadable: frozenset[str] = frozenset()
+    # Residency key of the preset without overrides; another value stands for other weights or settings.
+    residency_key: str = RESIDENCY
+    # The engine's environment block; changing it stands for a backend changed by hand.
+    engine_environment: dict[str, str] = field(default_factory=lambda: {})
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self._handle)
@@ -59,14 +66,15 @@ class FakeBench:
         if path.endswith("/token/encode"):
             return httpx.Response(200, json={"length": max(1, len(str(body["text"])) // 4)})
         if path.endswith("/chat/completions"):
-            return self._chat(body)
+            return self._chat(request, body)
         return httpx.Response(404, json={"error": "Not found"})
 
     def _identity(self, body: dict[str, JsonValue]) -> httpx.Response:
         model = str(body["model"])
         if model not in self.models:
             return httpx.Response(400, json={"error": f"Model preset '{model}' does not exist."})
-        matches = self.resident == model
+        overrides = JSON_OBJECT.validate_python(body.get("overrides", {}))
+        matches = self.resident == model and overrides == self.resident_overrides
         card: dict[str, JsonValue] = {
             "id": "served-model",
             "max_seq_len": 32000,
@@ -81,8 +89,9 @@ class FakeBench:
             "SpeculativeEnabled": False,
             "ModelPath": "C:\\models\\served-model",
         }
+        settings.update(overrides)
         payload: dict[str, JsonValue] = {
-            "requested": {"presetId": model, "settings": settings},
+            "requested": {"presetId": model, "overrides": overrides, "settings": settings},
             "resident": {"matches": matches, "card": card if matches else None},
             "drafting": {"configured": False, "verified": None},
             "engine": {
@@ -90,16 +99,23 @@ class FakeBench:
                 "pythonPath": "C:\\engine\\venv\\Scripts\\python.exe",
                 "workingDirectory": "C:\\engine\\tabby",
                 "entrypoint": "main.py",
-                "environment": {},
+                "environment": {**self.engine_environment},
             },
-            "residency": {"keyHash": RESIDENCY, "generation": self.generation},
+            "residency": {"keyHash": self._key_hash(overrides), "generation": self.generation},
         }
         return httpx.Response(200, json=payload)
 
-    def _chat(self, body: dict[str, JsonValue]) -> httpx.Response:
+    def _chat(self, request: httpx.Request, body: dict[str, JsonValue]) -> httpx.Response:
+        header = request.headers.get(OVERRIDES_HEADER)
+        overrides: dict[str, JsonValue] = JSON_OBJECT.validate_json(header) if header is not None else {}
+        if any(key in self.unloadable for key in overrides):
+            return httpx.Response(400, json={"error": "variant cannot be loaded"})
+        if overrides != self.resident_overrides:
+            self.generation += 1
+        self.resident_overrides = overrides
         if self.chat_status != 200:
             return httpx.Response(self.chat_status, json={"detail": "fake engine rejected the request"})
-        headers = {RESIDENCY_HEADER: RESIDENCY, GENERATION_HEADER: str(self.generation)}
+        headers = {RESIDENCY_HEADER: self._key_hash(overrides), GENERATION_HEADER: str(self.generation)}
         usage = (
             USAGE
             if self.backend_timing
@@ -151,3 +167,9 @@ class FakeBench:
             self.seeded_calls += 1
             return f"draw {self.seeded_calls}"
         return "alpha"
+
+    def _key_hash(self, overrides: dict[str, JsonValue]) -> str:
+        """The residency key of a variant: the base key, or a hash of the sorted-key JSON of the overrides."""
+        if not overrides:
+            return self.residency_key
+        return digest_of(overrides)[:16]

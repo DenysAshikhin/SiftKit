@@ -409,7 +409,7 @@ Network access for reading documentation and for `pip install --dry-run` is need
 
 ## Phase E — Workload tasks
 
-All four tasks follow the plan-2 pattern: a plain-function module (cases, construction, scoring), a JSONL fixture, a thin binding in `LOCAL_TASKS`, a catalogue entry with `factory: null`, `sandbox: false`, `judge: false`, `gated: false`. Unless a task says otherwise, an answer ends with a line `ANSWER: <json>`, and an output without a parseable last `ANSWER:` line is `invalid_format`.
+All four tasks follow the plan-2 pattern: a plain-function module (cases, construction, scoring), a JSONL fixture, a thin `@task` function in `tasks/inspect_bindings.py`, a catalogue entry whose `factory` names it, with `sandbox: false`, `judge: false`, `gated: false`. Unless a task says otherwise, an answer ends with a line `ANSWER: <json>`, and an output without a parseable last `ANSWER:` line is `invalid_format`.
 
 ### Task 9: Repository question answering with executable checks
 

@@ -1,0 +1,44 @@
+# A regression screen: 40 samples per task, 10 per bbh subset, every custom case. Seed 20261126.
+name: quick
+tasks:
+  - task: inspect_evals/gpqa_diamond
+    sample_manifest: quick/gpqa_diamond.json
+    max_tokens: 16384
+  - task: inspect_evals/mmlu_pro
+    sample_manifest: quick/mmlu_pro.json
+    max_tokens: 16384
+    task_args: {shuffle: false}
+  - task: inspect_evals/bbh
+    name: bbh-date_understanding
+    sample_manifest: quick/bbh-date_understanding.json
+    max_tokens: 16384
+    task_args: {subset_name: date_understanding, prompt_type: zero_shot}
+  - task: inspect_evals/bbh
+    name: bbh-logical_deduction_three_objects
+    sample_manifest: quick/bbh-logical_deduction_three_objects.json
+    max_tokens: 16384
+    task_args: {subset_name: logical_deduction_three_objects, prompt_type: zero_shot}
+  - task: inspect_evals/bbh
+    name: bbh-tracking_shuffled_objects_three_objects
+    sample_manifest: quick/bbh-tracking_shuffled_objects_three_objects.json
+    max_tokens: 16384
+    task_args: {subset_name: tracking_shuffled_objects_three_objects, prompt_type: zero_shot}
+  - task: inspect_evals/bbh
+    name: bbh-word_sorting
+    sample_manifest: quick/bbh-word_sorting.json
+    max_tokens: 16384
+    task_args: {subset_name: word_sorting, prompt_type: zero_shot}
+  # Single-turn AST and relevance categories: no web access, no code execution.
+  - task: inspect_evals/bfcl
+    sample_manifest: quick/bfcl.json
+    max_tokens: 4096
+    task_args:
+      categories: [simple_python, simple_java, simple_javascript, multiple, parallel, parallel_multiple,
+        irrelevance, live_simple, live_multiple, live_parallel, live_parallel_multiple, live_relevance,
+        live_irrelevance]
+  - task: local_evals/mock_tools
+    sample_manifest: quick/mock_tools.json
+    max_tokens: 4096
+  - task: local_evals/structured_output
+    sample_manifest: quick/structured_output.json
+    max_tokens: 4096

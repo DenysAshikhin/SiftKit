@@ -26,6 +26,8 @@ def test_a_live_model_can_only_point_at_a_loopback_endpoint() -> None:
             preset="preset-a",
             endpoint=Endpoint(base_url="https://api.openai.com/v1", api_key_env=None),
             api_key=None,
+            overrides={},
+            emulate_tools=False,
         )
 
 

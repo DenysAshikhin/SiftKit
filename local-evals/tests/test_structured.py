@@ -3,10 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from local_evals.jsonio import read_jsonl_models
 from local_evals.paths import FIXTURES
-from local_evals.tasks.structured import StructuredCase, load_cases, render_prompt, score_structured
+from local_evals.tasks.structured import STRUCTURED_FIXTURE, StructuredCase, render_prompt, score_structured
 
-CASES = load_cases(FIXTURES / "structured" / "v1.jsonl")
+CASES = read_jsonl_models(FIXTURES / STRUCTURED_FIXTURE, StructuredCase)
 ORDER = CASES[0]
 
 
@@ -59,7 +60,7 @@ def test_a_malformed_fixture_line_is_reported_with_its_line_number(tmp_path: Pat
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="line 2"):
-        load_cases(bad)
+        read_jsonl_models(bad, StructuredCase)
 
 
 def test_a_case_survives_a_dump_and_reload() -> None:
@@ -73,4 +74,4 @@ def test_a_malformed_fixture_line_names_its_line(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="line 2"):
-        load_cases(bad)
+        read_jsonl_models(bad, StructuredCase)

@@ -1,0 +1,214 @@
+{
+  "evaluator": "inspect",
+  "population": 250,
+  "samples": [
+    {
+      "content_hash": "f538a705992e136442ea9b1b114103cced75303b6a299b59d9ec6594a2ad682a",
+      "id": "word_sorting_004"
+    },
+    {
+      "content_hash": "112d9708ed82b45d0104ec4bda35e5a8fb5d0e9b5e23f1bd3e1c923624ee9d0b",
+      "id": "word_sorting_011"
+    },
+    {
+      "content_hash": "4f409bb0bd97394d34ccb3cea2d90f1d6373b53b8f543d1ebe8f7e457bd92512",
+      "id": "word_sorting_014"
+    },
+    {
+      "content_hash": "9e6d61285fb0122279d77525c653227cb0ae4ee920f5dbf2a797201c024f46ef",
+      "id": "word_sorting_021"
+    },
+    {
+      "content_hash": "ee0231929f13f113ee73886dbc379d14d45d96889d270c48ed18de437029a7be",
+      "id": "word_sorting_023"
+    },
+    {
+      "content_hash": "0325e40feea6b145c96e27751c7675836e5d818aa42dd5912ce55d94da4fa4ff",
+      "id": "word_sorting_029"
+    },
+    {
+      "content_hash": "920a382974aa479a4e3cc91ac572a70968967d11752cc659d296d68fec91e78c",
+      "id": "word_sorting_031"
+    },
+    {
+      "content_hash": "725caf7bb62e7de3a596d81e4dbd90cd84e4e4b194d86e7f0b581e74d1988622",
+      "id": "word_sorting_037"
+    },
+    {
+      "content_hash": "ccfaca1c9a85880119a3afa416879f8b8f9cf2972f2e4d2c10095a2bdc27c242",
+      "id": "word_sorting_038"
+    },
+    {
+      "content_hash": "562c7f9d7df53930fe9c5e0c4b7536f594c0d01b5feab90abf61157564de79d7",
+      "id": "word_sorting_041"
+    },
+    {
+      "content_hash": "1c87fae76d863f11975bf878ebafaa9a557ed4bdaafe6c994972effa596df430",
+      "id": "word_sorting_051"
+    },
+    {
+      "content_hash": "5007e64322b101936a0f9db6425ef82feea3c75d6539a8cb6a628602fe70adf3",
+      "id": "word_sorting_059"
+    },
+    {
+      "content_hash": "e0162d796652c3e078143624e0992b39cfa13ed488ae84c48c5e3dc29ab8e206",
+      "id": "word_sorting_088"
+    },
+    {
+      "content_hash": "ba220e170ce4bae2101dd13369638a112305ad43e39676dc14d87cd67548de8a",
+      "id": "word_sorting_092"
+    },
+    {
+      "content_hash": "cb47b547f6053ff8ae21b79d7a762e6ee7ab1df40c06122786af65254e4d8d00",
+      "id": "word_sorting_098"
+    },
+    {
+      "content_hash": "a59750fd838c0f6fd9e4165aad16c858c2edc8821bc4f1ddb3f9ca1374d752b7",
+      "id": "word_sorting_100"
+    },
+    {
+      "content_hash": "23a8159ab0778308795dc4d0953f21695cedb1de03292b2c998017d731be4fc6",
+      "id": "word_sorting_101"
+    },
+    {
+      "content_hash": "b24504b8210558d8780c51ba368bbea5cff1af077f1ee2aa4e1065a391c1d237",
+      "id": "word_sorting_117"
+    },
+    {
+      "content_hash": "fa618986cad9cf9290ea09faa4913088e8a0c9b490793578a6aa57ac86900e33",
+      "id": "word_sorting_119"
+    },
+    {
+      "content_hash": "e2c5124f509c61807283fbdd9d9d945c4fcb250908cff8197f8b2c3f0ab36a68",
+      "id": "word_sorting_125"
+    },
+    {
+      "content_hash": "20aca7c11f2b82b643b6fd7c24894cd01b915f992f84f3d95ac13b3230ade36f",
+      "id": "word_sorting_127"
+    },
+    {
+      "content_hash": "a2b9b3dfb1a4a8a172bdd4a3811e803a73c0a14cfae09f2dd136828283935fad",
+      "id": "word_sorting_137"
+    },
+    {
+      "content_hash": "7c8f5e5d8fc667566ec7cb614359901c7b5b90d6f75e0f67be6b44d5b8287e09",
+      "id": "word_sorting_140"
+    },
+    {
+      "content_hash": "fb21e82d96ac14dfb6175e7b0fa4ac9b9a8924379efac2c9bbc247a46a61d552",
+      "id": "word_sorting_146"
+    },
+    {
+      "content_hash": "1f5291776bc4965b83831c1499e2ae3c69b12ea8a1496a179613b0324f134d31",
+      "id": "word_sorting_156"
+    },
+    {
+      "content_hash": "c6849d970a77e1fa4cc13e92900f2a59537016f835304872eb46a0e27f58f76c",
+      "id": "word_sorting_158"
+    },
+    {
+      "content_hash": "1597c13e12c0d7bf1735bb391ff2e6b6bb9d36813613ceda874e57eaae511163",
+      "id": "word_sorting_168"
+    },
+    {
+      "content_hash": "aebd3d43f5192e2e74c47955ac43af2aa88d22dbae5b42aa5b9038be484ef31d",
+      "id": "word_sorting_175"
+    },
+    {
+      "content_hash": "30331ab8631a87a7f322f76af97d9092c864d77be0ea7ca374f1c11b469f1177",
+      "id": "word_sorting_176"
+    },
+    {
+      "content_hash": "b121c4c30bb0201063a2de1078992f17e1bc577f054a794279730f19448ec674",
+      "id": "word_sorting_177"
+    },
+    {
+      "content_hash": "ae8d0ee3a2e806edde35ce6e24d879b0a8506c8a72a84a36173162d50d1a69b5",
+      "id": "word_sorting_178"
+    },
+    {
+      "content_hash": "e0e8f71ebba0c7c85a28fdcbd6f6d423b6fc3c625579163af186987007136a23",
+      "id": "word_sorting_182"
+    },
+    {
+      "content_hash": "94ca98b6c2e17301e3e2087e2af356d3042bd3f607cadd0ea806cbf67f80f032",
+      "id": "word_sorting_184"
+    },
+    {
+      "content_hash": "26b2aa762c758470d5749c016185eb946b4c1ae7a876f54aa4ea24a23c03728e",
+      "id": "word_sorting_185"
+    },
+    {
+      "content_hash": "a5d7864e179a8b428294e8571d9ed54e171727d1f8dd9f12a4deca500c50f5a6",
+      "id": "word_sorting_187"
+    },
+    {
+      "content_hash": "6e5165286435f2decc4ab850210e1a8a4a05b5256ce2e8aa54100689008193da",
+      "id": "word_sorting_190"
+    },
+    {
+      "content_hash": "5f7577511d5682b15fa865e3d9571e8d9811c9008511804fbb22c52a9812515a",
+      "id": "word_sorting_198"
+    },
+    {
+      "content_hash": "5b52af02f1bee8f1cf4065b1f144ac0c48deeec74e67eaa7d2dbabe61ac46d8b",
+      "id": "word_sorting_206"
+    },
+    {
+      "content_hash": "726f16565bdd0ba20ee5b8a8798baa6e0c601cddfd86a43897a48395d2fc1b8c",
+      "id": "word_sorting_210"
+    },
+    {
+      "content_hash": "4168ee6cbdb1d98fb023062511fd2ece37112752bac7bc124dc5be9180dc6528",
+      "id": "word_sorting_218"
+    },
+    {
+      "content_hash": "512eeb96e16f01483425352a632cbb84f5e31c870483a9c7457c8a3fb735acc6",
+      "id": "word_sorting_220"
+    },
+    {
+      "content_hash": "39063750c0df79169b21ba936fb3d232e5f21fcc52f391351446270c29076672",
+      "id": "word_sorting_222"
+    },
+    {
+      "content_hash": "f102595905f84697d24d391afa29d0f41cf94c0a4fd545a54eb40d4bf3b42af9",
+      "id": "word_sorting_223"
+    },
+    {
+      "content_hash": "e1ee0073dd32671aba16f9775dd414f07d7719facf8be39bdfa486f8f95c6c5d",
+      "id": "word_sorting_229"
+    },
+    {
+      "content_hash": "c3747e83f030212d6f607441a5ac8534278361cb6b90babb5532ea1ecba380b0",
+      "id": "word_sorting_232"
+    },
+    {
+      "content_hash": "6882124c1c003046c62f640535268ada78bec634c44972024cb6cc9056b1bbc4",
+      "id": "word_sorting_238"
+    },
+    {
+      "content_hash": "f686790773015b0d5cbfdb8b8a959e53e55fa328a73c34e46f2f9dbe6edd7dfb",
+      "id": "word_sorting_240"
+    },
+    {
+      "content_hash": "59eb3dc4bf4fdbfdeebbd71a82d6973f51c0733892262ae748ca5e591d93998d",
+      "id": "word_sorting_241"
+    },
+    {
+      "content_hash": "3f0bc71f746a279137af7697eed8cbf9823e96655581bb6c19072a9f7e9b5879",
+      "id": "word_sorting_246"
+    },
+    {
+      "content_hash": "397c4258dbde9965ae9d0cef6753de1910d9e0cc6c5693935af4282106daa34d",
+      "id": "word_sorting_248"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "dataset_name",
+  "task": "inspect_evals/bbh",
+  "task_args": {
+    "prompt_type": "zero_shot",
+    "subset_name": "word_sorting"
+  },
+  "verified_with": "inspect-evals==0.30.0"
+}

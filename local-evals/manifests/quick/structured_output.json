@@ -1,0 +1,35 @@
+{
+  "evaluator": "inspect",
+  "population": 6,
+  "samples": [
+    {
+      "content_hash": "84bf9dfe5d63957ef4c5df58ae8862204593e50f053b30408fc5a371526b4d0a",
+      "id": "so-001"
+    },
+    {
+      "content_hash": "8ba88b121b9bb06fda309cb94a4119cbee5478bc9b5837fdd868974a7177c334",
+      "id": "so-002"
+    },
+    {
+      "content_hash": "604f55d3fe336794e58cfb5c56370bf467e0984ed81fe8bcd3b2890dd394ff01",
+      "id": "so-003"
+    },
+    {
+      "content_hash": "4a2e70ff0198f9cee894de07d03778b41599f7f6e7f80628ac0a18133a63b604",
+      "id": "so-004"
+    },
+    {
+      "content_hash": "18b63cdf38977564d7cc62d6b99cf4fe59557062c652c5fb87ccfd887970ea6e",
+      "id": "so-005"
+    },
+    {
+      "content_hash": "ea9f5c8cc0f9f5c30fa6cbf11a0eaf9a340069fbe7244be4ae77d6b952aff557",
+      "id": "so-006"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": null,
+  "task": "local_evals/structured_output",
+  "task_args": {},
+  "verified_with": "inspect-ai==0.3.292"
+}

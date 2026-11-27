@@ -1,0 +1,214 @@
+{
+  "evaluator": "inspect",
+  "population": 250,
+  "samples": [
+    {
+      "content_hash": "1488e34cf8ed5ee0f4b2bb870da27e04234132e89219e50e9fae1807a327e1cf",
+      "id": "tracking_shuffled_objects_three_objects_009"
+    },
+    {
+      "content_hash": "93607d2c46df36b08a91d93419e179746368697025a0d2b24ef0814582d5ee02",
+      "id": "tracking_shuffled_objects_three_objects_014"
+    },
+    {
+      "content_hash": "26f34dce679702146205ac5d87ae71e2fc1785839fcfab9d059ba7fe168735f3",
+      "id": "tracking_shuffled_objects_three_objects_022"
+    },
+    {
+      "content_hash": "692f86f6e52394e658bb38ee216b612c211e334130ffd013b88d016d0dfcbc54",
+      "id": "tracking_shuffled_objects_three_objects_026"
+    },
+    {
+      "content_hash": "cf82292608092698950167ecd21bc5c88499d3a5783ab717776e02b8229622ab",
+      "id": "tracking_shuffled_objects_three_objects_031"
+    },
+    {
+      "content_hash": "14c9ffff7cc90e165238eb515505014af961c79b6c560037532af5855f470d8f",
+      "id": "tracking_shuffled_objects_three_objects_033"
+    },
+    {
+      "content_hash": "204f29276a4f1e1137294e83529f44b4a915967d78bd3eb2dde1534e206eadbe",
+      "id": "tracking_shuffled_objects_three_objects_036"
+    },
+    {
+      "content_hash": "5e20945944cb73f02e16658ab163134433fa1166420050e9780300ee9b6106a5",
+      "id": "tracking_shuffled_objects_three_objects_039"
+    },
+    {
+      "content_hash": "3b9c28ddc706177ff039495bb59c5ed1d61819eee44b3cdff88f54cc30f35c96",
+      "id": "tracking_shuffled_objects_three_objects_041"
+    },
+    {
+      "content_hash": "6a8187e2ece10ac2ed5693c5c98c02eed41cc1804ce57ebf79644368c7bf8f38",
+      "id": "tracking_shuffled_objects_three_objects_043"
+    },
+    {
+      "content_hash": "27b83df369dc392e68c2ff62053051ae83e95d37799857354e67d13480301b85",
+      "id": "tracking_shuffled_objects_three_objects_045"
+    },
+    {
+      "content_hash": "214ab7025408063dc0cc079a99ed75b7e9afd4d8f4744ffcf217decf0e447faa",
+      "id": "tracking_shuffled_objects_three_objects_054"
+    },
+    {
+      "content_hash": "774c44fe843b93c625d38c008b59649d53c257974dd3c92e5925b6fc0e4e6002",
+      "id": "tracking_shuffled_objects_three_objects_061"
+    },
+    {
+      "content_hash": "9d596f4974a4bd5fed0920d1245f4209ff5aa097779da086cf1416c7c2d38a5c",
+      "id": "tracking_shuffled_objects_three_objects_075"
+    },
+    {
+      "content_hash": "0274fdc93f2fa8e3e3f8cba9f54399239259d08920816a0db68f366188156526",
+      "id": "tracking_shuffled_objects_three_objects_079"
+    },
+    {
+      "content_hash": "dcb614a230072acb9de845b0e90037b76a4cb1e99a6212c549118e74828d8cc3",
+      "id": "tracking_shuffled_objects_three_objects_091"
+    },
+    {
+      "content_hash": "0091606c589565d44b74f225df3826c1484fe40f889c70cfcdaa375d5aa4fb14",
+      "id": "tracking_shuffled_objects_three_objects_093"
+    },
+    {
+      "content_hash": "c2b3072550745d71cf82d58332b475d49e95ed8bd2f92987421fed044634ade6",
+      "id": "tracking_shuffled_objects_three_objects_095"
+    },
+    {
+      "content_hash": "3f2adb6d0b5aa23a5f4aebe1fb7f8063e39cfca9a805ff3c9ac1817868ea4f82",
+      "id": "tracking_shuffled_objects_three_objects_096"
+    },
+    {
+      "content_hash": "69c8c5be970fe01b112e7a1486b08d62a7e1df94ce362647f354903b425970f2",
+      "id": "tracking_shuffled_objects_three_objects_097"
+    },
+    {
+      "content_hash": "906224c920b4673c325c92dc777d0a8ccc4f90020b18ccbabe2f99465cc8615d",
+      "id": "tracking_shuffled_objects_three_objects_100"
+    },
+    {
+      "content_hash": "64df9a87ad31036501531b70801feb3acbc6dbf0edcc45d05e5114e143914c2e",
+      "id": "tracking_shuffled_objects_three_objects_106"
+    },
+    {
+      "content_hash": "a38b796d7ffbabad30168dfea6ddc63539f7ecac182bcdbdbe51d9347313be91",
+      "id": "tracking_shuffled_objects_three_objects_117"
+    },
+    {
+      "content_hash": "a83ad905d56cb1954d06a3781e78b2078e7dc15c1dd545ff3bdcb1f012b6b615",
+      "id": "tracking_shuffled_objects_three_objects_119"
+    },
+    {
+      "content_hash": "7ed3f31dceffc25e656d22a490fbb96086eddc23716091a6c502bca8de1f89d5",
+      "id": "tracking_shuffled_objects_three_objects_124"
+    },
+    {
+      "content_hash": "da66f43df85f369d890faf76451d6ec70a2af67f34a6eb1653a0bcf56f948842",
+      "id": "tracking_shuffled_objects_three_objects_133"
+    },
+    {
+      "content_hash": "7da37af865dfb1e272f849c22b9e5518e7f9647625f9ef95538abf2dff55bb39",
+      "id": "tracking_shuffled_objects_three_objects_135"
+    },
+    {
+      "content_hash": "ae7a9e3d3b6471a128194731d404ad325e1a42891c640d83fe743814d8cbeb73",
+      "id": "tracking_shuffled_objects_three_objects_139"
+    },
+    {
+      "content_hash": "7bbbea2ef6f75342c1bf75e48b3a9050663d58bd5b0885785207ac022c0daa5a",
+      "id": "tracking_shuffled_objects_three_objects_142"
+    },
+    {
+      "content_hash": "021bc302ed420db81bbf052aa3a3055729579824384da1754dd0140ebc2bd589",
+      "id": "tracking_shuffled_objects_three_objects_153"
+    },
+    {
+      "content_hash": "13b40f7d056d4b7174beb43dba3f468f9b2cb017dd8fdf9333aa672198c8d6fd",
+      "id": "tracking_shuffled_objects_three_objects_158"
+    },
+    {
+      "content_hash": "ac1db02c1afd3b922062ef69b5d9e9f943961b38bc4909ede7b82270f63710d0",
+      "id": "tracking_shuffled_objects_three_objects_167"
+    },
+    {
+      "content_hash": "ace1542beccd4d5c3f65c23627b9925697115d8fb8f4833b017c05addae24a55",
+      "id": "tracking_shuffled_objects_three_objects_170"
+    },
+    {
+      "content_hash": "4998be6a909456d303df9cfc87fab32fbd853b2d7f2402d489c61c691a1dcad7",
+      "id": "tracking_shuffled_objects_three_objects_173"
+    },
+    {
+      "content_hash": "46e1137090bafab88653be0b7be2ba3c84e5651e660cc12d63d9242a3887824f",
+      "id": "tracking_shuffled_objects_three_objects_181"
+    },
+    {
+      "content_hash": "bf4158fb2c2327725fa449de6eec6e82005232e577e8688080afaa124101cd6b",
+      "id": "tracking_shuffled_objects_three_objects_184"
+    },
+    {
+      "content_hash": "6cd31948318bbac79cca3bc54664fe40f024bd672cd9a303e18bdf442697aecb",
+      "id": "tracking_shuffled_objects_three_objects_185"
+    },
+    {
+      "content_hash": "31deaeda0c8e89fcd801e24da658152cf0959ad7c9ffee20647219e17df33599",
+      "id": "tracking_shuffled_objects_three_objects_190"
+    },
+    {
+      "content_hash": "de768be8aff49bcb759a39f7b4d2443b5dd1cfa2aa954c3260a3acf9b297062f",
+      "id": "tracking_shuffled_objects_three_objects_197"
+    },
+    {
+      "content_hash": "1a21ceb1c69681426817854a44bf25e390879ba3311b20793c75fce045ea3bae",
+      "id": "tracking_shuffled_objects_three_objects_198"
+    },
+    {
+      "content_hash": "c466578ca38d099a7ee7fd3baf230b722fabc8e031f296f6867daafbda80a75c",
+      "id": "tracking_shuffled_objects_three_objects_209"
+    },
+    {
+      "content_hash": "9effe7eb00bded7344af012752a9dd4a8b220c0943f381d424e4ec253fdff8e4",
+      "id": "tracking_shuffled_objects_three_objects_212"
+    },
+    {
+      "content_hash": "0e03e218db10388a779db2bcedc34805e1282993b7d3b593c7b3dbf800685851",
+      "id": "tracking_shuffled_objects_three_objects_215"
+    },
+    {
+      "content_hash": "d1724fac849d204b9449161a9f889b73df81cdf921047f5d242fffe5dd9a7967",
+      "id": "tracking_shuffled_objects_three_objects_218"
+    },
+    {
+      "content_hash": "00c1bdc43a39a670db615904765e5d1eb5d72fa8960d234bc2a588ccfd8d6697",
+      "id": "tracking_shuffled_objects_three_objects_222"
+    },
+    {
+      "content_hash": "575af46ef543635548e0aa56359e1ad33d0b0ad4a061ccc13d3ff4b6f2d114c8",
+      "id": "tracking_shuffled_objects_three_objects_227"
+    },
+    {
+      "content_hash": "cf5de03d6bda2f3079b0260b2c327df19db5d5aa0cecdff0fa720bbfe1b32d8c",
+      "id": "tracking_shuffled_objects_three_objects_237"
+    },
+    {
+      "content_hash": "d7cbf13b2bf56db439739f316a803ed6564d1c4fd4c14aafccf176044fb4a656",
+      "id": "tracking_shuffled_objects_three_objects_244"
+    },
+    {
+      "content_hash": "8e6f66e50ebacf3484d0f91cf66d3b293960083b91a0b8a8a42d2e6fa7bae42a",
+      "id": "tracking_shuffled_objects_three_objects_245"
+    },
+    {
+      "content_hash": "6972d30501c113747ce9c3eaefd38aa668919a8ab76e981faf014b33991b808b",
+      "id": "tracking_shuffled_objects_three_objects_247"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "dataset_name",
+  "task": "inspect_evals/bbh",
+  "task_args": {
+    "prompt_type": "zero_shot",
+    "subset_name": "tracking_shuffled_objects_three_objects"
+  },
+  "verified_with": "inspect-evals==0.30.0"
+}

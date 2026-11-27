@@ -1,0 +1,7 @@
+# Used only to print a time range. Replace with measurements via `plan --calibrate-from <run-id>`.
+prompt_tokens_per_sample: [300, 3000]
+prefill_tokens_per_second: [800, 4000]
+decode_tokens_per_second: [15, 90]
+# Share of max_tokens a sample actually generates.
+output_fraction: [0.15, 1.0]
+model_swap_seconds: [45, 600]

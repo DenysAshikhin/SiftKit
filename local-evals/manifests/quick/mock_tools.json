@@ -1,0 +1,59 @@
+{
+  "evaluator": "inspect",
+  "population": 12,
+  "samples": [
+    {
+      "content_hash": "39d78daf6062219e46545b0e6a73c43ef60a65711056963ed450648deb326f58",
+      "id": "tool-001"
+    },
+    {
+      "content_hash": "eab23568d8f170977ca9eff0b9d268725442799d62437ebe21b5e0f36671119c",
+      "id": "tool-002"
+    },
+    {
+      "content_hash": "d9886cc2dbb9b83165fbce0b42bc5403ec81edc60f6162388c3eb3a0f8ed0ef2",
+      "id": "tool-003"
+    },
+    {
+      "content_hash": "5031fb0835f8e6dddb48e5f7f6b57a5b1c02b58f3b70f5e92332103880f9bf70",
+      "id": "tool-004"
+    },
+    {
+      "content_hash": "426986145f40548546748f271f1d6994a203aad659a1ef5782a54ef7ce2d0f76",
+      "id": "tool-005"
+    },
+    {
+      "content_hash": "11b02f6b9aae7fd7e6f9849133b4901862238751d2281a4326737bf1d9ecbead",
+      "id": "tool-006"
+    },
+    {
+      "content_hash": "2c75b86f69b715dd939084595e6f935825ec3d8804265ce724dde65212affc9c",
+      "id": "tool-007"
+    },
+    {
+      "content_hash": "e473bfdc5c610d2abebac4282a7e740b915e90028780b4f3c53a4ded461b4bab",
+      "id": "tool-008"
+    },
+    {
+      "content_hash": "0d3df1ce994db8737b05024eda2a0a5158868c3986f32e665dd18c8ca32ecd05",
+      "id": "tool-009"
+    },
+    {
+      "content_hash": "ada68b91521d92efcd1fac7ba7b73fba583e5e6770edf5fa380714ee52e19f4c",
+      "id": "tool-010"
+    },
+    {
+      "content_hash": "f7eda6ae93e056978688368f8063c1f94ab3c63e0df58050a3bf579ccc3ed30a",
+      "id": "tool-011"
+    },
+    {
+      "content_hash": "9131fdaf571217e36b4c2c5bf431414c451ceae7d95bebc91ef0e0cdd6b2b6d5",
+      "id": "tool-012"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "category",
+  "task": "local_evals/mock_tools",
+  "task_args": {},
+  "verified_with": "inspect-ai==0.3.292"
+}

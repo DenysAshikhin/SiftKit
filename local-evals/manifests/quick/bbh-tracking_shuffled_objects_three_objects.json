@@ -1,0 +1,54 @@
+{
+  "evaluator": "inspect",
+  "population": 250,
+  "samples": [
+    {
+      "content_hash": "14c9ffff7cc90e165238eb515505014af961c79b6c560037532af5855f470d8f",
+      "id": "tracking_shuffled_objects_three_objects_033"
+    },
+    {
+      "content_hash": "3b9c28ddc706177ff039495bb59c5ed1d61819eee44b3cdff88f54cc30f35c96",
+      "id": "tracking_shuffled_objects_three_objects_041"
+    },
+    {
+      "content_hash": "6a8187e2ece10ac2ed5693c5c98c02eed41cc1804ce57ebf79644368c7bf8f38",
+      "id": "tracking_shuffled_objects_three_objects_043"
+    },
+    {
+      "content_hash": "214ab7025408063dc0cc079a99ed75b7e9afd4d8f4744ffcf217decf0e447faa",
+      "id": "tracking_shuffled_objects_three_objects_054"
+    },
+    {
+      "content_hash": "3f2adb6d0b5aa23a5f4aebe1fb7f8063e39cfca9a805ff3c9ac1817868ea4f82",
+      "id": "tracking_shuffled_objects_three_objects_096"
+    },
+    {
+      "content_hash": "906224c920b4673c325c92dc777d0a8ccc4f90020b18ccbabe2f99465cc8615d",
+      "id": "tracking_shuffled_objects_three_objects_100"
+    },
+    {
+      "content_hash": "a38b796d7ffbabad30168dfea6ddc63539f7ecac182bcdbdbe51d9347313be91",
+      "id": "tracking_shuffled_objects_three_objects_117"
+    },
+    {
+      "content_hash": "7bbbea2ef6f75342c1bf75e48b3a9050663d58bd5b0885785207ac022c0daa5a",
+      "id": "tracking_shuffled_objects_three_objects_142"
+    },
+    {
+      "content_hash": "021bc302ed420db81bbf052aa3a3055729579824384da1754dd0140ebc2bd589",
+      "id": "tracking_shuffled_objects_three_objects_153"
+    },
+    {
+      "content_hash": "ac1db02c1afd3b922062ef69b5d9e9f943961b38bc4909ede7b82270f63710d0",
+      "id": "tracking_shuffled_objects_three_objects_167"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "dataset_name",
+  "task": "inspect_evals/bbh",
+  "task_args": {
+    "prompt_type": "zero_shot",
+    "subset_name": "tracking_shuffled_objects_three_objects"
+  },
+  "verified_with": "inspect-evals==0.30.0"
+}

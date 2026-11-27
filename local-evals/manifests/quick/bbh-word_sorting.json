@@ -1,0 +1,54 @@
+{
+  "evaluator": "inspect",
+  "population": 250,
+  "samples": [
+    {
+      "content_hash": "f538a705992e136442ea9b1b114103cced75303b6a299b59d9ec6594a2ad682a",
+      "id": "word_sorting_004"
+    },
+    {
+      "content_hash": "112d9708ed82b45d0104ec4bda35e5a8fb5d0e9b5e23f1bd3e1c923624ee9d0b",
+      "id": "word_sorting_011"
+    },
+    {
+      "content_hash": "9e6d61285fb0122279d77525c653227cb0ae4ee920f5dbf2a797201c024f46ef",
+      "id": "word_sorting_021"
+    },
+    {
+      "content_hash": "0325e40feea6b145c96e27751c7675836e5d818aa42dd5912ce55d94da4fa4ff",
+      "id": "word_sorting_029"
+    },
+    {
+      "content_hash": "7c8f5e5d8fc667566ec7cb614359901c7b5b90d6f75e0f67be6b44d5b8287e09",
+      "id": "word_sorting_140"
+    },
+    {
+      "content_hash": "30331ab8631a87a7f322f76af97d9092c864d77be0ea7ca374f1c11b469f1177",
+      "id": "word_sorting_176"
+    },
+    {
+      "content_hash": "26b2aa762c758470d5749c016185eb946b4c1ae7a876f54aa4ea24a23c03728e",
+      "id": "word_sorting_185"
+    },
+    {
+      "content_hash": "4168ee6cbdb1d98fb023062511fd2ece37112752bac7bc124dc5be9180dc6528",
+      "id": "word_sorting_218"
+    },
+    {
+      "content_hash": "6882124c1c003046c62f640535268ada78bec634c44972024cb6cc9056b1bbc4",
+      "id": "word_sorting_238"
+    },
+    {
+      "content_hash": "f686790773015b0d5cbfdb8b8a959e53e55fa328a73c34e46f2f9dbe6edd7dfb",
+      "id": "word_sorting_240"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "dataset_name",
+  "task": "inspect_evals/bbh",
+  "task_args": {
+    "prompt_type": "zero_shot",
+    "subset_name": "word_sorting"
+  },
+  "verified_with": "inspect-evals==0.30.0"
+}

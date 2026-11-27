@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from local_evals.config import Endpoint
 from local_evals.siftkit import BenchClient, BenchError, parse_completion
@@ -147,3 +148,40 @@ def test_non_object_stream_frame_is_a_bench_error() -> None:
                 {"model": "preset-a"}
             )
         )
+
+
+def test_overrides_travel_in_the_header_for_chat_and_in_the_body_for_identity() -> None:
+    fake = FakeBench()
+    client = client_for(fake)
+    variant = {"NumCtx": 32768, "KvCacheQuantization": "f16"}
+
+    assert client.identity("preset-a", variant).resident.matches is False
+    loaded = client.chat({"model": "preset-a", "messages": [], "max_tokens": 1}, variant)
+    identity = client.identity("preset-a", variant)
+
+    assert loaded.status_code == 200 and loaded.generation == 4
+    assert identity.resident.matches is True
+    assert identity.requested.overrides == variant
+    assert identity.requested.settings.NumCtx == 32768
+    assert identity.residency.keyHash == loaded.residency != RESIDENCY
+    assert client.identity("preset-a").resident.matches is False
+    sent = fake.requests[1]
+    assert sent.headers["x-siftkit-bench-overrides"] == '{"KvCacheQuantization":"f16","NumCtx":32768}'
+    assert all(
+        "x-siftkit-bench-overrides" not in request.headers for request in (fake.requests[0], fake.requests[2])
+    )
+
+
+def test_identity_with_non_object_overrides_is_rejected() -> None:
+    fake = FakeBench()
+    raw = httpx.Client(base_url="http://127.0.0.1:4765/bench/v1", transport=fake.transport())
+    with pytest.raises(ValidationError):
+        raw.post("/identity", json={"model": "preset-a", "overrides": ["NumCtx"]})
+
+
+def test_an_unloadable_variant_is_a_measured_400_not_an_exception() -> None:
+    fake = FakeBench(unloadable=frozenset({"NumCtx"}))
+    response = client_for(fake).chat(
+        {"model": "preset-a", "messages": [], "max_tokens": 1}, {"NumCtx": 999_999}
+    )
+    assert response.status_code == 400 and fake.resident_overrides == {}

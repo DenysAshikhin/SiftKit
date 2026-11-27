@@ -3,10 +3,13 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:
 
 import {
   BENCH_GENERATION_HEADER,
+  BENCH_OVERRIDES_HEADER,
   BENCH_RESIDENCY_HEADER,
   BENCH_ROUTE_PREFIX,
   BenchIdentityRequestSchema,
   BenchIdentityResponseSchema,
+  BenchPresetOverridesSchema,
+  type BenchPresetOverrides,
   type BenchResidentCard,
 } from '@siftkit/contracts';
 import type { ModelRuntimePreset } from '../../config/types.ts';
@@ -14,6 +17,8 @@ import { Exl3PresetAdapter } from '../../inference-presets/exl3-preset-adapter.t
 import { toError } from '../../lib/errors.ts';
 import { JsonObjectSchema, JsonValueSchema } from '../../lib/json-types.ts';
 import type { TokenEncodeBody } from '../../llm-protocol/inference-client.ts';
+import { parseJsonText } from '../../lib/json.ts';
+import type { ModelRequestIntent } from '../../lib/model-request-intent.ts';
 import { z } from '../../lib/zod.ts';
 import { readConfig } from '../config-store.ts';
 import { readBody, sendBodyReadError, sendJson } from '../http-utils.ts';
@@ -58,19 +63,43 @@ const BenchChatBodySchema = z.object({
   stream_options: ChatStreamOptionsField,
 }).catchall(JsonValueSchema);
 
-export function benchResidencyHash(ctx: ServerContext, preset: ModelRuntimePreset): string {
-  return createHash('sha256').update(ctx.modelRuntime.getPresetResidencyKey(preset)).digest('hex').slice(0, 16);
+export function benchResidencyHash(residencyKey: string): string {
+  return createHash('sha256').update(residencyKey).digest('hex').slice(0, 16);
 }
 
-function residencyHeaders(ctx: ServerContext, preset: ModelRuntimePreset): OutgoingHttpHeaders {
+function residencyHeaders(ctx: ServerContext, residencyKey: string): OutgoingHttpHeaders {
   return {
-    [BENCH_RESIDENCY_HEADER]: benchResidencyHash(ctx, preset),
+    [BENCH_RESIDENCY_HEADER]: benchResidencyHash(residencyKey),
     [BENCH_GENERATION_HEADER]: String(ctx.modelRuntime.getGeneration()),
   };
 }
 
+/** The parsed override header, or {} when the header is absent; a malformed header throws with its cause. */
+function readBenchOverrides(req: IncomingMessage): BenchPresetOverrides {
+  const header = req.headers[BENCH_OVERRIDES_HEADER];
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (raw === undefined) return {};
+  try {
+    return parseJsonText(raw, BenchPresetOverridesSchema);
+  } catch (error) {
+    throw new Error(`Invalid X-SiftKit-Bench-Overrides: ${toError(error).message}`, { cause: error });
+  }
+}
+
 /** What an admitted bench request may forward with; the endpoint's finally releases the lock. */
-type AdmittedBenchRequest = { lock: ModelRequestLock; preset: ModelRuntimePreset; baseUrl: string };
+type AdmittedBenchRequest = { lock: ModelRequestLock; preset: ModelRuntimePreset; baseUrl: string; residencyKey: string };
+
+/** Resolves a bench variant to its preset and residency key; a variant the adapter cannot turn into a load request throws here. */
+function resolveBenchVariant(
+  ctx: ServerContext,
+  presetId: string,
+  overrides: BenchPresetOverrides,
+): { preset: ModelRuntimePreset; residencyKey: string } {
+  const preset = previewModelRequestTarget(ctx, {
+    presetId: null, model: null, modelPresetId: presetId, modelPresetOverrides: overrides,
+  }).modelPreset;
+  return { preset, residencyKey: ctx.modelRuntime.getPresetResidencyKey(preset) };
+}
 
 /** Admits a benchmark request for one saved preset; answers the response itself and returns null when it cannot. */
 async function admitBenchRequest(
@@ -83,9 +112,13 @@ async function admitBenchRequest(
     sendJson(res, 503, { error: RUNTIME_REQUIRED_MESSAGE });
     return null;
   }
-  const intent = { presetId: null, model: null, modelPresetId: presetId };
+  let intent: ModelRequestIntent;
+  let residencyKey: string;
   try {
-    previewModelRequestTarget(ctx, intent);
+    // The override header joins the preview: a bad header is a 400 like an unknown or unloadable preset.
+    const overrides = readBenchOverrides(req);
+    residencyKey = resolveBenchVariant(ctx, presetId, overrides).residencyKey;
+    intent = { presetId: null, model: null, modelPresetId: presetId, modelPresetOverrides: overrides };
   } catch (error) {
     sendJson(res, 400, { error: toError(error).message });
     return null;
@@ -108,7 +141,7 @@ async function admitBenchRequest(
     sendJson(res, 503, { error: `Model preset '${preset.id}' has no BaseUrl.` });
     return null;
   }
-  return { lock, preset, baseUrl: preset.BaseUrl };
+  return { lock, preset, baseUrl: preset.BaseUrl, residencyKey };
 }
 
 class BenchModelsEndpoint implements RouteEndpoint {
@@ -134,7 +167,7 @@ class BenchChatEndpoint implements RouteEndpoint {
     }
     const admitted = await admitBenchRequest(ctx, req, res, body.model);
     if (admitted === null) return;
-    const { lock, preset, baseUrl } = admitted;
+    const { lock, preset, baseUrl, residencyKey } = admitted;
     try {
       const modelName = preset.Model ?? preset.id;
       const forwarded = { ...body, model: modelName, max_tokens: maxTokens };
@@ -150,7 +183,7 @@ class BenchChatEndpoint implements RouteEndpoint {
           presetId: preset.id,
         },
         usageOptIn: readUsageOptIn(body),
-      }, residencyHeaders(ctx, preset));
+      }, residencyHeaders(ctx, residencyKey));
     } catch (error) {
       if (!res.headersSent && !res.destroyed) sendJson(res, 502, { error: toError(error).message });
       else res.destroy(toError(error));
@@ -206,25 +239,30 @@ function residentMatches(card: TabbyModelCard | null, preset: ModelRuntimePreset
 
 class BenchIdentityEndpoint implements RouteEndpoint {
   async handle(ctx: ServerContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    let model: string;
+    let body: z.infer<typeof BenchIdentityRequestSchema>;
     try {
-      model = parseRequestBody(await readBody(req), BenchIdentityRequestSchema).model;
+      body = parseRequestBody(await readBody(req), BenchIdentityRequestSchema);
     } catch (error) {
       sendBodyReadError(res, toError(error), { error: toError(error).message });
       return;
     }
+    const overrides = body.overrides ?? {};
+    const engine = readConfig(ctx.configPath).Server.Engines.Exl3;
+    const runtime = ctx.modelRuntime;
+    const applied = ctx.appliedModelPresetState.getPreset();
     let preset: ModelRuntimePreset;
+    let presetResidencyKey: string;
     try {
-      preset = previewModelRequestTarget(ctx, { presetId: null, model: null, modelPresetId: model }).modelPreset;
+      // An unloadable variant (model path outside the root, KV mode with no draft) is a 400, not a 500.
+      const variant = resolveBenchVariant(ctx, body.model, overrides);
+      preset = variant.preset;
+      presetResidencyKey = variant.residencyKey;
     } catch (error) {
       sendJson(res, 400, { error: toError(error).message });
       return;
     }
-    const engine = readConfig(ctx.configPath).Server.Engines.Exl3;
-    const runtime = ctx.modelRuntime;
-    const applied = ctx.appliedModelPresetState.getPreset();
     const sameResidency = runtime.getModelState() === 'ready'
-      && runtime.getPresetResidencyKey(preset) === runtime.getPresetResidencyKey(applied);
+      && presetResidencyKey === runtime.getPresetResidencyKey(applied);
     let card: TabbyModelCard | null = null;
     if (sameResidency && preset.BaseUrl) {
       try {
@@ -238,7 +276,7 @@ class BenchIdentityEndpoint implements RouteEndpoint {
     const managed = engine.Managed && !preset.ExternalServerEnabled;
     const matches = sameResidency && residentMatches(card, preset, engine.ModelRoot);
     sendJson(res, 200, BenchIdentityResponseSchema.parse({
-      requested: { presetId: preset.id, settings: preset },
+      requested: { presetId: preset.id, overrides, settings: preset },
       resident: { matches, card: matches ? toResidentCard(card) : null },
       // A managed load of a drafting preset already asserted the engine's drafting log line.
       drafting: { configured: preset.SpeculativeEnabled, verified: matches && managed && preset.SpeculativeEnabled ? true : null },
@@ -249,7 +287,7 @@ class BenchIdentityEndpoint implements RouteEndpoint {
         entrypoint: engine.Entrypoint,
         environment: engine.Environment,
       },
-      residency: { keyHash: benchResidencyHash(ctx, preset), generation: runtime.getGeneration() },
+      residency: { keyHash: benchResidencyHash(presetResidencyKey), generation: runtime.getGeneration() },
     }));
   }
 }

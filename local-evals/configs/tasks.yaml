@@ -2,17 +2,117 @@
 tasks:
   - id: inspect_evals/gsm8k
     evaluator: inspect
+    factory: inspect_evals.gsm8k:gsm8k
     sandbox: false
     judge: false
+    tools: false
     extras: []
     dataset: openai/gsm8k
+    gated: false
     license: null
+    primary_metric: null
+    report_metrics: []
+    stratify_by: null
     verified_with: inspect-evals==0.30.0
   - id: local_evals/structured_output
     evaluator: inspect
+    factory: local_evals.tasks.inspect_bindings:structured_output
     sandbox: false
     judge: false
+    tools: false
     extras: []
     dataset: null
+    gated: false
     license: null
+    primary_metric: null
+    report_metrics: []
+    stratify_by: null
     verified_with: inspect-ai==0.3.292
+  - id: local_evals/mock_tools
+    evaluator: inspect
+    factory: local_evals.tasks.inspect_bindings:mock_tools
+    sandbox: false
+    judge: false
+    tools: true
+    extras: []
+    dataset: null
+    gated: false
+    license: null
+    primary_metric: mock_tools_scorer.correct
+    report_metrics: [mock_tools_scorer.calls_correct, mock_tools_scorer.answer_correct]
+    stratify_by: category
+    verified_with: inspect-ai==0.3.292
+  # Downloaded from a pinned URL, not Hugging Face; no licence is stated in the package or the file.
+  - id: inspect_evals/gpqa_diamond
+    evaluator: inspect
+    factory: inspect_evals.gpqa:gpqa_diamond
+    sandbox: false
+    judge: false
+    tools: false
+    extras: []
+    dataset: https://openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv
+    gated: false
+    license: null
+    primary_metric: choice
+    report_metrics: []
+    stratify_by: high_level_domain
+    verified_with: inspect-evals==0.30.0
+  - id: inspect_evals/mmlu_pro
+    evaluator: inspect
+    factory: inspect_evals.mmlu_pro:mmlu_pro
+    sandbox: false
+    judge: false
+    tools: false
+    extras: []
+    dataset: TIGER-Lab/MMLU-Pro
+    gated: false
+    license: mit
+    primary_metric: choice
+    report_metrics: []
+    stratify_by: subject
+    verified_with: inspect-evals==0.30.0
+  # One invocation covers one subset (task_args.subset_name).
+  - id: inspect_evals/bbh
+    evaluator: inspect
+    factory: inspect_evals.bbh:bbh
+    sandbox: false
+    judge: false
+    tools: false
+    extras: []
+    dataset: Joschka/big_bench_hard
+    gated: false
+    license: mit
+    primary_metric: bbh_scorer
+    report_metrics: []
+    stratify_by: dataset_name
+    verified_with: inspect-evals==0.30.0
+  # expression_equivalance always asks a grader model; no task argument switches it off.
+  - id: inspect_evals/math
+    evaluator: inspect
+    factory: inspect_evals.math:math
+    sandbox: false
+    judge: true
+    tools: false
+    extras: [math]
+    dataset: SevenAIGmbH/MATH-lighteval
+    gated: false
+    license: mit
+    primary_metric: expression_equivalance
+    report_metrics: [expression_exact_match, expression_exact_match_sympy]
+    stratify_by: subject
+    verified_with: inspect-evals==0.30.0
+  # Data is a sparse git checkout of the gorilla repository at a pinned commit.
+  - id: inspect_evals/bfcl
+    evaluator: inspect
+    factory: inspect_evals.bfcl:bfcl
+    sandbox: false
+    judge: false
+    tools: true
+    extras: [bfcl]
+    dataset: https://github.com/ShishirPatil/gorilla@dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a
+    gated: false
+    license: apache-2.0
+    primary_metric: bfcl_scorer
+    report_metrics: []
+    stratify_by: category_name
+    verified_with: inspect-evals==0.30.0

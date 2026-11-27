@@ -52,6 +52,16 @@ export function resolveModelRequestContext(
     modelPreset = matched;
   }
 
+  const overrides = intent.modelPresetOverrides;
+  // Overrides without a named preset could land on the applied selection, which a caller never asked for.
+  if (overrides !== undefined && Object.keys(overrides).length > 0 && (intent.modelPresetId === null || intent.modelPresetId === undefined)) {
+    throw new Error('Model preset overrides require modelPresetId.');
+  }
+  if (overrides !== undefined) {
+    // The clone keeps the saved preset and the applied snapshot untouched.
+    modelPreset = { ...modelPreset, ...overrides };
+  }
+
   const executionConfig = structuredClone(config);
   const modelIndex = executionConfig.Server.ModelPresets.Presets
     .findIndex((preset) => preset.id === modelPreset.id);

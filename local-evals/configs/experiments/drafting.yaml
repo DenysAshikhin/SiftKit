@@ -1,0 +1,18 @@
+# MTP drafting on and off. Quality should not move; this harness does not measure speed.
+# tool_mode is emulated: quick has tool tasks and this engine does not parse native tool calls.
+name: drafting-27b
+endpoint: siftkit-local
+generation: fixed-v1
+suite: quick
+reference: draft-on
+changed_field: SpeculativeEnabled
+repeats: 1
+variants:
+  - id: draft-on
+    preset: exl3-3-8-27b-5bpw
+    overrides: { NumCtx: 32768 }
+    tool_mode: emulated
+  - id: draft-off
+    preset: exl3-3-8-27b-5bpw
+    overrides: { NumCtx: 32768, SpeculativeEnabled: false }
+    tool_mode: emulated

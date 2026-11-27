@@ -1,0 +1,23 @@
+# Weight quantization of Flash-Next: 4.18 bpw against 3.50 bpw. There is no saved preset for the
+# 3.50 bpw directory, so the variant overrides ModelPath on the 4.18 bpw preset.
+# NcpuMoe must differ for the smaller quant to use the VRAM it frees; `plan` will warn that two
+# fields differ. That is expected and is reported as an operational difference.
+# tool_mode is emulated: quick has tool tasks and this engine does not parse native tool calls.
+# Copy to configs/experiments/local/weight_quant.yaml (gitignored) and fill in the two marked values.
+name: weight-quant-flash-next
+endpoint: siftkit-local
+generation: fixed-v1
+suite: quick
+reference: bpw-4-18
+changed_field: ModelPath
+repeats: 1
+variants:
+  - id: bpw-4-18
+    preset: exl3-3-8-next-4-18bpw-f16
+    tool_mode: emulated
+  - id: bpw-3-50
+    preset: exl3-3-8-next-4-18bpw-f16
+    overrides:
+      ModelPath: "<ModelRoot>\\<3.50 bpw model directory>"   # fill in
+      NcpuMoe: 432                                           # fill in the value that fits
+    tool_mode: emulated

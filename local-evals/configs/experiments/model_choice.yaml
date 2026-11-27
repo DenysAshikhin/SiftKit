@@ -1,0 +1,16 @@
+# A deployment comparison between two saved presets. Not a quantization result: the models differ.
+# tool_mode is emulated: quick has tool tasks and this engine does not parse native tool calls.
+name: model-choice
+endpoint: siftkit-local
+generation: fixed-v1
+suite: quick
+reference: dense-27b
+changed_field: null
+repeats: 1
+variants:
+  - id: dense-27b
+    preset: exl3-3-8-27b-5bpw
+    tool_mode: emulated
+  - id: flash-next
+    preset: exl3-3-8-next-4-18bpw-f16
+    tool_mode: emulated

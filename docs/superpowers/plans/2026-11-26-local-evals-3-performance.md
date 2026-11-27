@@ -33,7 +33,7 @@ As plan 2: goal, files, decisions (names, signatures, schemas, formulas, file co
 | `Variant`, `ResolvedManifest`, `resolve_experiment`, `Strict`, `load_yaml` | `config.py` | Variants are reused as they are. |
 | `RunStore` | `runstore.py` | Perf runs use the same directory layout. |
 | `prepare` step of `run_manifest` | `runner.py` | Extracted in Task 5 so the probe loads and verifies a variant the same way. |
-| `LOCAL_TASKS`, the adapter, catalogue fields | plan 2 | Long-context tasks are ordinary local tasks. |
+| Catalogue task factories, the adapter, catalogue fields | plan 2 | Long-context tasks are ordinary local tasks. |
 | `load_variant`, `VariantData` | `compare.py` | The trade-off summary reads quality from a run. |
 
 ## File map
@@ -786,9 +786,9 @@ Fixture `fixtures/long_context/v1.jsonl`: for each nominal size in 4096, 16384, 
 
 The generator script that writes the fixture is `python -m local_evals.tasks.long_context --write-fixture`; the file it writes is committed.
 
-Binding: `local_evals/long_context` in `LOCAL_TASKS`, with task arguments `nominal_tokens: int | None` and `kind: str | None` that filter the cases, so a suite can hold one entry per size. Scorer `long_context_scorer` returns `{"correct": ..., "stale": ...}`. Sample metadata carries `kind`, `nominal_tokens`, `depth`.
+Binding: a `long_context` task function in `tasks/inspect_bindings.py`, with task arguments `nominal_tokens: int | None` and `kind: str | None` that filter the cases, so a suite can hold one entry per size. Scorer `long_context_scorer` returns `{"correct": ..., "stale": ...}`. Sample metadata carries `kind`, `nominal_tokens`, `depth`.
 
-Catalogue entry: `id: local_evals/long_context`, `factory: null`, `tools: false`, `sandbox: false`, `judge: false`, `gated: false`, `dataset: null`, `primary_metric: long_context_scorer.correct`, `report_metrics: [long_context_scorer.stale]`, `stratify_by: kind`.
+Catalogue entry: `id: local_evals/long_context`, `factory: local_evals.tasks.inspect_bindings:long_context`, `tools: false`, `sandbox: false`, `judge: false`, `gated: false`, `dataset: null`, `primary_metric: long_context_scorer.correct`, `report_metrics: [long_context_scorer.stale]`, `stratify_by: kind`.
 
 **Failing test:** `tests/test_long_context_task.py`:
 
@@ -798,7 +798,7 @@ Catalogue entry: `id: local_evals/long_context`, `factory: null`, `tools: false`
 4. **join**: the price list comes after the ledger and has at most 40 lines; the answer equals the price on the list's line for the item named in the target's ledger line; the question names neither the item nor a price.
 5. **conflict**: the corrected value differs from the original; both the original record and the correction are in the prompt; `stale_answer` is the original.
 6. **Scoring**: `"reasoning...\nANSWER: 418"` → correct; `"ANSWER: 17\nANSWER: 418"` → correct (last line wins); `"418"` → `invalid_format`; a conflict case answered with the original value → `incorrect`, `stale 1.0`.
-7. **Binding**: `list_samples("local_evals/long_context", {"nominal_tokens": 4096}, None, "kind")` returns 20 samples in four strata; a mock-model run of one case answering `ANSWER: <right>` is `correct` with both metrics present.
+7. **Binding**: `list_samples("local_evals/long_context", {"nominal_tokens": 4096}, "local_evals.tasks.inspect_bindings:long_context", "kind")` returns 20 samples in four strata; a mock-model run of one case answering `ANSWER: <right>` is `correct` with both metrics present.
 8. Prompt size sanity without a tokenizer: for each size, the prompt's character count is between 3 and 6 times `nominal_tokens`.
 
 Run: `pytest tests/test_long_context_task.py tests/test_inspect_evaluator.py -v`.

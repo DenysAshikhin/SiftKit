@@ -212,7 +212,8 @@ Choose `EXL3 (TabbyAPI)` on an individual preset in Dashboard Settings. Fields w
 `/v1/chat/completions`, it forwards the caller's sampling, `max_tokens` and thinking settings unchanged,
 requires `max_tokens`, and loads the preset transiently: the saved active preset is not changed, and the
 next ordinary request switches back. `POST /bench/v1/identity` reports what is resident and what the
-server could verify. See [local-evals](local-evals/README.md).
+server could verify. A request may carry `X-SiftKit-Bench-Overrides`, a JSON object of load-affecting
+preset fields, to run a variant of a saved preset without saving it. See [local-evals](local-evals/README.md).
 
 ### Status protocol
 The published status file uses a simple boolean-like activity signal:

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { BENCH_GENERATION_HEADER, BENCH_RESIDENCY_HEADER, BenchIdentityResponseSchema } from '@siftkit/contracts';
+import { BENCH_GENERATION_HEADER, BENCH_OVERRIDES_HEADER, BENCH_RESIDENCY_HEADER, BenchIdentityResponseSchema, type BenchPresetOverrides } from '@siftkit/contracts';
 import { getConfigPath } from '../src/config/index.ts';
 import { readConfig, writeConfig } from '../src/status-server/config-store.ts';
 import type { JsonValue } from '../src/lib/json-types.ts';
@@ -39,6 +39,20 @@ function postBench(server: PassthroughServer, path: string, body: JsonValue): Pr
 
 function chatBody(model: string, extra: Record<string, JsonValue> = {}): JsonValue {
   return { model, messages: [{ role: 'user', content: 'hi' }], max_tokens: 64, ...extra };
+}
+
+function postBenchWith(
+  server: PassthroughServer,
+  path: string,
+  body: JsonValue,
+  overridesHeader: string,
+): Promise<HeaderedJsonResponse> {
+  return requestJsonWithHeaders(`${server.baseUrl}/bench/v1${path}`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+    timeoutMs: BENCH_TIMEOUT_MS,
+    headers: { [BENCH_OVERRIDES_HEADER]: overridesHeader },
+  });
 }
 
 test('bench models lists every saved preset without starting another engine', async () => {
@@ -187,6 +201,23 @@ test('bench token encode counts with the named preset tokenizer', async () => {
   assert.equal(server.launcher.encodeRequests.length, 2);
 });
 
+test('a token-encode request with overrides loads that variant', async () => {
+  await using server = await startBenchServer();
+  await postBench(server, '/chat/completions', chatBody('default'));
+  const launchesBefore = server.launcher.launches.length;
+
+  const encoded = await postBenchWith(server, '/token/encode', { model: 'default', text: 'abcdefgh' }, JSON.stringify({ NumCtx: 16_000 }));
+  assert.equal(encoded.statusCode, 200, JSON.stringify(encoded.body));
+  assert.deepEqual(encoded.body, { length: 2 });
+  assert.ok(server.launcher.launches.length > launchesBefore, 'the override variant was loaded');
+
+  const identity = BenchIdentityResponseSchema.parse(
+    (await postBench(server, '/identity', { model: 'default', overrides: { NumCtx: 16_000 } })).body,
+  );
+  assert.equal(identity.resident.matches, true);
+  assert.equal(identity.resident.card?.max_seq_len, 16_000);
+});
+
 test('a streamed bench chat passes the engine\'s frames through', async () => {
   await using server = await startBenchServer();
 
@@ -230,4 +261,106 @@ test('bench token encode and identity reject bad requests before any load', asyn
 
   assert.equal(server.launcher.launches.length, launchesBefore, 'the rejected requests did not launch an engine');
   assert.equal(server.launcher.encodeRequests.length, encodeRequestsBefore, 'the rejected requests did not reach the tokenizer');
+});
+
+test('bench overrides load a variant of a saved preset without touching saved config', async () => {
+  await using server = await startBenchServer();
+  const savedBefore = JSON.stringify(readConfig(getConfigPath()).Server.ModelPresets);
+  const base = await postBench(server, '/chat/completions', chatBody('default'));
+  const launchesBefore = server.launcher.launches.length;
+
+  const variant = await postBenchWith(server, '/chat/completions', chatBody('default'), JSON.stringify({ NumCtx: 16_000 }));
+
+  assert.equal(variant.statusCode, 200, JSON.stringify(variant.body));
+  assert.notEqual(variant.headers[BENCH_RESIDENCY_HEADER], base.headers[BENCH_RESIDENCY_HEADER]);
+  assert.ok(server.launcher.launches.length > launchesBefore, 'the variant was loaded');
+  assert.equal(JSON.stringify(readConfig(getConfigPath()).Server.ModelPresets), savedBefore);
+
+  const asVariant = BenchIdentityResponseSchema.parse(
+    (await postBench(server, '/identity', { model: 'default', overrides: { NumCtx: 16_000 } })).body,
+  );
+  const asSaved = BenchIdentityResponseSchema.parse((await postBench(server, '/identity', { model: 'default' })).body);
+  assert.deepEqual(asVariant.requested.overrides, { NumCtx: 16_000 });
+  assert.equal(asVariant.requested.settings.NumCtx, 16_000);
+  assert.equal(asVariant.resident.matches, true);
+  assert.equal(asVariant.resident.card?.max_seq_len, 16_000);
+  assert.equal(asVariant.residency.keyHash, variant.headers[BENCH_RESIDENCY_HEADER]);
+  assert.deepEqual(asSaved.requested.overrides, {});
+  assert.equal(asSaved.resident.matches, false);
+});
+
+test('a KV-cache override changes the cache mode the engine reports', async () => {
+  await using server = await startBenchServer();
+  await postBench(server, '/chat/completions', chatBody('default'));
+  const saved = BenchIdentityResponseSchema.parse((await postBench(server, '/identity', { model: 'default' })).body);
+  const overrides = { KvCacheQuantization: saved.requested.settings.KvCacheQuantization === 'f16' ? 'q8_0' : 'f16' };
+
+  const chat = await postBenchWith(server, '/chat/completions', chatBody('default'), JSON.stringify(overrides));
+  const variant = BenchIdentityResponseSchema.parse(
+    (await postBench(server, '/identity', { model: 'default', overrides })).body,
+  );
+
+  assert.equal(chat.statusCode, 200, JSON.stringify(chat.body));
+  assert.equal(variant.resident.matches, true);
+  assert.ok(saved.resident.card);
+  assert.ok(variant.resident.card);
+  assert.notEqual(variant.resident.card.cache_mode, saved.resident.card.cache_mode);
+});
+
+test('bench overrides that are malformed, outside the whitelist or unloadable are rejected before any load', async () => {
+  await using server = await startBenchServer();
+  await postBench(server, '/chat/completions', chatBody('default'));
+  const launchesBefore = server.launcher.launches.length;
+  const send = (header: string) => postBenchWith(server, '/chat/completions', chatBody('default'), header);
+
+  const sampling = await send(JSON.stringify({ Temperature: 0.2 }));
+  assert.equal(sampling.statusCode, 400);
+  assert.match(String(sampling.body.error), /X-SiftKit-Bench-Overrides.*Temperature/isu);
+  assert.equal((await send('{not json')).statusCode, 400);
+  assert.equal((await send(JSON.stringify({ NumCtx: 'big' }))).statusCode, 400);
+  const conflicting = await send(JSON.stringify({ RamDiskCache: true, DiskCacheDir: 'C:\\exl3-cache' }));
+  assert.equal(conflicting.statusCode, 400);
+  assert.match(String(conflicting.body.error), /two disk caches/u);
+  const outside = await send(JSON.stringify({ ModelPath: 'C:\\elsewhere\\model' }));
+  assert.equal(outside.statusCode, 400);
+  assert.match(String(outside.body.error), /inside ModelRoot/u);
+  const identity = await postBench(server, '/identity', { model: 'default', overrides: { Temperature: 0.2 } });
+  assert.equal(identity.statusCode, 400);
+  const encode = await postBenchWith(server, '/token/encode', { model: 'default', text: 'abcd' }, '{not json');
+  assert.equal(encode.statusCode, 400);
+
+  assert.equal(server.launcher.launches.length, launchesBefore);
+});
+
+test('every whitelisted override changes the residency identity', async () => {
+  await using server = await startBenchServer();
+  const saved = BenchIdentityResponseSchema.parse((await postBench(server, '/identity', { model: 'default' })).body);
+  const s = saved.requested.settings;
+
+  // ModelPath is covered by the 400 case above: the fixture has one model directory.
+  const rows: Array<[BenchPresetOverrides, BenchPresetOverrides]> = [
+    [{}, { Model: 'bench-renamed' }],
+    [{}, { NumCtx: s.NumCtx + 4096 }],
+    [{}, { KvCacheQuantization: s.KvCacheQuantization === 'f16' ? 'q8_0' : 'f16' }],
+    [{}, { NcpuMoe: s.NcpuMoe + 8 }],
+    [{}, { UBatchSize: s.UBatchSize * 2 }],
+    [{}, { ParallelSlots: s.ParallelSlots + 1 }],
+    [{}, { SpeculativeEnabled: !s.SpeculativeEnabled }],
+    [{}, { SpeculativeDraftMax: s.SpeculativeDraftMax + 1 }],
+    [{}, { HybridDraftTokens: s.HybridDraftTokens + 1 }],
+    [{ SpeculativeEnabled: true }, { SpeculativeEnabled: true, SpeculativeDynamic: !s.SpeculativeDynamic }],
+    [{ SpeculativeEnabled: true }, { SpeculativeEnabled: true, SparseDraftHead: s.SparseDraftHead + 1024 }],
+    [{}, { RamDiskCache: !s.RamDiskCache }],
+    [{ RamDiskCache: false }, { RamDiskCache: false, DiskCacheDir: 'C:\\exl3-cache-b' }],
+  ];
+
+  for (const [base, changed] of rows) {
+    const baseResponse = await postBench(server, '/identity', { model: 'default', overrides: base });
+    assert.equal(baseResponse.statusCode, 200, JSON.stringify({ base, body: baseResponse.body }));
+    const changedResponse = await postBench(server, '/identity', { model: 'default', overrides: changed });
+    assert.equal(changedResponse.statusCode, 200, JSON.stringify({ changed, body: changedResponse.body }));
+    const baseIdentity = BenchIdentityResponseSchema.parse(baseResponse.body);
+    const changedIdentity = BenchIdentityResponseSchema.parse(changedResponse.body);
+    assert.notEqual(changedIdentity.residency.keyHash, baseIdentity.residency.keyHash, JSON.stringify({ base, changed }));
+  }
 });

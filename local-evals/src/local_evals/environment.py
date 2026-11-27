@@ -1,20 +1,27 @@
 """Captures what a run ran on. Reads files and asks git and nvidia-smi; never runs the engine."""
 
+import hashlib
 import platform
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
+from typing import TypeVar
 
 from local_evals.config import Strict
-from local_evals.runstore import utc_text
-from local_evals.siftkit import Identity
+from local_evals.siftkit import EngineIdentity, Identity
+
+T = TypeVar("T")
 
 PACKAGES = ("inspect-ai", "inspect-evals", "openai", "httpx", "pydantic")
 # How long a probe command may run before its field is reported unavailable.
 PROBE_TIMEOUT_SECONDS = 20
+
+
+def utc_text(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass(frozen=True)
@@ -34,6 +41,8 @@ class Gpu(Strict):
 
 
 class Environment(Strict):
+    """environment.json: the host, captured once per run."""
+
     started_at_utc: str
     os: str
     cpu: str | None
@@ -41,12 +50,36 @@ class Environment(Strict):
     gpu: Gpu | None
     packages: dict[str, str | None]
     siftkit: GitState | None
-    tabbyapi: GitState | None
-    exllamav3_version: str | None
     unavailable: dict[str, str]
-    identity: Identity | None
     scrubbed_env: list[str]
     mocked: bool
+
+
+class ModelFile(Strict):
+    name: str
+    size: int
+    modified_utc: str
+    # Only for .json files up to HASHED_FILE_LIMIT_BYTES; weight files are listed, never read.
+    sha256: str | None
+
+
+class VariantEnvironment(Strict):
+    """variants/<id>/environment.json: what served one variant."""
+
+    identity: Identity | None
+    tabbyapi: GitState | None
+    exllamav3_version: str | None
+    model_files: list[ModelFile] | None
+    unavailable: dict[str, str]
+
+    def backend(self) -> tuple[EngineIdentity | None, GitState | None, str | None]:
+        """The backend build: the identity's engine block, the Tabby commit, the ExLlamaV3 version."""
+        engine = self.identity.engine if self.identity is not None else None
+        return engine, self.tabbyapi, self.exllamav3_version
+
+
+# Larger .json files are listed but not read; weight files are never read.
+HASHED_FILE_LIMIT_BYTES = 1024 * 1024
 
 
 def run_probe(command: list[str]) -> str | Unavailable:
@@ -78,11 +111,15 @@ def git_state(directory: Path) -> GitState | Unavailable:
 
 def exllamav3_version(python_path: Path) -> str | Unavailable:
     """Version of the engine installed next to `python_path`, read from its dist-info directory name."""
-    site_packages = python_path.parent.parent / "Lib" / "site-packages"
-    matches = sorted(site_packages.glob("exllamav3-*.dist-info"))
-    if not matches:
-        return Unavailable(f"no exllamav3 dist-info directory under {site_packages}")
-    return matches[-1].name.removeprefix("exllamav3-").removesuffix(".dist-info")
+    root = python_path.parent.parent
+    posix = root / "lib" / "python*" / "site-packages"
+    candidates = [root / "Lib" / "site-packages"]
+    candidates += [directory / "site-packages" for directory in sorted((root / "lib").glob("python*"))]
+    for site_packages in candidates:
+        matches = sorted(site_packages.glob("exllamav3-*.dist-info"))
+        if matches:
+            return matches[-1].name.removeprefix("exllamav3-").removesuffix(".dist-info")
+    return Unavailable(f"no exllamav3 dist-info directory under {candidates[0]} or {posix}")
 
 
 def _gpu() -> Gpu | Unavailable:
@@ -104,39 +141,78 @@ def _package_version(name: str) -> str | None:
         return None
 
 
-def collect_environment(
-    identity: Identity | None,
-    repo_root: Path,
-    started_at: datetime,
-    *,
-    scrubbed_env: list[str],
-    mocked: bool,
+def model_files(model_path: Path) -> list[ModelFile] | Unavailable:
+    """Top-level files of a model directory, sorted by name; small .json files are hashed."""
+    if not model_path.is_dir():
+        return Unavailable(f"model directory does not exist: {model_path}")
+    files: list[ModelFile] = []
+    for path in sorted(model_path.iterdir(), key=lambda item: item.name):
+        if not path.is_file():
+            continue
+        stat = path.stat()
+        digest: str | None = None
+        if path.suffix == ".json" and stat.st_size <= HASHED_FILE_LIMIT_BYTES:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        files.append(
+            ModelFile(
+                name=path.name,
+                size=stat.st_size,
+                modified_utc=utc_text(datetime.fromtimestamp(stat.st_mtime, tz=UTC)),
+                sha256=digest,
+            )
+        )
+    return files
+
+
+def _resolve(name: str, result: T | Unavailable, unavailable: dict[str, str]) -> T | None:
+    """Record the probe's reason when it is unavailable; return its value, or None."""
+    if isinstance(result, Unavailable):
+        unavailable[name] = result.reason
+        return None
+    return result
+
+
+def collect_host(
+    repo_root: Path, started_at: datetime, *, scrubbed_env: list[str], mocked: bool
 ) -> Environment:
-    gpu = _gpu()
-    siftkit = git_state(repo_root)
-    tabbyapi = git_state(Path(identity.engine.workingDirectory)) if identity is not None else None
-    engine_version = exllamav3_version(Path(identity.engine.pythonPath)) if identity is not None else None
     unavailable: dict[str, str] = {}
-    if isinstance(gpu, Unavailable):
-        unavailable["gpu"] = gpu.reason
-    if isinstance(siftkit, Unavailable):
-        unavailable["siftkit"] = siftkit.reason
-    if isinstance(tabbyapi, Unavailable):
-        unavailable["tabbyapi"] = tabbyapi.reason
-    if isinstance(engine_version, Unavailable):
-        unavailable["exllamav3_version"] = engine_version.reason
+    gpu = _resolve("gpu", _gpu(), unavailable)
+    siftkit = _resolve("siftkit", git_state(repo_root), unavailable)
     return Environment(
         started_at_utc=utc_text(started_at),
         os=platform.platform(),
         cpu=platform.processor() or None,
         python=sys.version.split()[0],
-        gpu=None if isinstance(gpu, Unavailable) else gpu,
+        gpu=gpu,
         packages={name: _package_version(name) for name in PACKAGES},
-        siftkit=None if isinstance(siftkit, Unavailable) else siftkit,
-        tabbyapi=None if isinstance(tabbyapi, Unavailable) else tabbyapi,
-        exllamav3_version=None if isinstance(engine_version, Unavailable) else engine_version,
+        siftkit=siftkit,
         unavailable=unavailable,
-        identity=identity,
         scrubbed_env=scrubbed_env,
         mocked=mocked,
+    )
+
+
+def collect_variant(identity: Identity | None) -> VariantEnvironment:
+    """What served one variant; a mock run has an empty one."""
+    if identity is None:
+        return VariantEnvironment(
+            identity=None, tabbyapi=None, exllamav3_version=None, model_files=None, unavailable={}
+        )
+    model_path = identity.requested.settings.ModelPath
+    files: list[ModelFile] | Unavailable
+    if model_path is None:
+        files = Unavailable("the identity does not report a ModelPath")
+    else:
+        files = model_files(Path(model_path))
+    unavailable: dict[str, str] = {}
+    tabbyapi = _resolve("tabbyapi", git_state(Path(identity.engine.workingDirectory)), unavailable)
+    python_path = Path(identity.engine.pythonPath)
+    engine_version = _resolve("exllamav3_version", exllamav3_version(python_path), unavailable)
+    model_files_value = _resolve("model_files", files, unavailable)
+    return VariantEnvironment(
+        identity=identity,
+        tabbyapi=tabbyapi,
+        exllamav3_version=engine_version,
+        model_files=model_files_value,
+        unavailable=unavailable,
     )

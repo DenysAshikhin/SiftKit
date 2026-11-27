@@ -1,0 +1,171 @@
+{
+  "evaluator": "inspect",
+  "population": 198,
+  "samples": [
+    {
+      "content_hash": "fd49d2870642cbea6a7bbbb88b72b005e41d2bc2fb732438e35fd22f6964ac6e",
+      "id": "rec0Arme2jcXQZnAW"
+    },
+    {
+      "content_hash": "ef956243e7cb811589293bb807d07a561a74fae8617e7e829ccc3de11f358eef",
+      "id": "rec0wZvZgiz320KRs"
+    },
+    {
+      "content_hash": "c047e65969e5a25c65b225263d06b556a5c3152bd9a19897d668eaa391f588e0",
+      "id": "rec1zl5LvaatzGhFt"
+    },
+    {
+      "content_hash": "b64caa3ee3981e1313f2e99904575c428d52f709628a9f05dc1900ec9885c6e4",
+      "id": "rec260hNUCEj109Dj"
+    },
+    {
+      "content_hash": "8811856f20e1b66741b7fb97a1df3f07ccdfa00cff5a713bbf4f76ea909a7571",
+      "id": "rec47oNPXudlTIk4y"
+    },
+    {
+      "content_hash": "4f3c8380a3a991fa390d2e3e90f589307b261cafe259922597062e8d968dceb6",
+      "id": "rec4L69T0Y1AS4AFS"
+    },
+    {
+      "content_hash": "5af8203af766c8e98ba128fb97e29e2ac4d5a006c18570c95268409e36e32373",
+      "id": "rec4UqStf9WUVif1f"
+    },
+    {
+      "content_hash": "178fcd94fc7f62c5fa69ec9924903668b713811c0f41cc0503eee42662be7562",
+      "id": "rec527dNeEtWJrYNl"
+    },
+    {
+      "content_hash": "8a9ae2fe6d4d3e5571f9b9c0b77852f281e33abc61d4ddd5ba94f37c1c7e2933",
+      "id": "rec5eA17Qr1ucNLUf"
+    },
+    {
+      "content_hash": "f2cbec29e3a18a737de8c6a00bdc144ee7c5a6222c36aff737195b40c2b2df40",
+      "id": "rec6sE2CRtD4drtHg"
+    },
+    {
+      "content_hash": "2561321bf4371297c712e4219152ff6c86daf157374548d5653c471da1e31dfa",
+      "id": "recAYkd96NNuNl1Ei"
+    },
+    {
+      "content_hash": "7af376ba458ba05b937da25d722b02d270be0f1d5fdddcad8651400ff4f28394",
+      "id": "recFaL6j8UMhutXrc"
+    },
+    {
+      "content_hash": "9c4149e77fa10791193363f20ed5176bf5bce226630f36d6cc50b4f140310e2d",
+      "id": "recI1ls9OXdxatHQn"
+    },
+    {
+      "content_hash": "4efdf295b1e2ddbe10d223d2f1d9572ce13c9f50f73422f9ed619ce330c2fe8e",
+      "id": "recIMcQfaQNa6vzsT"
+    },
+    {
+      "content_hash": "e37f7946af30a31767590a29e8bda43226655b4c4d2bfea75066781c1d3b5965",
+      "id": "recINSFEYLCyyd08m"
+    },
+    {
+      "content_hash": "c7ee71dcc139e5372fa61405cea18c21d9ecaaf71774ed7c3aa8b09134c0aaad",
+      "id": "recLSzwBUS3olCjhl"
+    },
+    {
+      "content_hash": "e2c2b4b96f445d95b5f148a5980520e371f148ff518ff66b82a41af29aaee9ac",
+      "id": "recO3hvCWRGiG0odN"
+    },
+    {
+      "content_hash": "cfc291e26ce9e4e5cd5dd0647c6c3b502f9673e2594428228c3dca35487eb103",
+      "id": "recOYsaYs6RmtlTDy"
+    },
+    {
+      "content_hash": "2877da1cd68a95384e8517c402c6d4fd7f598674c9e417cc5977f521647da742",
+      "id": "recOvqPKUtyy9ISA1"
+    },
+    {
+      "content_hash": "192f08432494edfc8e98e6b85ad7609ee051f7a11e201134a0006c4efbb0a502",
+      "id": "recPzW1WqRnPs57D6"
+    },
+    {
+      "content_hash": "462244c03798cee70e5b2fb452c04e3b25727f88be531f83b6e98795a303558f",
+      "id": "recS48OsU6kVadBPW"
+    },
+    {
+      "content_hash": "3df58b84875b8ab994ce549d8327d3f30b57e32d4c186145afee735a017f967d",
+      "id": "recVEXvhYxAhELVqB"
+    },
+    {
+      "content_hash": "2de96ded88a42bd8f6654868d28a4ea44c46ad967eb3e497908434bcbeb467b9",
+      "id": "recYOzCsevNz61Lyn"
+    },
+    {
+      "content_hash": "b0227fe0342584c150a8e26947a43850748185b4dba652293487610bdf8b4f14",
+      "id": "recZWeueB7lSPR6wN"
+    },
+    {
+      "content_hash": "b519b21c87e026d2bfd78f1a395d7ab31c168aad15a1f79dda35244b97892cd8",
+      "id": "recaXdGn3FAIkxLGM"
+    },
+    {
+      "content_hash": "fc7c4af575fdc2c312d8ba7736d17ced358c4f1ad777d49bc12ca0fe0e4eba83",
+      "id": "reccOKzFNmyqeJ6ry"
+    },
+    {
+      "content_hash": "d30e840860dd352609cfa2412b27b58636fa3c2e904d842127c176b659ddce4b",
+      "id": "recgXxEgllSGEpELP"
+    },
+    {
+      "content_hash": "21c2644ce350247e7d78f2d8a11ba1560729d07522a34b3a235fc7daa3e7b5c3",
+      "id": "recjJ54TXc04enRkZ"
+    },
+    {
+      "content_hash": "a119bb1d902b5f58fa99e04c27b2b37d8b4ec070b3ecdba64f320eb68d5eb1c2",
+      "id": "recmwwQJnx7ll7bqL"
+    },
+    {
+      "content_hash": "9a865216107ffa24366a1a6489c3766fed86776892707239a0313f547bf0f113",
+      "id": "recnGEpF1srQpaqWq"
+    },
+    {
+      "content_hash": "28b1097684caa79f43b6350bc6c5d729163870021d67a0a2c287763c1447ff1c",
+      "id": "recnTTKdBzfuoZ7w7"
+    },
+    {
+      "content_hash": "db34d2baab69521660fc49ee8b72e8cce9cb8456795f9a3f1c7c5922c3d704e6",
+      "id": "recnawZPumSCLMVgp"
+    },
+    {
+      "content_hash": "e964b79555270a86453a0c24eb3e8a8c32a2c6a3b643917ed44651f05666c3a0",
+      "id": "recnjViFrqlZNL3fY"
+    },
+    {
+      "content_hash": "81c0cd65897876ba69dfc9e92b93e25f2a1426d2971695e70e7a78ada09c9f7e",
+      "id": "recooG6bivTUJpDBz"
+    },
+    {
+      "content_hash": "a4ba19d85bf23353bc7e7bf134edb5a2a8ca94ec40761b88de0c09e83bcc9431",
+      "id": "recpJmTOXx6T48nDJ"
+    },
+    {
+      "content_hash": "c00526331eebc9bbbbf9ba8632965ea5c43faaed045380eaf6ce405f3bbbd001",
+      "id": "recpki12iG9RUGrz9"
+    },
+    {
+      "content_hash": "0b3b19b366abd948096db61d34fcdc4a3f5c416b3a570283c7afdc13d418f339",
+      "id": "recr3VHM4zYf6dMFY"
+    },
+    {
+      "content_hash": "20b72c798a47f8e0fdaae5322df44ab326a6ca8b9733004ddb49a841c84f3892",
+      "id": "recrs0kUo7Ua1xhKO"
+    },
+    {
+      "content_hash": "de31fd94998e9c12aa9e9ce2b6cf910547c8a6e4352abf75dfdd24a8742aa862",
+      "id": "recs3PLPUEMiqg4P8"
+    },
+    {
+      "content_hash": "0bbb1d1bd8e994911d791963cf9bbe0152cfb0cc471efb75f0d67571c3bbbcdc",
+      "id": "recvZlMbpPz0yLDle"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "high_level_domain",
+  "task": "inspect_evals/gpqa_diamond",
+  "task_args": {},
+  "verified_with": "inspect-evals==0.30.0"
+}

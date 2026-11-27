@@ -1,0 +1,18 @@
+# KV-cache precision on the dense 27B. Both variants use a 32k context so that f16 fits in VRAM.
+# tool_mode is emulated: quick has tool tasks and this engine does not parse native tool calls.
+name: kv-quant-27b
+endpoint: siftkit-local
+generation: fixed-v1
+suite: quick
+reference: kv-q8
+changed_field: KvCacheQuantization
+repeats: 1
+variants:
+  - id: kv-q8
+    preset: exl3-3-8-27b-5bpw
+    overrides: { NumCtx: 32768 }
+    tool_mode: emulated
+  - id: kv-f16
+    preset: exl3-3-8-27b-5bpw
+    overrides: { NumCtx: 32768, KvCacheQuantization: f16 }
+    tool_mode: emulated

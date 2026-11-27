@@ -1,0 +1,54 @@
+{
+  "evaluator": "inspect",
+  "population": 250,
+  "samples": [
+    {
+      "content_hash": "8ce48726dfdcd47f07c5eae65a1f6fb971299531b8edfbc97f188d0323403757",
+      "id": "date_understanding_022"
+    },
+    {
+      "content_hash": "408d9eb846a548b90df678405872909f848827dec2698051d6606e8718d21135",
+      "id": "date_understanding_064"
+    },
+    {
+      "content_hash": "b2f4d105d5e537bd793cd2e56107b7d0783a01a6e393d0cc000fee5bd1af2d71",
+      "id": "date_understanding_074"
+    },
+    {
+      "content_hash": "105a3e1b22b958be67c68ce12172aba127627ecae6b3aa4a1de0e10eea0665c1",
+      "id": "date_understanding_091"
+    },
+    {
+      "content_hash": "82f5ec6499ed2dda970a9e98ff9f06a46e50c2e38ee4e507c249f103d82e8d05",
+      "id": "date_understanding_139"
+    },
+    {
+      "content_hash": "59d95e7b0e09f875d1026e759bb61a38056032d8aae7f1dd49926eec0320358b",
+      "id": "date_understanding_142"
+    },
+    {
+      "content_hash": "e60f97b0e1f038d55615684f3db11b24b4c7fe9dfa59015ddd1406b39c076ac5",
+      "id": "date_understanding_160"
+    },
+    {
+      "content_hash": "1583ea1c004c68391d1cea075c41b3b5d78eb7877a2721e4b4f2c7d59cf91303",
+      "id": "date_understanding_221"
+    },
+    {
+      "content_hash": "26fc66f1050a8809fdd8d58e28d0d233b194eb9e9e247b10c6149bad37faab10",
+      "id": "date_understanding_232"
+    },
+    {
+      "content_hash": "013765975c249bef66dd8f6b84e5794b0e023f9f3c23bc486f8104f9e63bbc35",
+      "id": "date_understanding_236"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "dataset_name",
+  "task": "inspect_evals/bbh",
+  "task_args": {
+    "prompt_type": "zero_shot",
+    "subset_name": "date_understanding"
+  },
+  "verified_with": "inspect-evals==0.30.0"
+}

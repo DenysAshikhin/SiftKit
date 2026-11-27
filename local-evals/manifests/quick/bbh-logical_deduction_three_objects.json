@@ -1,0 +1,54 @@
+{
+  "evaluator": "inspect",
+  "population": 250,
+  "samples": [
+    {
+      "content_hash": "45398fcd728fddbb07818d62c8a3fdf7136ec76cf1a8f4849a812252b4084a28",
+      "id": "logical_deduction_three_objects_021"
+    },
+    {
+      "content_hash": "7f3a6963c5ed5bf885129239f3fc201a8b31636718084855481752f72bd4e7dd",
+      "id": "logical_deduction_three_objects_049"
+    },
+    {
+      "content_hash": "4df88d41e7032df2be3dc803335b902a440417437e1d6d4131048f5288913efe",
+      "id": "logical_deduction_three_objects_054"
+    },
+    {
+      "content_hash": "bf7be00e386908f2488a9f0e406291a9b574a47e3c3fc0960be18e1e1c40d5d6",
+      "id": "logical_deduction_three_objects_058"
+    },
+    {
+      "content_hash": "512a13606b10919e30ca97a2dc43bc1d6acac53b9d5f50e270f69d348fda854a",
+      "id": "logical_deduction_three_objects_059"
+    },
+    {
+      "content_hash": "b6ad846af14154becf3d34330df510477d2c3f595b18ed46b6a7372cc1b10148",
+      "id": "logical_deduction_three_objects_115"
+    },
+    {
+      "content_hash": "93c44ec6da155d87261d29c02c8f1f8c2c8a5ae3bdfa5b37c3adbd235ffa33c5",
+      "id": "logical_deduction_three_objects_138"
+    },
+    {
+      "content_hash": "1d04464f3d4a941138b1f535039a5922a087fe6854ae4c38fea8632bcccc718b",
+      "id": "logical_deduction_three_objects_171"
+    },
+    {
+      "content_hash": "a75749639e264010dbee005a0c7b088e35d389a0d8d4d343f4172218690682c2",
+      "id": "logical_deduction_three_objects_193"
+    },
+    {
+      "content_hash": "124fff9ac49e9bb311a1f0548582155de0476e26e2f0f5176d07ac501c486e1a",
+      "id": "logical_deduction_three_objects_196"
+    }
+  ],
+  "seed": 20261126,
+  "stratify_by": "dataset_name",
+  "task": "inspect_evals/bbh",
+  "task_args": {
+    "prompt_type": "zero_shot",
+    "subset_name": "logical_deduction_three_objects"
+  },
+  "verified_with": "inspect-evals==0.30.0"
+}

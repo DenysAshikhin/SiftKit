@@ -31,35 +31,204 @@ Start SiftKit in stable mode from the repository root (`npm run start:status:sta
 
 ```powershell
 local-evals list-models
+local-evals list-tasks
 local-evals doctor --model exl3-3-8-27b-5bpw
 local-evals run --suite smoke --model exl3-3-8-27b-5bpw --dry-run
 local-evals run --suite smoke --model exl3-3-8-27b-5bpw --allow-dataset-download
-local-evals report --run-id <run-id>
+local-evals report --run-id <run-id> --format markdown
+```
+
+Commands:
+
+```text
+local-evals freeze   --suite <name> --seed N [--task <key>] [--count N] [--force] [--allow-dataset-download]
+local-evals plan     --experiment <file> [--resolve] [--calibrate-from <run-id>]
+local-evals run      (--suite <name> --model <preset> | --experiment <file>) [--dry-run] [--mock]
+                     [--allow-dataset-download]          # a suite run also takes --endpoint, --generation
+local-evals resume   --run-id <id> [--experiment <file>] [--mock] [--allow-dataset-download]
+local-evals compare  --reference <run[:variant]> --candidate <run[:variant]> [--metric <name>]
+local-evals compare  --run-id <id> [--metric <name>]     # the run's reference against each other variant
+local-evals report   --run-id <id> [--format markdown|csv]
 ```
 
 `--json` goes before the command and makes the output machine-readable. Exit codes: 0 success,
-1 a doctor check failed, 2 configuration, endpoint or run error.
+1 a doctor check failed, 2 configuration, endpoint, run, run-store or compare error.
+
+Every run reads `configs/tasks.yaml`: each entry names the `module:function` factory the adapter
+imports to build the task, and the primary metric the report shows. No task runs that is not listed.
 
 `run --mock` uses a mock model. It proves the pipeline and nothing else; its report says so.
 
 `doctor --check-overflow` also sends one prompt about 10% larger than the preset's context and requires
 the engine to reject it. A 4xx answer passes; a 5xx answer or an accepted prompt fails.
 
+## Comparing variants
+
+An experiment runs two or more variants over one suite in a single run, then compares each variant
+with the reference on the same frozen samples. The flow is freeze, plan, run, compare:
+
+```powershell
+local-evals freeze --suite <suite> --seed <seed> [--count N]   # once per suite; quick and standard ship frozen
+local-evals plan --experiment configs/experiments/kv_quant.yaml
+local-evals plan --experiment configs/experiments/kv_quant.yaml --resolve
+local-evals run --experiment configs/experiments/kv_quant.yaml --allow-dataset-download
+local-evals compare --run-id <run-id>
+```
+
+`run` and `resume` need `--allow-dataset-download` here because `quick` and `standard` hold
+dataset-backed tasks (see "Setup"); `plan` and `compare` do not.
+
+- `freeze` writes one sample manifest per suite entry under `manifests/`: the chosen sample ids and their
+  content hashes, selected with the seed (stratified when the catalogue names a key). `--count` is the
+  number of samples per entry; without it every sample is frozen. An existing manifest is only
+  overwritten with `--force`. A dataset-backed entry needs `--allow-dataset-download`.
+- `plan` loads no model. Without `--resolve` it compares the variants as the experiment file declares
+  them; with `--resolve` it asks the endpoint for each variant's resolved settings. It prints each
+  variant's differences from the reference, the tasks, the request count, the model swaps and a time
+  range with its basis: `configs/estimates.yaml`, or the per-sample times of an earlier run with
+  `--calibrate-from <run-id>`. `run --experiment <file> --dry-run` prints the same plan.
+- `run --experiment` runs the reference first, then the other variants in file order, each completely
+  before the next. It prints the plan's warnings before it starts.
+- `compare --run-id <id>` compares the run's reference with each other variant. `compare --reference
+  <run>:<variant> --candidate <run>:<variant>` compares variants of two runs; a run with one variant can
+  be named without `:<variant>`. `--metric <name>` compares that metric instead of each task's primary
+  one. The run's `report.md` holds the same comparisons.
+
+### Experiment files
+
+The shipped experiments are in `configs/experiments/`. `weight_quant.example.yaml` needs a model path
+on this machine: copy it to `configs/experiments/local/weight_quant.yaml` (gitignored) and fill in the
+two marked values. An experiment file holds:
+
+- `name`, `endpoint` (from `configs/models.yaml`), `generation` (a profile in `configs/generation/`) and
+  `suite`. Every entry of the suite must name a frozen sample manifest.
+- `reference`: the variant id the others are compared with. It must be `swap: auto`.
+- `variants`: at least two, each with an `id`, a `preset` (a SiftKit model preset id), and optionally
+  `overrides` (preset fields the bench route applies for this variant only), `tool_mode` (`native`, the
+  default, or `emulated`), `swap` (`auto`, the default, or `manual`) and a `note`.
+- `repeats`: passes over every sample per variant, 1 to 10. Repeat r uses seed + r - 1 when the
+  generation profile sets a seed.
+- `changed_field`: the one preset field the experiment means to vary, or `null` for a deployment
+  comparison between different presets.
+
+### What `plan` warns about
+
+- A variant that is identical to the reference.
+- A variant that differs from the reference in more than one field, or in fields other than
+  `changed_field`.
+- A variant on a different preset: offline only the preset name is known to differ; `--resolve` gives
+  the full difference.
+- A variant the endpoint cannot load (with `--resolve`).
+- A `swap: manual` variant: the run pauses before it.
+- Variants that differ in `tool_mode` when the suite has a task that needs tools.
+- A task with no frozen manifest and no limit: its request count and time are unknown.
+
+Preset fields the bench route never applies (sampling, reasoning, timeouts and idle settings;
+`REQUEST_LEVEL_FIELDS` in `planning.py`) are not counted as differences.
+
+### Frozen samples
+
+A comparison pairs the two sides sample by sample, so both must have run the same sample ids with the
+same content. The resolved manifest embeds the frozen sample manifests, and every unit's samples are
+checked against their frozen content hashes; a unit whose samples differ is not written and is listed
+in `errors.jsonl`. Re-freezing a suite (`freeze --force`) changes its manifests, so runs made before it
+differ in protocol from runs made after it: they cannot be compared, and the earlier runs can no longer
+be resumed.
+
+### Reading a comparison
+
+One row per suite entry:
+
+| Column | Meaning |
+|---|---|
+| Task | The suite entry's key. |
+| Metric | The compared metric: the task's primary one, or the one named with `--metric`. |
+| n planned | (sample, repeat) pairs the entry plans: frozen samples times repeats; `a/b` when the sides differ. |
+| n matched | Samples with a model outcome on both sides. |
+| Reference, Candidate | Mean score over each side's completed pairs; a percentage for binary metrics. |
+| Δ | Candidate minus reference over matched samples: percentage points for binary metrics, score units otherwise. |
+| 95% CI | Paired bootstrap over matched samples with a fixed seed. It does not cover prompt sensitivity or dataset choice. |
+| W/L/T | Matched samples on which the candidate scored higher, lower, or the same. |
+| p | Exact McNemar test on matched samples, binary metrics only. With repeats, each sample's repeats are averaged and p is an exact sign test. |
+
+p-values are not adjusted for multiple comparisons. Operational outcomes (`input_too_long`, `timeout`,
+`infra_error`) are listed per side and task under the table and are never counted as wrong answers: such
+a sample is left out of that side's mean and out of the matched samples. A row is marked infeasible,
+with no Δ or tests, when the candidate variant could not be loaded or when no sample of the entry fit
+the context.
+
+`compare` refuses two sides that are not comparable and lists every reason: a different generation
+profile, suite, repeat count or sample manifests; for a task present on both sides, a different task,
+evaluator, task version, scorer or score metric, or a sample whose content hash differs; or a variant
+compared with itself. Differences in preset, overrides and backend build are what a comparison measures.
+
+### Resuming a run
+
+A run is made of units, one per (variant, task, repeat). A unit is written whole when it finishes.
+`resume --run-id <id>` continues the run in place and runs only the units that are not on disk; a
+finished unit is never redone. An interrupted unit runs again from its start, and the logs of the earlier
+attempt are kept beside it as `r<n>.interrupted-<k>`. Variants that completed or could not be loaded are
+skipped. A run stopped by the wall-clock cap (`configs/limits.yaml`) ends as `aborted_wall_cap`, and
+`resume` gives it a new cap.
+
+An experiment run needs `--experiment <file>` again, the file it ran; a mocked run needs `--mock`.
+`resume` refuses (exit code 2):
+
+- when today's resolved manifest differs from the stored one; the error names the first field that
+  differs;
+- when a variant that already started comes back with a different residency than the one it recorded,
+  because its remaining samples would run on a different model;
+- for a manual swap, when the backend is unchanged since the reference ran.
+
+### Comparing two backend builds
+
+The bench route switches presets and overrides, not the backend itself. To compare two builds of
+TabbyAPI or ExLlamaV3:
+
+1. Write an experiment whose candidate has `swap: manual`, usually on the reference's preset, with
+   `changed_field: null`.
+2. `local-evals run --experiment <file>` runs the reference, then pauses with status
+   `paused_manual_swap`.
+3. Stop SiftKit, change the backend, start SiftKit again.
+4. `local-evals resume --run-id <run-id> --experiment <file>` (with `--allow-dataset-download` for a
+   suite with dataset-backed tasks). It refuses when the backend build (the
+   engine identity, the TabbyAPI commit and the ExLlamaV3 version) is the one the reference ran on;
+   otherwise the candidate runs.
+5. `local-evals compare --run-id <run-id>`.
+
+### Tool tasks
+
+`inspect_evals/bfcl` and `local_evals/mock_tools` need tool calls. This engine returns none natively (see
+"Verified capabilities"), so on it these tasks need `tool_mode: emulated`: the tools are described in
+the prompt and the call is parsed from the reply. A `native` variant runs them as is and they fail.
+Every variant of every shipped experiment is `emulated`.
+
 ## What a run writes
 
-`runs/<run-id>/`: `manifest.resolved.json`, `environment.json`, `state.json`, `raw/` (the evaluator's
-own logs, never rewritten), `samples.jsonl`, `errors.jsonl`, `summary.json`, `report.md`, `report.csv`.
+`runs/<run-id>/`:
+
+| Path | Contents |
+|---|---|
+| `manifest.resolved.json` | The resolved manifest: endpoint, generation profile, suite, limits, variants, repeats and the embedded frozen sample manifests. |
+| `state.json` | The run's status (`running`, `completed`, `aborted_wall_cap`, `paused_manual_swap`), the manifest digest, start and finish times. |
+| `environment.json` | The host: OS, CPU, GPU, Python, package versions, the SiftKit commit, scrubbed variable names, whether it was mocked. |
+| `variants/<id>/environment.json` | What served the variant: the identity SiftKit vouched for, the TabbyAPI commit, the ExLlamaV3 version, the model's files. |
+| `variants/<id>/state.json` | The variant's status (`awaiting_manual_swap`, `ready`, `infeasible`, `completed`) and its reason. |
+| `units/<variant>/<key>.r<n>.jsonl` | The sample records of one unit, written whole; a `/` in the task key becomes `__`. |
+| `samples.jsonl` | Every unit's records, rebuilt from `units/` after each unit. |
+| `errors.jsonl` | Work that produced no samples and why (`skipped`, `unavailable`, `infra_error`); only appended to. |
+| `raw/<variant>/<evaluator>/<key>/r<n>/` | The evaluator's own logs, never rewritten; an earlier attempt's logs are in `r<n>.interrupted-<k>`. |
+| `summary.json`, `report.md`, `report.csv` | Written from the files above after `run` and `resume`; `report.md` includes the comparisons. |
 
 A sample's status is one of `correct`, `incorrect`, `invalid_format`, `truncated` (model outcomes) or
-`input_too_long`, `timeout`, `infra_error`, `unavailable`, `skipped` (operational outcomes). Operational
-outcomes are never counted as wrong answers.
+`input_too_long`, `timeout`, `infra_error` (operational outcomes). Operational outcomes are never
+counted as wrong answers.
 
 A task that produced no samples at all (skipped by the wall-clock cap, unavailable, or failed) is
 written to `errors.jsonl` and listed in the report under "Tasks that did not produce samples".
 
-`environment.json` records the machine, package versions, repository commits and the identity SiftKit
-vouched for. A value that could not be read is null and its reason is listed under `unavailable`; the
-report repeats those reasons.
+A value in either `environment.json` that could not be read is null and its reason is listed under
+`unavailable`; the report repeats those reasons.
 
 ## How a model is identified
 
@@ -78,6 +247,37 @@ request switches back, which reloads the model; avoid using SiftKit for other wo
   an evaluator runs.
 - Tasks that execute model output need a Docker sandbox and are reported unavailable without one.
 - Reports contain no prompts or responses; those stay in `raw/`.
+
+## Standard tasks
+
+Checked against `inspect-evals==0.30.0` on 2026-11-26. Every manifest uses seed 20261126; `quick` is a
+regression screen, `standard` the comparison suite. Licences come from the downloaded dataset card or data.
+
+| Task | Suites | Dataset | Licence | Frozen (quick / standard) | Primary metric |
+|---|---|---|---|---|---|
+| `inspect_evals/gpqa_diamond` | quick, standard | `openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv` | not stated | 40 / 198 (all) | `choice` |
+| `inspect_evals/mmlu_pro` | quick, standard (`shuffle: false`, zero-shot) | `TIGER-Lab/MMLU-Pro` | MIT | 40 / 200 | `choice` |
+| `inspect_evals/bbh` | quick, standard: `bbh-date_understanding`, `bbh-logical_deduction_three_objects`, `bbh-tracking_shuffled_objects_three_objects`, `bbh-word_sorting` (`zero_shot`) | `Joschka/big_bench_hard` | MIT | 10 / 50 per subset | `bbh_scorer` |
+| `inspect_evals/bfcl` | quick, standard: the 13 single-turn AST and relevance categories (no `exec_*`, `sql`, `rest`, multi-turn, memory or web search) | `github.com/ShishirPatil/gorilla` at `dac44e7a` | Apache-2.0 | 40 / 200 | `bfcl_scorer` |
+| `local_evals/mock_tools` | quick, standard | `fixtures/tools/v1.jsonl` | repository | 12 / 12 (all) | `mock_tools_scorer.correct` |
+| `local_evals/structured_output` | quick, standard | `fixtures/structured/v1.jsonl` | repository | 6 / 6 (all) | `structured_scorer` |
+| `inspect_evals/math` | none: `judge` (`expression_equivalance` always asks a grader model; no task argument turns it off) | `SevenAIGmbH/MATH-lighteval` | MIT | not frozen | `expression_equivalance` |
+| `inspect_evals/ifeval` | none: not runnable in this release (its extra needs `instruction_following_eval` from a git URL, which `pip install "inspect-evals[ifeval]==0.30.0"` cannot resolve); not catalogued | `google/IFEval` (not downloaded) | not checked | not frozen | not set |
+
+No candidate dataset is gated.
+
+One pass per sample: the harness forces one evaluator epoch per unit, so a task that upstream scores
+over several epochs (GPQA Diamond: 4) is scored once per repeat here. Use `repeats` in an experiment for
+more passes.
+
+Downloaded for this catalogue (2026-11-26; sizes approximate):
+
+- `files.pythonhosted.org`: the `math` and `bfcl` extras, `sympy==1.14.0` (6.3 MB), `mpmath==1.3.0`
+  (0.5 MB), `antlr4-python3-runtime==4.11.1` (under 0.2 MB); the failed `ifeval` attempt installed nothing.
+- `huggingface.co`, without a token: `TIGER-Lab/MMLU-Pro` (about 8 MB), four `Joschka/big_bench_hard`
+  subsets and its few-shot prompts (under 1 MB), `SevenAIGmbH/MATH-lighteval` (about 4 MB).
+- `openaipublic.blob.core.windows.net`: `gpqa_diamond.csv` (1.3 MB).
+- `github.com`: a sparse clone of the BFCL data in `ShishirPatil/gorilla` (about 12 MB on disk).
 
 ## Development
 
@@ -103,6 +303,7 @@ Filled in from the gate checks and `doctor` on this machine. A row that was not 
 | Pyright strict on the Inspect-facing modules | strict; `reportUnknownVariableType` is off in `evaluators/inspect_eval.py` only, because `inspect_ai.eval` has a partially unknown type | 2026-11-26 |
 | Mock model consumes outputs in sample order | ok | 2026-11-26 |
 | Generation profile reaches the wire (`extra_body`) | ok: `top_k`, `min_p` and `chat_template_kwargs` arrive in the request body | 2026-11-26 |
+| Variant overrides reach the wire (`extra_headers`) | ok: `x-siftkit-bench-overrides` arrives on `chat/completions`; no overrides, no header | 2026-11-26 |
 | Bench route reachable, identity matches | ok: `Qwen3.8-27B-exl3-SCP_5.00bpw`, context 165000, chunk 1024 | 2026-11-26 |
 | Backend prefill and decode timing in `usage` | ok | 2026-11-26 |
 | Reasoning returned separately | ok: `reasoning_content` is separate from `content` | 2026-11-26 |
@@ -113,10 +314,26 @@ Filled in from the gate checks and `doctor` on this machine. A row that was not 
 | Context overflow rejected by the engine | ok: HTTP 400 for a 181,398-token prompt against a 165,000-token context | 2026-11-26 |
 | Docker sandbox | unsupported: Docker is not installed | 2026-11-26 |
 | Dataset-backed suite without `--allow-dataset-download` | refused before any load, exit code 2 | 2026-11-26 |
-| Real smoke run | ok: run `20261126T200923Z-b4d08b`, 11 of 11 samples completed (a pipeline check, not a quality measurement) | 2026-11-26 |
+| Per-task catalogue verification | ok: each candidate task checked against `inspect-evals==0.30.0`; `ifeval` is not runnable in that release; status per task in "Standard tasks" | 2026-11-26 |
+| Gated datasets | none among the candidates; no Hugging Face token is sent | 2026-11-26 |
+| Real smoke run | ok: run `20261126T200923Z-b4d08b`, 11 of 11 samples completed (a pipeline check, not a quality measurement). The run directory format changed since: `compare` and `resume` refuse that directory because its manifest no longer validates; `report` still prints the `report.md` it holds | 2026-11-26 |
 
 Preset checked: `exl3-3-8-27b-5bpw`. Re-run `local-evals --json doctor --model <preset> --check-overflow`
 after changing the engine, the preset or the pinned evaluator, and update this table.
 
 Per-sample `reasoning_tokens` is null on this engine: its `usage` does not report reasoning tokens
 separately, so they are included in `output_tokens`.
+
+## First real comparison
+
+Not run yet. With SiftKit running in stable mode:
+
+```powershell
+local-evals doctor --model exl3-3-8-27b-5bpw
+local-evals plan --experiment configs/experiments/kv_quant.yaml --resolve
+local-evals run --experiment configs/experiments/kv_quant.yaml --allow-dataset-download
+local-evals compare --run-id <run-id>
+```
+
+`plan` prints a time range; check it before starting the run. On the assumed estimates the range is
+wide (every sample may use its whole token limit); `--calibrate-from <run-id>` narrows it once a run exists.

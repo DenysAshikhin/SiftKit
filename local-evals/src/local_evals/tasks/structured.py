@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
 
 from jsonschema import Draft202012Validator, validate
 from jsonschema.exceptions import ValidationError as JsonSchemaError
@@ -11,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from local_evals.jsonio import JSON_OBJECT
 from local_evals.records import SampleStatus
 
-DEFAULT_FIXTURE = "structured/v1.jsonl"
+STRUCTURED_FIXTURE = "structured/v1.jsonl"
 
 INSTRUCTION = (
     "Respond with only a JSON object that validates against the JSON Schema below. "
@@ -35,18 +34,6 @@ class TaskScore:
     value: float
     status: SampleStatus
     explanation: str
-
-
-def load_cases(path: Path) -> list[StructuredCase]:
-    cases: list[StructuredCase] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            cases.append(StructuredCase.model_validate_json(line))
-        except ValidationError as error:
-            raise ValueError(f"{path} line {number}: {error}") from error
-    return cases
 
 
 def render_prompt(case: StructuredCase) -> str:

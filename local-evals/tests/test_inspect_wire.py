@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -5,7 +6,9 @@ import pytest
 from local_evals.config import Endpoint, GenerationProfile
 from local_evals.evaluators.base import LiveModel, TaskRunRequest
 from local_evals.evaluators.inspect_eval import InspectEvaluator
-from tests.capture_server import capture_server
+from tests.capture_server import Captured, capture_server
+
+FACTORY = "local_evals.tasks.inspect_bindings:structured_output"
 
 GENERATION = GenerationProfile(
     name="fixed-v1",
@@ -29,11 +32,14 @@ def test_the_generation_profile_and_output_budget_reach_the_endpoint(
             preset="preset-a",
             endpoint=Endpoint(base_url=server.base_url, api_key_env=None),
             api_key="local",
+            overrides={},
+            emulate_tools=False,
         )
         evaluator = InspectEvaluator()
         log = evaluator.run(
             TaskRunRequest(
                 task="local_evals/structured_output",
+                factory=FACTORY,
                 task_args={},
                 model=model,
                 sample_ids=["so-001"],
@@ -43,6 +49,7 @@ def test_the_generation_profile_and_output_budget_reach_the_endpoint(
                 max_retries=1,
                 timeout_seconds=60,
                 log_dir=tmp_path / "log",
+                primary_metric=None,
             )
         )
         samples = list(evaluator.read_samples(log))
@@ -59,3 +66,77 @@ def test_the_generation_profile_and_output_budget_reach_the_endpoint(
     assert (sent.body["temperature"], sent.body["top_p"], sent.body["seed"]) == (1.0, 0.95, 42)
     assert (sent.body["top_k"], sent.body["min_p"]) == (20, 0.0)
     assert sent.body["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "xhigh"}
+
+
+def test_variant_overrides_reach_the_endpoint_as_a_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SIFTBENCH_BASE_URL", raising=False)
+    monkeypatch.delenv("SIFTBENCH_API_KEY", raising=False)
+    with capture_server() as server:
+        endpoint = Endpoint(base_url=server.base_url, api_key_env=None)
+        InspectEvaluator().run(
+            TaskRunRequest(
+                task="local_evals/structured_output",
+                factory=FACTORY,
+                task_args={},
+                model=LiveModel(
+                    preset="preset-a",
+                    endpoint=endpoint,
+                    api_key=None,
+                    overrides={"NumCtx": 32768},
+                    emulate_tools=False,
+                ),
+                sample_ids=["so-001"],
+                limit=None,
+                generation=GENERATION,
+                max_tokens=256,
+                max_retries=1,
+                timeout_seconds=60,
+                log_dir=tmp_path / "log",
+                primary_metric=None,
+            )
+        )
+    assert server.chat_requests()[0].headers["x-siftkit-bench-overrides"] == '{"NumCtx":32768}'
+
+
+def test_native_tools_go_in_the_tools_field_and_emulated_tools_go_in_the_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SIFTBENCH_BASE_URL", raising=False)
+    monkeypatch.delenv("SIFTBENCH_API_KEY", raising=False)
+    sent: dict[bool, Captured] = {}
+    for emulate_tools in (False, True):
+        with capture_server("It is 4C with snow.") as server:
+            endpoint = Endpoint(base_url=server.base_url, api_key_env=None)
+            InspectEvaluator().run(
+                TaskRunRequest(
+                    task="local_evals/mock_tools",
+                    factory="local_evals.tasks.inspect_bindings:mock_tools",
+                    task_args={},
+                    model=LiveModel(
+                        preset="preset-a",
+                        endpoint=endpoint,
+                        api_key=None,
+                        overrides={},
+                        emulate_tools=emulate_tools,
+                    ),
+                    sample_ids=["tool-001"],
+                    limit=None,
+                    generation=GENERATION,
+                    max_tokens=256,
+                    max_retries=1,
+                    timeout_seconds=60,
+                    log_dir=tmp_path / str(emulate_tools),
+                    primary_metric="mock_tools_scorer.correct",
+                )
+            )
+        sent[emulate_tools] = server.chat_requests()[0]
+
+    native_tools = json.dumps(sent[False].body["tools"])
+    assert "get_weather" in native_tools and "lookup_order" in native_tools
+    assert "get_weather" not in json.dumps(sent[False].body["messages"])
+
+    assert "tools" not in sent[True].body
+    messages = json.dumps(sent[True].body["messages"])
+    assert "get_weather" in messages and "lookup_order" in messages

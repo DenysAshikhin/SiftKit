@@ -233,3 +233,48 @@ test('resolution snapshots the model, settings, and operation preset; later edit
   assert.equal(resolvedModel.Temperature, snapshotTemperature);
   assert.equal(resolvedModel.NumCtx, snapshotNumCtx);
 });
+
+test('model preset overrides apply to a clone of the selected preset and never to saved config', () => {
+  const config = createPresetRoutingConfig();
+  const [selected] = config.Server.ModelPresets.Presets;
+  assert.ok(selected);
+  const saved = JSON.stringify(config);
+  const otherKv = selected.KvCacheQuantization === 'f16' ? 'q8_0' : 'f16';
+
+  const context = resolveModelRequestContext(config, getActiveModelPreset(config), {
+    presetId: null,
+    model: null,
+    modelPresetId: selected.id,
+    modelPresetOverrides: { NumCtx: selected.NumCtx + 4096, KvCacheQuantization: otherKv },
+  });
+
+  assert.equal(context.modelPreset.id, selected.id);
+  assert.equal(context.modelPreset.NumCtx, selected.NumCtx + 4096);
+  assert.equal(context.modelPreset.KvCacheQuantization, otherKv);
+  assert.equal(context.modelPreset.Temperature, selected.Temperature);
+  assert.deepEqual(findModelPreset(context.config, selected.id), context.modelPreset);
+  assert.equal(JSON.stringify(config), saved);
+});
+
+test('model preset overrides need a named model preset and must keep the config valid', () => {
+  const config = createPresetRoutingConfig();
+  const [selected] = config.Server.ModelPresets.Presets;
+  assert.ok(selected);
+  const applied = getActiveModelPreset(config);
+
+  assert.throws(
+    () => resolveModelRequestContext(config, applied, { presetId: null, model: null, modelPresetOverrides: { NumCtx: 8192 } }),
+    /require modelPresetId/u,
+  );
+  assert.throws(
+    () => resolveModelRequestContext(config, applied, {
+      presetId: null, model: null, modelPresetId: selected.id,
+      modelPresetOverrides: { RamDiskCache: true, DiskCacheDir: 'C:\\exl3-cache' },
+    }),
+    /two disk caches/u,
+  );
+  const unchanged = resolveModelRequestContext(config, applied, {
+    presetId: null, model: null, modelPresetId: selected.id, modelPresetOverrides: {},
+  });
+  assert.deepEqual(unchanged.modelPreset, selected);
+});

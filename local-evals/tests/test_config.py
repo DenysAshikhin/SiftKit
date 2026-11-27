@@ -12,7 +12,6 @@ from local_evals.config import (
     Suite,
     TaskCatalog,
     load_yaml,
-    resolve_manifest,
 )
 from local_evals.paths import PROJECT_ROOT
 
@@ -24,36 +23,6 @@ def test_endpoint_refuses_a_non_loopback_base_url() -> None:
     for base_url in ("https://api.openai.com/v1", "http://192.168.1.20:4765/bench/v1"):
         with pytest.raises(ValidationError, match="loopback"):
             Endpoint(base_url=base_url, api_key_env=None)
-
-
-def test_shipped_configs_load_and_resolve() -> None:
-    manifest = resolve_manifest(
-        CONFIGS, endpoint="siftkit-local", model="exl3-3-8-27b-5bpw", suite="smoke", generation="fixed-v1"
-    )
-    assert manifest.endpoint.base_url == "http://127.0.0.1:4765/bench/v1"
-    assert [task.task for task in manifest.suite.tasks] == [
-        "inspect_evals/gsm8k",
-        "local_evals/structured_output",
-    ]
-    assert manifest.generation.seed == 42
-    assert manifest.limits.allow_cloud is False
-    assert manifest.provenance is not None and manifest.provenance.nominal_bpw == 5.0
-    assert len(manifest.digest()) == 64
-    again = resolve_manifest(
-        CONFIGS, endpoint="siftkit-local", model="exl3-3-8-27b-5bpw", suite="smoke", generation="fixed-v1"
-    )
-    assert manifest.digest() == again.digest()
-    greedy = resolve_manifest(
-        CONFIGS, endpoint="siftkit-local", model="exl3-3-8-27b-5bpw", suite="smoke", generation="greedy-v1"
-    )
-    assert greedy.digest() != manifest.digest()
-
-
-def test_a_model_without_provenance_resolves_with_none() -> None:
-    manifest = resolve_manifest(
-        CONFIGS, endpoint="siftkit-local", model="unlisted-preset", suite="smoke", generation="fixed-v1"
-    )
-    assert manifest.provenance is None
 
 
 def test_invalid_configs_fail_with_the_file_named(tmp_path: Path) -> None:
@@ -82,11 +51,94 @@ def test_invalid_configs_fail_with_the_file_named(tmp_path: Path) -> None:
         load_yaml(tmp_path / "missing.yaml", GenerationProfile)
 
 
-def test_unknown_names_are_config_errors() -> None:
-    with pytest.raises(ConfigError, match="no-such-endpoint"):
-        resolve_manifest(
-            CONFIGS, endpoint="no-such-endpoint", model="m", suite="smoke", generation="fixed-v1"
-        )
+def test_an_unknown_catalogue_entry_is_a_config_error() -> None:
     catalog = load_yaml(CONFIGS / "tasks.yaml", TaskCatalog)
     with pytest.raises(ConfigError, match="not-in-catalog"):
         catalog.get("not-in-catalog")
+
+
+def test_a_suite_rejects_duplicate_keys_and_a_double_pinned_entry(tmp_path: Path) -> None:
+    duplicate = tmp_path / "duplicate.yaml"
+    duplicate.write_text(
+        "name: s\n"
+        "tasks:\n"
+        "  - task: t1\n"
+        "    max_tokens: 1\n"
+        "    name: alias\n"
+        "  - task: t2\n"
+        "    max_tokens: 1\n"
+        "    name: alias\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="alias"):
+        load_yaml(duplicate, Suite)
+
+    double_pinned = tmp_path / "double.yaml"
+    double_pinned.write_text(
+        "name: s\ntasks:\n  - task: t1\n    limit: 3\n    max_tokens: 1\n    sample_manifest: m.json\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="t1"):
+        load_yaml(double_pinned, Suite)
+
+
+def test_a_suite_entry_with_an_empty_name_is_a_config_error(tmp_path: Path) -> None:
+    source = tmp_path / "suite.yaml"
+    source.write_text(
+        "name: s\ntasks:\n  - task: t1\n    max_tokens: 1\n    name: ''\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="t1"):
+        load_yaml(source, Suite)
+
+
+def test_shipped_catalogue_entries_carry_the_new_fields() -> None:
+    catalog = load_yaml(CONFIGS / "tasks.yaml", TaskCatalog)
+    for task_id in ("inspect_evals/gsm8k", "local_evals/structured_output"):
+        spec = catalog.get(task_id)
+        assert spec.tools is False and spec.gated is False
+        assert spec.primary_metric is None and spec.report_metrics == [] and spec.stratify_by is None
+    assert catalog.get("inspect_evals/gsm8k").factory == "inspect_evals.gsm8k:gsm8k"
+    assert (
+        catalog.get("local_evals/structured_output").factory
+        == "local_evals.tasks.inspect_bindings:structured_output"
+    )
+    tools = catalog.get("local_evals/mock_tools")
+    assert (tools.factory, tools.tools, tools.dataset, tools.gated, tools.sandbox, tools.judge) == (
+        "local_evals.tasks.inspect_bindings:mock_tools",
+        True,
+        None,
+        False,
+        False,
+        False,
+    )
+    assert tools.primary_metric == "mock_tools_scorer.correct" and tools.stratify_by == "category"
+    assert tools.report_metrics == ["mock_tools_scorer.calls_correct", "mock_tools_scorer.answer_correct"]
+    assert [spec.id for spec in catalog.tasks] == [
+        "inspect_evals/gsm8k",
+        "local_evals/structured_output",
+        "local_evals/mock_tools",
+        "inspect_evals/gpqa_diamond",
+        "inspect_evals/mmlu_pro",
+        "inspect_evals/bbh",
+        "inspect_evals/math",
+        "inspect_evals/bfcl",
+    ]
+
+
+def test_a_catalogue_entry_missing_factory_is_a_config_error(tmp_path: Path) -> None:
+    source = tmp_path / "tasks.yaml"
+    source.write_text(
+        "tasks:\n"
+        "  - id: t\n"
+        "    evaluator: inspect\n"
+        "    sandbox: false\n"
+        "    judge: false\n"
+        "    extras: []\n"
+        "    dataset: null\n"
+        "    license: null\n"
+        "    verified_with: v\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="factory"):
+        load_yaml(source, TaskCatalog)

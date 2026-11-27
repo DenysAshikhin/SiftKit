@@ -257,6 +257,10 @@ Status values: `correct`, `incorrect`, `invalid_format`, `truncated`, `input_too
 `infra_error`, `unavailable`, `skipped`. The first four are outcomes the model produced; the rest are
 operational and never count as wrong answers.
 
+As built: a sample record carries one of the first seven. `unavailable` and `skipped` describe work
+that never produced a sample, so they are categories of `errors.jsonl` issue rows (with `infra_error`),
+each naming its variant and, when it concerns one task, the task.
+
 `environment.json` records OS build, CPU, GPU, driver, Python, package versions, the identity
 response, Tabby and SiftKit git commits with dirty state, and UTC start and end times. Reports
 redact absolute paths by default.
