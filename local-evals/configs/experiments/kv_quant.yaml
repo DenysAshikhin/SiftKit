@@ -1,6 +1,8 @@
-# KV-cache precision on the dense 27B. Both variants use an 81920-token cache so that f16 fits in VRAM
-# with four concurrent samples. Four 32768-token answers can outgrow that cache; the engine then
-# evicts and reloads pages, and `plan` warns about it.
+# KV-cache precision on the dense 27B. The variants also differ in capacity, on purpose: f16 fits an
+# 81920-token cache and four concurrent samples in VRAM, q8 a 122880-token cache and six. Three q8
+# passes over the same samples (81920 x 4, 122880 x 6 twice) each scored 147 of 178, so capacity is
+# treated as not affecting scores; `plan` still lists the three fields that differ.
+# Concurrent 32768-token answers can outgrow either cache; the engine then evicts and reloads pages.
 # tool_mode is emulated: quick has tool tasks and this engine does not parse native tool calls.
 name: kv-quant-27b
 endpoint: siftkit-local
@@ -12,7 +14,7 @@ repeats: 1
 variants:
   - id: kv-q8
     preset: exl3-3-8-27b-5bpw
-    overrides: { NumCtx: 81920, ParallelSlots: 4 }
+    overrides: { NumCtx: 122880, ParallelSlots: 6 }
     tool_mode: emulated
   - id: kv-f16
     preset: exl3-3-8-27b-5bpw

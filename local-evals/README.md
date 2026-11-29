@@ -138,8 +138,8 @@ the slots of a variant that has more than one; `--resolve` takes them from the r
 The engine's cache (`NumCtx`) is one pool shared by the samples in flight, taken as each one grows
 rather than reserved up front. When every slot runs a sample that uses its whole `max_tokens`, they can
 need more than the cache holds; samples then wait for cache and the run takes longer than planned.
-More slots also need more VRAM at load: `kv_quant.yaml` uses an 81920-token cache with four slots so
-that f16 fits.
+More slots also need more VRAM at load: in `kv_quant.yaml` f16 gets an 81920-token cache with four
+slots and q8 a 122880-token cache with six, which is what fits beside each cache.
 
 ### Frozen samples
 
@@ -331,8 +331,9 @@ Filled in from the gate checks and `doctor` on this machine. A row that was not 
 | Dataset-backed suite without `--allow-dataset-download` | refused before any load, exit code 2 | 2026-11-26 |
 | Per-task catalogue verification | ok: each candidate task checked against `inspect-evals==0.30.0`; `ifeval` is not runnable in that release; status per task in "Standard tasks" | 2026-11-26 |
 | Gated datasets | none among the candidates; no Hugging Face token is sent | 2026-11-26 |
+| Emulated tool calls | ok: in run `20261127T202623Z-2ab511` 39 of 40 `bfcl` samples and 12 of 12 `mock_tools` samples completed per variant; one `bfcl` sample is rejected by the engine (two system messages) | 2026-11-27 |
 | Concurrent bench requests | ok: with `ParallelSlots: 4` four requests decode at 243 tok/s in aggregate against 79 tok/s for one (165k q8 cache, thinking off); a probe, not a benchmark | 2026-11-27 |
-| Slots against VRAM (24 GB card) | `ParallelSlots: 8` at a 165k q8 cache is refused at load; f16 at 81920 tokens with 4 slots loads and uses about 23.3 GB | 2026-11-27 |
+| Slots against VRAM (24 GB card) | `ParallelSlots: 8` at a 165k q8 cache is refused at load; f16 at 81920 tokens with 4 slots loads and uses about 23.3 GB; q8 at 122880 tokens with 6 slots loads at 22.3 GB and peaks at 23.1 GB | 2026-11-27 |
 | Real smoke run | ok: run `20261126T200923Z-b4d08b`, 11 of 11 samples completed (a pipeline check, not a quality measurement). The run directory format changed since: `compare` and `resume` refuse that directory because its manifest no longer validates; `report` still prints the `report.md` it holds | 2026-11-26 |
 
 Preset checked: `exl3-3-8-27b-5bpw`. Re-run `local-evals --json doctor --model <preset> --check-overflow`
@@ -343,7 +344,56 @@ separately, so they are included in `output_tokens`.
 
 ## First real comparison
 
-Not run yet. With SiftKit running in stable mode:
+Run `20261127T202623Z-2ab511` on 2026-11-27: `configs/experiments/kv_quant.yaml`, the dense 27B with a q8
+KV cache (reference) against an f16 one, `quick` suite, 178 samples per variant, one repeat, thinking on at
+`xhigh`. Both variants then had four concurrent samples and an 81920-token cache. It took 93 minutes and
+every unit completed.
+
+| Task | n matched | q8 | f16 | Δ (pp) | 95% CI | W/L/T | p |
+|---|---|---|---|---|---|---|---|
+| `inspect_evals/gpqa_diamond` | 40 | 82.5% | 82.5% | +0.0 | [-7.5, +7.5] | 1/1/38 | 1.0000 |
+| `inspect_evals/mmlu_pro` | 40 | 85.0% | 82.5% | -2.5 | [-7.5, +0.0] | 0/1/39 | 1.0000 |
+| `bbh-date_understanding` | 10 | 80.0% | 80.0% | +0.0 | [+0.0, +0.0] | 0/0/10 | 1.0000 |
+| the other three `bbh` subsets | 10 each | 100.0% | 100.0% | +0.0 | [+0.0, +0.0] | 0/0/10 | 1.0000 |
+| `inspect_evals/bfcl` | 39 | 64.1% | 61.5% | -2.6 | [-12.8, +5.1] | 1/2/36 | 1.0000 |
+| `local_evals/mock_tools` | 12 | 91.7% | 91.7% | +0.0 | [-25.0, +25.0] | 1/1/10 | 1.0000 |
+| `local_evals/structured_output` | 6 | 100.0% | 100.0% | +0.0 | [+0.0, +0.0] | 0/0/6 | 1.0000 |
+
+No task shows a difference between the two cache precisions. With 40 samples a task the intervals are
+wide, so this run rules out a large effect, not a small one; `standard` has five times the samples.
+
+What the run showed about the harness and the engine:
+
+- One BFCL sample per variant is an `infra_error`: the engine answers HTTP 400 when the sample's own
+  system message and the emulated-tool instructions make two system messages.
+- Five q8 and seven f16 samples used the whole 32768-token limit and are `truncated`. An earlier pass of
+  the q8 variant at a 16384-token limit (run `20261127T194300Z-ac6e68`, a different protocol, so not
+  comparable) truncated 10 of 40 GPQA Diamond and 4 of 40 MMLU-Pro samples.
+- No sample timed out. One waited long enough for cache to take 1096 seconds.
+
+### Does capacity change q8 scores?
+
+Run `20261127T220338Z-c670f5` repeated the q8 variant on the same frozen samples with a 122880-token
+cache and six concurrent samples, once with the preset's drafting and once with
+`SpeculativeDraftMax: 6` under `DraftMaxRows: 30`.
+
+| q8 pass | Correct of 178 | GPQA | MMLU-Pro | BFCL | Mock tools | Truncated | Timeout | Minutes |
+|---|---|---|---|---|---|---|---|---|
+| 81920 tokens, 4 slots (`kv-q8` above) | 147 | 33/40 | 34/40 | 25/39 | 11/12 | 5 | 0 | 47 |
+| 122880 tokens, 6 slots | 147 | 34/40 | 33/40 | 26/39 | 10/12 | 5 | 0 | 40 |
+| 122880 tokens, 6 slots, draft 6, 30 rows | 147 | 33/40 | 34/40 | 25/39 | 11/12 | 6 | 0 | 35 |
+
+The `bbh` subsets and `structured_output` are identical in all three. Each pair of passes differs by at
+most two samples a task, every p-value is 1.0, and the same BFCL sample is an `infra_error` each time,
+so capacity is treated as not affecting scores. Minutes run from the end of the previous variant to the
+variant's last unit and include the model load; they come from one pass each, and the harness does not
+measure speed. In the third pass the engine ended one GPQA sample with its own `repetition` stop, which
+the harness records as finish reason `unknown`.
+
+Since then `kv_quant.yaml` gives q8 the 122880-token cache and six slots with the preset's drafting,
+and f16 keeps 81920 tokens and four slots; `plan` lists the three fields that differ.
+
+To repeat it, with SiftKit running in stable mode:
 
 ```powershell
 local-evals doctor --model exl3-3-8-27b-5bpw
@@ -353,4 +403,4 @@ local-evals compare --run-id <run-id>
 ```
 
 `plan` prints a time range; check it before starting the run. On the assumed estimates the range is
-wide (every sample may use its whole token limit); `--calibrate-from <run-id>` narrows it once a run exists.
+wide (every sample may use its whole token limit); `--calibrate-from <run-id>` narrows it.

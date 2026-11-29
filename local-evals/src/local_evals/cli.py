@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import dataclasses
+import io
 import os
 import sys
 from collections.abc import Sequence
@@ -437,7 +438,15 @@ def _report(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _write_utf8() -> None:
+    """Reports hold non-ASCII text (Δ) that a redirected Windows stream's default code page cannot encode."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _write_utf8()
     args = parse_args(argv)
     try:
         if args.command == "doctor":

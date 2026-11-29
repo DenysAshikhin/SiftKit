@@ -76,7 +76,7 @@ def test_every_shipped_experiment_resolves_with_frozen_samples_for_every_entry()
         assert {variant.tool_mode for variant in manifest.variants} == {"emulated"}, path.name
 
 
-def test_kv_quant_offline_plan_has_one_diff_four_slots_and_the_cache_warning() -> None:
+def test_kv_quant_offline_plan_names_the_capacity_fields_that_differ_and_each_cache_warning() -> None:
     plan = build_plan(
         resolve_experiment(CONFIGS, MANIFESTS, EXPERIMENTS / "kv_quant.yaml"),
         load_yaml(CONFIGS / "tasks.yaml", TaskCatalog),
@@ -87,16 +87,30 @@ def test_kv_quant_offline_plan_has_one_diff_four_slots_and_the_cache_warning() -
         calibration_run=None,
     )
     candidate = next(entry for entry in plan.variants if entry.variant.id == "kv-f16")
-    assert candidate.diffs == [FieldDiff(field="KvCacheQuantization", reference=None, variant="f16")]
+    # q8 leaves VRAM for a larger cache and two more slots; f16 keeps what fits beside its cache.
+    assert candidate.diffs == [
+        FieldDiff(field="KvCacheQuantization", reference=None, variant="f16"),
+        FieldDiff(field="NumCtx", reference=122880, variant=81920),
+        FieldDiff(field="ParallelSlots", reference=6, variant=4),
+    ]
     assert plan.warnings == []
-    # Four 32768-token answers can outgrow the 81920-token cache; the experiment accepts the wait.
+    fields = "KvCacheQuantization, NumCtx, ParallelSlots"
     assert [(entry.variant.id, entry.slots, entry.warnings) for entry in plan.variants] == [
-        (variant, 4, [_cache_warning(variant)]) for variant in ("kv-q8", "kv-f16")
+        ("kv-q8", 6, [_cache_warning("kv-q8", 6, 122880)]),
+        (
+            "kv-f16",
+            4,
+            [
+                f"variant kv-f16 differs from the reference in 3 fields: {fields}",
+                f"declared changed_field KvCacheQuantization, actual differences: {fields}",
+                _cache_warning("kv-f16", 4, 81920),
+            ],
+        ),
     ]
 
 
-def _cache_warning(variant: str) -> str:
+def _cache_warning(variant: str, slots: int, context: int) -> str:
     return (
-        f"variant {variant}: 4 concurrent samples of up to 32768 output tokens can exceed its context "
-        "of 81920; samples may wait for cache"
+        f"variant {variant}: {slots} concurrent samples of up to 32768 output tokens can exceed its "
+        f"context of {context}; samples may wait for cache"
     )

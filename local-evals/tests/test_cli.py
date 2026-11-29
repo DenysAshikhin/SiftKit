@@ -1,5 +1,8 @@
 import json
+import os
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -265,6 +268,24 @@ def test_compare_pairs_the_reference_with_each_other_variant(
     assert code == 2 and out == "" and "itself" in err
     code, _, err = in_workspace(capsys, ws, "compare", "--reference", run_id, "--candidate", f"{run_id}:b")
     assert code == 2 and "a, b" in err
+
+
+def test_compare_text_survives_a_redirected_stdout_that_is_not_utf8(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    ws = workspace(tmp_path)
+    run_id = experiment_run(capsys, ws)
+    # A redirected Windows stdout defaults to cp1252, which cannot encode the table's Δ column.
+    environment = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    environment.pop("PYTHONUTF8", None)
+    done = subprocess.run(
+        [sys.executable, "-m", "local_evals.cli", "--runs-dir", str(ws.runs), "compare", "--run-id", run_id],
+        capture_output=True,
+        env=environment,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert "| Δ |" in done.stdout.decode("utf-8")
 
 
 def test_resume_needs_the_experiment_file_refuses_a_changed_one_and_completes_a_run(
