@@ -25,11 +25,8 @@ import {
 import { auditInferenceThroughput, UNPUBLISHED_RATES } from '../inference-throughput-audit.ts';
 import { buildPresetRequestDefaults } from '../../inference-presets/preset-compatibility.ts';
 import { resolveGenerationTokenLimit } from '../../lib/context-token-budget.ts';
-import {
-  countPassthroughPromptTokens,
-  PassthroughChatBodySchema,
-  type PassthroughChatBody,
-} from '../passthrough-chat-prompt.ts';
+import { PassthroughChatBodySchema, type PassthroughChatBody } from '../passthrough-chat-prompt.ts';
+import { countChatPromptTokens } from '../../providers/chat-prompt-tokens.ts';
 import {
   InferenceClient,
   TABBY_TOKEN_ENCODE_PATH,
@@ -122,17 +119,23 @@ async function translateChatBody(
   // The preset owns thinking; a caller's `chat_template_kwargs` is replaced, not merged.
   const templateKwargs = buildChatTemplateKwargs(resolveThinkingPolicy(preset, undefined));
   const callerMaxTokens = body.max_tokens;
+  const counted = await countChatPromptTokens(promptCounter, {
+    target,
+    model,
+    messages: body.messages,
+    tools: body.tools ?? [],
+    templateKwargs,
+    limitTokens: preset.NumCtx,
+  });
+  if (!counted.ok) {
+    throw new Error(`Prompt tokenization failed: ${counted.tokenization.errorMessage ?? counted.tokenization.status}`);
+  }
   // The preset is authoritative for sampling; a caller may only lower the ceiling the
   // context leaves once this prompt, as the engine tokenizes it, is accounted for.
   const maxTokens = resolveGenerationTokenLimit({
     totalContextTokens: preset.NumCtx,
-    promptTokenCount: await countPassthroughPromptTokens(promptCounter, {
-      target,
-      model,
-      body,
-      templateKwargs,
-      totalContextTokens: preset.NumCtx,
-    }),
+    // The drift bound and image allowance keep generation room from being overstated.
+    promptTokenCount: counted.tokenCount + counted.driftTokens + counted.imageTokens,
     operationMaxTokens: typeof callerMaxTokens === 'number' && Number.isInteger(callerMaxTokens) && callerMaxTokens >= 1
       ? callerMaxTokens
       : undefined,

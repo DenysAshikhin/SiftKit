@@ -15,7 +15,7 @@ import type { JsonObject, JsonValue } from '../src/lib/json-types.ts';
 import { asObject, requestJson, requestRawText, type RawTextResponse } from './helpers/dashboard-http.ts';
 import { buildTabbyUsage } from './helpers/streaming-client.ts';
 import { tabbyTokenEncodeResponse } from './helpers/tabby-token-encode.ts';
-import { PASSTHROUGH_MESSAGE_DRIFT_TOKENS } from '../src/status-server/passthrough-chat-prompt.ts';
+import { CHAT_MESSAGE_DRIFT_TOKENS } from '../src/providers/chat-prompt-tokens.ts';
 import { PassthroughServer } from './helpers/status-server-fixture.ts';
 
 test('models passthrough reports the configured model without waking the managed engine', async () => {
@@ -244,7 +244,7 @@ test('chat passthrough tokenizes only the appended messages and reserves their d
   assert.ok(!tail.includes('hhhh') && tail.includes('next step please'), tail);
   assert.equal(
     secondMaxTokens,
-    firstMaxTokens - countFakeTokens(tail, COUNT_CHARS_PER_TOKEN) - 2 * PASSTHROUGH_MESSAGE_DRIFT_TOKENS,
+    firstMaxTokens - countFakeTokens(tail, COUNT_CHARS_PER_TOKEN) - 2 * CHAT_MESSAGE_DRIFT_TOKENS,
   );
 
   // An identical retry reuses the stored count without tokenizing again.
@@ -320,7 +320,7 @@ test('chat passthrough treats null tools as no tools', async () => {
 test('chat passthrough recounts exactly when a reused count could reach the window by its drift', async () => {
   await using server = await startCountingServer();
   // The appended tail leaves the reused count within one message of drift of the window.
-  const first = [userMessageOfTokens(COUNT_NUM_CTX - PASSTHROUGH_MESSAGE_DRIFT_TOKENS)];
+  const first = [userMessageOfTokens(COUNT_NUM_CTX - CHAT_MESSAGE_DRIFT_TOKENS)];
   await server.forwardedChat({ messages: first });
   const second = [...first, { role: 'assistant', content: 'a'.repeat(8) }];
 
