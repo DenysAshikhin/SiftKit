@@ -509,9 +509,10 @@ test('planner token accounting treats tool-step completion tokens as thinking an
       assert.equal(server.state.chatRequests.length, 2);
       // Every count comes from the local tokenizer; the provider's 17/15 and
       // 19/21 are ignored without coupling this test to serialized prompt text.
+      // Turn 2's prompt count is turn 1's count plus one tokenized tail, each a flat stub count.
       assert.equal(
         server.state.metrics.inputTokensTotal - baselineInputTokens,
-        STUB_PROMPT_TOKEN_COUNT * server.state.chatRequests.length,
+        STUB_PROMPT_TOKEN_COUNT + 2 * STUB_PROMPT_TOKEN_COUNT,
       );
       assert.equal(
         server.state.metrics.outputTokensTotal - baselineOutputTokens,

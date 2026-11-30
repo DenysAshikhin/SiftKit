@@ -1,4 +1,9 @@
-import { isReadExpansionEnabled, type SiftConfig } from '../../config/index.ts';
+import {
+  getActiveModelPreset,
+  getConfiguredEngineBaseUrl,
+  isReadExpansionEnabled,
+  type SiftConfig,
+} from '../../config/index.ts';
 import { buildUserContent } from '../../llm-protocol/image-attachments.ts';
 import { AgentLoop } from '../../agent-loop/agent-loop.ts';
 import { AgentLoopActionParser } from '../../agent-loop/action-parser.ts';
@@ -24,6 +29,7 @@ import {
   type CountInferenceTokensOptions,
   type InferenceGenerateResult,
 } from '../../providers/inference.ts';
+import { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
 import type { ChatMessage as PlannerChatMessage } from '../../repo-search/planner-chat-message.ts';
 import { getProcessedPromptTokens } from '../../lib/provider-helpers.ts';
 import { emptyInferenceThroughput } from '../../lib/inference-throughput.ts';
@@ -45,7 +51,7 @@ import {
   buildPlannerInputSection,
   buildPlannerInvalidResponseUserPrompt,
   buildPlannerSystemPrompt,
-  renderPlannerTranscript,
+  renderPlannerTranscriptSegments,
 } from './prompts.ts';
 import { estimatePromptTokenCount, getPlannerPromptBudget } from '../chunking.ts';
 import { notifyStatusBackend } from '../../config/index.ts';
@@ -93,6 +99,8 @@ const PLANNER_DUPLICATE_FORCE_THRESHOLD = 5;
 // A couple of garbled responses should not abort a whole large-input request;
 // each invalid reply is fed back with corrective guidance before retrying.
 const MAX_PLANNER_INVALID_RESPONSES = 4;
+// Most a transcript segment counted on its own can differ from its count inside the transcript.
+const PLANNER_SEGMENT_DRIFT_TOKENS = 2;
 
 function getPlannerTokenizeOptions(requestTimeoutSeconds: number | undefined): CountInferenceTokensOptions | undefined {
   const timeoutSeconds = Number(requestTimeoutSeconds);
@@ -309,6 +317,7 @@ export class SummaryPlannerLoopRuntime implements SummaryPlannerLoopController {
   private readonly completionState: SummaryPlannerCompletionState;
   private prompt = '';
   private promptTokenCount = 0;
+  private readonly promptTokenCounter = new PromptTokenCounter();
   private readonly tokenizeOptions: CountInferenceTokensOptions | undefined;
   private readonly protocolToolDefinitions: readonly InferenceToolDefinition[];
 
@@ -394,14 +403,14 @@ export class SummaryPlannerLoopRuntime implements SummaryPlannerLoopController {
       turn,
       messageCount: this.messages.length,
     });
-    this.prompt = renderPlannerTranscript(this.messages);
+    const promptSegments = renderPlannerTranscriptSegments(this.messages);
+    this.prompt = promptSegments.join('');
     promptRenderSpan?.end({ promptChars: this.prompt.length });
     const promptTokenSpan = this.options.timingRecorder?.start('summary.planner.prompt.tokenize', {
       turn,
       promptChars: this.prompt.length,
     });
-    this.promptTokenCount =
-      (await countInferenceTokens(this.options.config, this.prompt, this.tokenizeOptions)) ?? estimatePromptTokenCount(this.options.config, this.prompt);
+    this.promptTokenCount = await this.countTranscriptTokens(promptSegments);
     promptTokenSpan?.end({ promptTokenCount: this.promptTokenCount });
     this.debugRecorder.record({
       kind: 'planner_prompt',
@@ -907,13 +916,13 @@ export class SummaryPlannerLoopRuntime implements SummaryPlannerLoopController {
 
   private async tryCompleteForcedToolLimit(turn: number): Promise<boolean> {
     try {
-      const forcedPrompt = renderPlannerTranscript(this.messages);
+      const forcedPromptSegments = renderPlannerTranscriptSegments(this.messages);
+      const forcedPrompt = forcedPromptSegments.join('');
       const forcedPromptTokenSpan = this.options.timingRecorder?.start('summary.planner.prompt.tokenize_forced', {
         turn,
         promptChars: forcedPrompt.length,
       });
-      const forcedPromptTokenCount =
-        (await countInferenceTokens(this.options.config, forcedPrompt, this.tokenizeOptions)) ?? estimatePromptTokenCount(this.options.config, forcedPrompt);
+      const forcedPromptTokenCount = await this.countTranscriptTokens(forcedPromptSegments);
       forcedPromptTokenSpan?.end({ promptTokenCount: forcedPromptTokenCount });
       const forcedResponse = await this.requestProviderAction({
         promptText: forcedPrompt,
@@ -949,6 +958,21 @@ export class SummaryPlannerLoopRuntime implements SummaryPlannerLoopController {
     } catch {
       return false;
     }
+  }
+
+  private async countTranscriptTokens(segments: readonly string[]): Promise<number> {
+    const config = this.options.config;
+    const prompt = segments.join('');
+    const counted = await this.promptTokenCounter.count({
+      target: { baseUrl: getConfiguredEngineBaseUrl(config) },
+      contextKey: JSON.stringify(['summary-planner', getActiveModelPreset(config).Model ?? 'unset']),
+      segments: segments.map((text) => ({ identity: text, text })),
+      exactBody: { text: prompt },
+      limitTokens: this.promptBudget.plannerStopLineTokens,
+      segmentDriftTokens: PLANNER_SEGMENT_DRIFT_TOKENS,
+      tokenizeOptions: this.tokenizeOptions,
+    });
+    return counted.ok ? counted.tokenCount : estimatePromptTokenCount(config, prompt);
   }
 
   private createToolBatchContext(turn: number, providerResponse: SummaryPlannerProviderResponse): SummaryPlannerToolBatchContext {

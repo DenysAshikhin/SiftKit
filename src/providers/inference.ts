@@ -423,13 +423,12 @@ export async function generateInferenceChatResponse(options: {
   const promptChars = options.messages.reduce((total, message) => {
     return total + getTextContent(message.content).length;
   }, 0);
+  // A caller that measured the prompt already counted it; nothing here tokenizes it again.
+  const measuredPromptTokens = typeof options.promptTokenCount === 'number' && options.promptTokenCount > 0 ? options.promptTokenCount : null;
   const maxTokens = resolveGenerationTokenLimit({
     totalContextTokens: getConfiguredEngineNumCtx(options.config),
-    // A measured count when the caller has one; the local estimate is the fallback,
-    // and both are whole tokens, so the budget rejects anything else as a bug.
-    promptTokenCount: typeof options.promptTokenCount === 'number' && options.promptTokenCount > 0
-      ? options.promptTokenCount
-      : estimateTokenCountFromCharacters(options.config, promptChars),
+    // The local estimate is the fallback; both are whole tokens, so the budget rejects anything else as a bug.
+    promptTokenCount: measuredPromptTokens ?? estimateTokenCountFromCharacters(options.config, promptChars),
     operationMaxTokens: options.operationMaxTokens,
   });
 
@@ -479,8 +478,8 @@ export async function generateInferenceChatResponse(options: {
   }
 
   // Local counting owns what the model consumed and produced; the provider keeps
-  // only the cache/prefill/timing stats it alone knows. Prompt counting tokenizes
-  // the joined message contents, so it ignores chat-template overhead.
+  // only the cache/prefill/timing stats it alone knows. An unmeasured prompt is counted
+  // from the joined message contents, so it ignores chat-template overhead.
   const countLocally = async (content: string): Promise<number> => {
     const counted = await countInferenceTokensDetailed(options.config, content);
     return counted.status === 'completed' && counted.tokenCount !== null
@@ -489,8 +488,7 @@ export async function generateInferenceChatResponse(options: {
   };
   // countInferenceTokensDetailed records its own char/token observation on the
   // exact path, so nothing here feeds estimates into the observed budget.
-  const promptText = options.messages.map((message) => getTextContent(message.content)).join('\n');
-  const promptTokens = await countLocally(promptText);
+  const promptTokens = measuredPromptTokens ?? await countLocally(options.messages.map((message) => getTextContent(message.content)).join('\n'));
   const completionTokens = await countLocally(text || JSON.stringify(response.toolCalls));
   const thinkingTokens = response.reasoningText.trim() ? await countLocally(response.reasoningText) : null;
   const usage: InferenceUsage = {

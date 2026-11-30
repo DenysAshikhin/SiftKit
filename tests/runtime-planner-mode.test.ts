@@ -1518,7 +1518,7 @@ test('planner fails fast when the next planner turn would exceed non-thinking he
       config: createPlannerConfig('off'),
       // The turn carrying the tool result lands just past the planner stop line.
       tokenizeTokenCount(content) {
-        if (/Planner mode:/u.test(content) && /\[tool\]/u.test(content)) {
+        if (/\[tool\]\nTool result:/u.test(content)) {
           return plannerStopLineTokens() + 1000;
         }
         return 1000;
@@ -1566,7 +1566,7 @@ test('planner fails fast when the next planner turn would exceed thinking headro
       config: createPlannerConfig('on'),
       // The turn carrying the tool result lands just past the planner stop line.
       tokenizeTokenCount(content) {
-        if (/Planner mode:/u.test(content) && /\[tool\]/u.test(content)) {
+        if (/\[tool\]\nTool result:/u.test(content)) {
           return plannerStopLineTokens() + 250;
         }
         return 1000;

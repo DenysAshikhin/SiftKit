@@ -137,20 +137,23 @@ export function buildPlannerForcedFinishUserPrompt(reason?: string): string {
   ].join('\n');
 }
 
-export function renderPlannerTranscript(messages: readonly ChatMessage[]): string {
-  return messages.map((message) => {
-    const sections: string[] = [];
-    if (typeof message.content === 'string' && message.content) {
-      sections.push(message.content);
+/** One segment per message; appending a message never changes earlier segments. */
+export function renderPlannerTranscriptSegments(messages: readonly ChatMessage[]): string[] {
+  return messages.map((message, index) => (index > 0 ? '\n\n' : '') + renderPlannerTranscriptMessage(message));
+}
+
+function renderPlannerTranscriptMessage(message: ChatMessage): string {
+  const sections: string[] = [];
+  if (typeof message.content === 'string' && message.content) {
+    sections.push(message.content);
+  }
+  if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+    for (const toolCall of message.tool_calls) {
+      sections.push(`Tool call: ${toolCall.function?.name ?? ''} ${String(toolCall.function?.arguments ?? '')}`.trim());
     }
-    if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
-      for (const toolCall of message.tool_calls) {
-        sections.push(`Tool call: ${toolCall.function?.name ?? ''} ${String(toolCall.function?.arguments ?? '')}`.trim());
-      }
-    }
-    if (message.role === 'tool' && typeof message.content === 'string' && message.content) {
-      return `[tool]\nTool result:\n${message.content}`;
-    }
-    return sections.join('\n');
-  }).join('\n\n');
+  }
+  if (message.role === 'tool' && typeof message.content === 'string' && message.content) {
+    return `[tool]\nTool result:\n${message.content}`;
+  }
+  return sections.join('\n');
 }

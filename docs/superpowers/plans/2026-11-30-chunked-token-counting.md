@@ -154,7 +154,7 @@ Command: `node ./src/test-runner/run-tests.ts tests/text-block-tokens.test.ts te
 
 ### Task 4: The summary planner transcript uses the prompt counter
 
-- [ ] Done
+- [x] Done (the forced prompt tokenizes its appended segments; `renderPlannerTranscript` deleted; `generateInferenceChatResponse` reuses the caller-measured prompt count for usage, added after review)
 
 **Goal:** The summary planner counts its transcript through one `PromptTokenCounter` with per-message segments. A turn then tokenizes only its new messages, and the forced final prompt tokenizes nothing.
 
@@ -173,7 +173,7 @@ Command: `node ./src/test-runner/run-tests.ts tests/text-block-tokens.test.ts te
   - `segments.map((text) => ({ identity: text, text }))`;
   - `exactBody: { text: segments.join('') }`;
   - `limitTokens: this.promptBudget.plannerStopLineTokens`;
-  - `segmentDriftTokens: PLANNER_SEGMENT_DRIFT_TOKENS` (= 2, exported from `mode.ts`);
+  - `segmentDriftTokens: PLANNER_SEGMENT_DRIFT_TOKENS` (= 2, module-private in `mode.ts`);
   - `tokenizeOptions: this.tokenizeOptions`.
 - An ok result returns `tokenCount`; not-ok returns `estimatePromptTokenCount(config, prompt)`. The timing spans and debug records are unchanged.
 

@@ -10,6 +10,7 @@
 | `TerminalSynthesizer` | Re-counts the whole final prompt with a fresh counter. The preparer counted all but its last message moments earlier. |
 | `ToolOutputFitter` (repo-search tool results, summary-planner tool results) | Binary search over segments; each step counts the whole candidate (about log₂(segments) whole-output counts). |
 | Summary planner (`mode.ts:397-405`, `:910-916`) | Counts the whole planner transcript every turn, and again for the forced final prompt. |
+| `generateInferenceChatResponse` (`providers/inference.ts`) | After every request, re-tokenizes the whole joined prompt for its usage figure, even when the caller passed a measured `promptTokenCount`. |
 
 **Not changed:** `planTokenAwareInferenceChunks` (`src/summary/chunking.ts`) re-counts each candidate chunk up to 8 times. But nothing in production calls it. Only the `src/summary.ts` barrel exports it, and only tests use it. It is reported as dead code rather than rewritten.
 
@@ -84,7 +85,12 @@ The notice wording, `visibleText` layout and the returned line counts are unchan
   - `contextKey` is the model;
   - `limitTokens` is `plannerStopLineTokens`;
   - drift is `PLANNER_SEGMENT_DRIFT_TOKENS = 2` per segment.
-- A not-ok count falls back to `estimatePromptTokenCount` (unchanged). The forced prompt has the same messages as the last turn, so it hits the cache and tokenizes nothing.
+- A not-ok count falls back to `estimatePromptTokenCount` (unchanged). The forced prompt appends its tool exchange and finish request, so it tokenizes only those appended segments.
+- `renderPlannerTranscript` is deleted; callers join the segments.
+
+### 6. Request usage reuses the caller's measured prompt count
+
+`generateInferenceChatResponse` reports `usage.promptTokens` from the caller's `promptTokenCount` when one is given, and tokenizes the joined message contents only when none is. The summary planner and single-shot summary both pass a measured count, so the prompt is no longer tokenized a second time after each request.
 
 ## Testing
 
@@ -102,5 +108,6 @@ TDD, against fake tokenizers that record each body they're sent.
 - **`ToolOutputFitter`:**
   - existing behaviour tests pass;
   - a new test asserts the characters tokenized stay under twice the output length, where today it's about log₂(segments) whole copies.
-- **Summary planner:** the second turn tokenizes only its new messages; the forced prompt tokenizes nothing.
+- **Summary planner:** each later turn and the forced prompt tokenize only their appended segments.
+- **Request usage:** a caller-measured `promptTokenCount` is the reported prompt usage and the prompt is not tokenized again.
 - Run `npm run typecheck` and the full `npm test`.
