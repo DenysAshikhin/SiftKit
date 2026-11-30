@@ -131,6 +131,10 @@ Echo separators between reads are a common agent pattern. The new test only cove
 
 **Update (engine thinking budget, part 1 of 3):** the engine now enforces the thinking budget itself, via `reasoning_budget_tokens` and `reasoning_budget_message` (spec `docs/superpowers/specs/2026-11-30-engine-thinking-budget-design.md`). This removes the continuation request. Every summary is now one request of prompt + `max_tokens`, which is exactly what the fit budgets, so the re-sent thinking and the risk of the second request overflowing are gone. Thinking now also runs to its real budget instead of about 68% of it. The remaining gap is the chat-template overhead; part 2 will count prompts with the real template.
 
+**Update (template-exact counting, part 2 of 3):** repo-search prompts are now counted through the engine's own chat template: an exact count of the message bodies, plus a plain-text tail with a drift allowance per message. So the ~690 + 3.5/message gap no longer goes uncounted (commits 7a9fe8a1, 4ef529e8, 1285313c).
+
+**Update (chunked counting, part 3 of 3):** one prompt counter per run, so the summary fit and terminal synthesis tokenize only the instruction they add. Compaction elides tool outputs by their own counted savings and refits once per batch. Tool output is fitted from block counts, the summary planner counts only appended messages, and request usage reuses the caller's measured prompt count (commits 2bf77a9a, ed4bb0a0, 467ca3f4, db8a9341).
+
 **Where:** `src/repo-search/engine/turn-budget.ts:778-789` (`compactionWireGapReservationTokens`), used at `transcript-compactor.ts:656-658` and `:698-700`
 
 **Purpose:** reserve room for the engine's higher count of the summary request (up to about 5.8% measured) instead of a flat 1,024.
