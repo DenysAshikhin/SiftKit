@@ -98,6 +98,8 @@ Echo separators between reads are a common agent pattern. The new test only cove
 
 ## 4. Keep-or-shorten for refused calls: explicit flag replaced by message regexes
 
+**Status: fixed (option C).** Every refusal now carries a typed `followUp: 'resend' | 'move_on'` set at its site. The classifier, its regexes and the never-reached `invalid` branch are deleted. `resend` applies to the context-budget, shell-policy and approval-denial refusals; everything else is `move_on`.
+
 **Where:** `src/repo-search/engine/repo-tools.ts:357-419` (`rejectionKeepsFullArguments`, regexes, doc comment), `src/repo-search/engine/tool-action-processor.ts` (all `keepArgs` removed from `recordRejectedToolCall` call sites)
 
 **Purpose:** a refused call whose message says "reissue the call" must keep its full arguments, or the model loops re-sending a cut copy.

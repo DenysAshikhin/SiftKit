@@ -15,7 +15,6 @@ import { containsUnifiedDiff } from '../../tool-loop-governor.ts';
 import { spawnDirectCommand } from '../../lib/command-spawn.ts';
 import { buildAgentRunEnv } from '../../lib/agent-run-marker.ts';
 import { runAgentCommand } from './agent-command.ts';
-import { type RejectionKind } from './task-loop-support.ts';
 import type {
   EditToolArgs,
   FindToolArgs,
@@ -354,23 +353,7 @@ export function buildEffectiveTranscriptAction(options: {
   return { toolName: options.toolName, args: options.rawArgs };
 }
 
-/**
- * Serialized-argument size above which a refused call's long strings are shortened: a rejected
- * call stays in the model's history, which is re-sent on every later turn, so arguments the model
- * will never re-send are cut down to keep that history small.
- *
- * Which rejections keep their complete arguments: exactly the ones whose message tells the model
- * to re-send or reissue the call — a shortened copy would demand information the harness just
- * deleted, and the model would loop re-sending the cut text. That is every invalid action and
- * invalid-arguments rejection (the model re-sends the call, complete or corrected), the
- * context-budget rejection ("Reissue the action after compaction"), approval denials (the call
- * is well-formed and the model retries it), and the shell-policy refusals (each names how to
- * re-send a corrected command).
- *
- * Which rejections shorten: every one that tells the model to move on instead — duplicates
- * (issue a different call), the plan and edit deadlines (write the plan or the first edit),
- * forced finish (return the answer), and execution failures (the call was wrong).
- */
+/** Serialized-argument size above which a move-on refusal is kept as a shortened copy in the re-sent history. */
 export const REJECTED_ARGS_SHORTEN_LIMIT = 512;
 
 /** Leading chars kept of each long string; a real excerpt, unlike a placeholder, is not copied back as a call. */
@@ -393,59 +376,18 @@ function shortenRejectedObject(value: JsonObject): JsonObject {
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, shortenRejectedValue(entry)]));
 }
 
-/** The kind and reason of a rejected call, as the transcript builder needs them to apply the keep/shorten rule. */
-export type RejectedCallRejection = {
-  kind: RejectionKind;
-  reason: string;
-};
+/** What a refusal asks of the model: send the call again (kept whole) or do something else (shortened when long). */
+export type RejectedCallFollowUp = 'resend' | 'move_on';
 
-/** The context-budget rejection that asks for the call back after compaction. */
-const REISSUE_AFTER_COMPACTION = /Reissue the action after compaction/u;
-
-/** An approval denial, built by the processor as `user denied …`. */
-const APPROVAL_DENIAL = /^user denied /u;
-
-/**
- * The shell-policy refusals — escaping the repository root, cutting a check's output, running
- * SiftKit, starting an unstoppable process, or a read-only `run`. Each names the correction, so
- * the model re-sends a fixed command. One distinctive fragment per refusal; none occurs in an
- * execution failure.
- */
-const SHELL_POLICY_REFUSAL = /run every command inside the repository|cuts the output of a test, build, lint, or typecheck command|Agents may not run `siftkit`|starts a process this run could not stop|only reads: use your/u;
-
-/**
- * Whether a rejected call keeps its complete arguments in the model-visible transcript.
- * Re-sendable rejections keep, move-on rejections shorten — see REJECTED_ARGS_SHORTEN_LIMIT
- * for the rule and the reasons.
- */
-export function rejectionKeepsFullArguments(rejection: RejectedCallRejection): boolean {
-  // Invalid action / invalid arguments: the model must re-send the call, complete or corrected.
-  if (rejection.kind === 'invalid') return true;
-  // The context-budget rejection: reissue the action after compaction.
-  if (REISSUE_AFTER_COMPACTION.test(rejection.reason)) return true;
-  // Safety: approval denials (well-formed, retried) and shell-policy refusals (fixed and
-  // re-sent) keep; execution failures tell the model the call was wrong and shorten.
-  if (rejection.kind === 'safety'
-    && (APPROVAL_DENIAL.test(rejection.reason) || SHELL_POLICY_REFUSAL.test(rejection.reason))) {
-    return true;
-  }
-  return false;
-}
-
-/**
- * Transcript action for a call that was rejected before execution. The complete effective action
- * while the payload is small or the rejection tells the model to re-send or reissue the call; a
- * copy with every long string shortened otherwise.
- */
+/** Transcript action for a call refused before execution: whole for a resend or a small payload, else shortened. */
 export function buildRejectedTranscriptAction(options: {
   toolName: string;
   rawArgs: JsonObject;
   commandToRun: string;
-  rejection: RejectedCallRejection;
+  followUp: RejectedCallFollowUp;
 }): ToolTranscriptAction {
   const effective = buildEffectiveTranscriptAction(options);
-  if (rejectionKeepsFullArguments(options.rejection)
-    || JSON.stringify(effective.args).length <= REJECTED_ARGS_SHORTEN_LIMIT) {
+  if (options.followUp === 'resend' || JSON.stringify(effective.args).length <= REJECTED_ARGS_SHORTEN_LIMIT) {
     return effective;
   }
   return { toolName: effective.toolName, args: shortenRejectedObject(effective.args) };

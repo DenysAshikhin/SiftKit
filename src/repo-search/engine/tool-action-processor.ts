@@ -36,6 +36,7 @@ import {
   buildRejectedTranscriptAction,
   buildReadCommand,
   executeRepoTool,
+  type RejectedCallFollowUp,
   type RepoToolExecution,
 } from './repo-tools.ts';
 import { buildApprovalReviewPayload, type ApprovalRequester } from './approval-gate.ts';
@@ -407,6 +408,7 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason: attempt.rejectionReason,
         rejectionKind: 'budget',
+        followUp: 'move_on',
       });
       state.pendingForcedFinishCountdownText = attempt.countdownText;
       if (attempt.exhausted) {
@@ -428,6 +430,7 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason: deadline,
         rejectionKind: 'budget',
+        followUp: 'move_on',
       });
       return 'next';
     }
@@ -453,6 +456,8 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason,
         rejectionKind: 'budget',
+        // A chat compaction keeps the in-flight turn, where this call is read back and reissued.
+        followUp: 'resend',
       });
       return 'next';
     }
@@ -468,6 +473,7 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason: commandProblem,
         rejectionKind: 'safety',
+        followUp: 'resend',
       });
       return 'next';
     }
@@ -516,6 +522,7 @@ export class ToolActionProcessor {
           transcriptCommand: command,
           reason,
           rejectionKind: 'safety',
+          followUp: 'resend',
         });
         return 'next';
       }
@@ -646,6 +653,7 @@ export class ToolActionProcessor {
       reason: string;
       output?: string;
       rejectionKind: RejectionKind;
+      followUp: RejectedCallFollowUp;
     },
   ): void {
     const { commands } = this.deps;
@@ -674,13 +682,11 @@ export class ToolActionProcessor {
     });
     state.batchOutcomes.push({
       call: this.callIdentity(turn, state, rejection.progressToolCallId),
-      // The builder decides from the rejection kind and message: re-sendable rejections keep
-      // their complete arguments, move-on rejections get a shortened copy.
       action: buildRejectedTranscriptAction({
         toolName: rejection.toolName,
         rawArgs: rejection.rawArgs,
         commandToRun: rejection.transcriptCommand,
-        rejection: { kind: rejection.rejectionKind, reason: rejection.reason },
+        followUp: rejection.followUp,
       }),
       toolCallId: this.getToolCallId(state),
       toolContent: output,
@@ -867,6 +873,7 @@ export class ToolActionProcessor {
           reason: 'duplicate web tool',
           output: duplicateDecision.message,
           rejectionKind: 'duplicate',
+          followUp: 'move_on',
         });
         return 'next';
       }
@@ -943,7 +950,7 @@ export class ToolActionProcessor {
           toolName: normalizedToolName,
           rawArgs: toolAction.args,
           commandToRun: command,
-          rejection: { kind: 'duplicate', reason: duplicateMessage },
+          followUp: 'move_on',
         }),
         toolCallId: this.getToolCallId(state),
         toolContent: duplicateMessage,
@@ -1131,6 +1138,7 @@ export class ToolActionProcessor {
       transcriptCommand: nativeExecution.command,
       reason: nativeExecution.reason,
       rejectionKind: 'safety',
+      followUp: 'move_on',
     });
     return 'next';
   }

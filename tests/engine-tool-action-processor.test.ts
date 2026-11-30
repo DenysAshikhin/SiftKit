@@ -641,9 +641,7 @@ test('an approval-denied call keeps its whole arguments in the transcript, while
     { path: 'a.ts', edits: [{ oldText: 'absent', newText: `${'c'.repeat(40)}${formatRejectedCallCut(560)}` }] });
 });
 
-// Regression: the retry for an invalid action demands the call's complete arguments, so the
-// model-visible history of the rejected call must still contain them (args over the 512-char
-// shorten limit).
+// An invalid call is answered with its complete arguments, which the corrected retry must re-send.
 test('an invalid-action rejection keeps its complete arguments in the model-visible transcript', async () => {
   const root = createManagedTempDir('siftkit-invalid-args-');
   fs.writeFileSync(path.join(root, 'a.ts'), 'alpha\n', 'utf8');
@@ -673,6 +671,20 @@ test('a reissue-after-compaction rejection keeps its complete arguments in the m
 
   const callArguments = transcript.getMessages().flatMap((message) => message.tool_calls ?? []).map((call) => call.function.arguments);
   assert.deepEqual(parseJsonValueText(callArguments[0] ?? ''), reissueArgs);
+});
+
+// A shell-policy refusal names the corrected command to send, so the refused call stays whole in the transcript.
+test('a shell-policy refusal keeps its complete arguments in the model-visible transcript', async () => {
+  const root = createManagedTempDir('siftkit-shell-policy-args-');
+  const { processor, transcript, events } = makeProcessor(root, ['run'], 'repo-agent');
+  const refusedArgs = { command: `Get-Content src/${'a'.repeat(600)}.ts` };
+
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'policy_1', toolName: 'run', args: refusedArgs }], '', 0, false);
+
+  const refusal = events.find((event) => event.kind === 'turn_command_result');
+  assert.match(String(refusal?.rejectionReason), /only reads: use your read, grep, find, ls, or git tool instead/u);
+  const callArguments = transcript.getMessages().flatMap((message) => message.tool_calls ?? []).map((call) => call.function.arguments);
+  assert.deepEqual(parseJsonValueText(callArguments[0] ?? ''), refusedArgs);
 });
 
 test('a non-run tool between downgrade and retry preserves the full grant', async () => {
