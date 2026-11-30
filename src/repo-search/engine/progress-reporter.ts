@@ -51,6 +51,11 @@ export class ProgressReporter {
     this.progressWriter.write(event);
   }
 
+  /** A queued user message the engine appended to its transcript. */
+  queuedUserMessage(event: Extract<RepoSearchProgressEvent, { kind: 'queued_user_message' }>): void {
+    this.emit(event);
+  }
+
   /** Provider activity for the run; forwarded to the writer, never emitted as an event. */
   recordActivity(): void {
     this.progressWriter.recordActivity();

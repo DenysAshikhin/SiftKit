@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import {
   COMPACTION_SUMMARY_MARKER,
+  CONTINUE_WORK_MESSAGE,
   TranscriptCompactor,
 } from '../src/repo-search/engine/transcript-compactor.ts';
 import { TaskResultSchema } from '../src/repo-search/engine/task-loop-support.ts';
@@ -105,17 +106,19 @@ function transcript(): ChatMessage[] {
   ];
 }
 
-test('compact rebuilds the transcript as system, summary, latest user message', async () => {
+// A compaction means the work was not done, so the summary is followed by an instruction to continue, not a stale nudge.
+test('continue_work rebuilds the transcript as system, summary, and an instruction to continue', async () => {
   const compactor = makeCompactor([{ content: 'SUMMARY BODY' }]);
 
-  const outcome = await compactor.compact({ taskId: 't1', turn: 4, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+  const outcome = await compactor.compact({ taskId: 't1', turn: 4, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
   assert.deepEqual(outcome.messages.map((message) => message.role), ['system', 'assistant', 'user']);
   assert.equal(outcome.messages[0].content, 'SYSTEM PROMPT');
   assert.equal(outcome.messages[1].content, `${COMPACTION_SUMMARY_MARKER}\nSUMMARY BODY`);
-  assert.equal(outcome.messages[2].content, 'latest user intent');
+  assert.equal(outcome.messages[2].content, CONTINUE_WORK_MESSAGE);
+  assert.equal(CONTINUE_WORK_MESSAGE, 'Continue the work.');
   assert.equal(outcome.summaryText, 'SUMMARY BODY');
-  assert.equal(outcome.droppedMessageCount, 3);
+  assert.equal(outcome.droppedMessageCount, 4, 'every body message is summarized away, the latest user message included');
   assert.equal(outcome.summaryTokenCount > 0, true);
   assert.equal(outcome.nextMockResponseIndex, 1);
 });
@@ -124,7 +127,7 @@ test('compact fails as planner_compaction_failed when the summarizer never answe
   const compactor = makeCompactor([]);
 
   await assert.rejects(
-    compactor.compact({ taskId: 't1', turn: 4, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH }),
+    compactor.compact({ taskId: 't1', turn: 4, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH }),
     /planner_compaction_failed/u,
   );
 });
@@ -132,7 +135,7 @@ test('compact fails as planner_compaction_failed when the summarizer never answe
 test('compact retries the summarizer once before failing', async () => {
   const compactor = makeCompactor([{ content: '' }, { content: 'RECOVERED SUMMARY' }]);
 
-  const outcome = await compactor.compact({ taskId: 't1', turn: 4, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+  const outcome = await compactor.compact({ taskId: 't1', turn: 4, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
   assert.equal(outcome.summaryText, 'RECOVERED SUMMARY');
   assert.equal(outcome.nextMockResponseIndex, 2);
@@ -271,7 +274,7 @@ test('a summary attempt rejected as empty still counts toward the run throughput
       turn: 2,
       messages: transcript(),
       mockResponseIndex: 0,
-      retention: { kind: 'latest_user' },
+      retention: { kind: 'continue_work' },
       cacheOrigin: NEW_EPOCH,
     });
     assert.equal(result.summaryText, 'SUMMARY');
@@ -356,7 +359,7 @@ test('compact fails loudly when the system prompt alone cannot leave the summary
   ];
 
   await assert.rejects(
-    compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH }),
+    compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH }),
     /planner_compaction_prompt_overflow prompt_tokens=\d+/u,
   );
   // 1,500 - 1,280 - 512 is negative: no prompt of any size can leave the summary minimum.
@@ -433,7 +436,7 @@ test('a near-window summary request keeps the earlier summary, the task and ever
       { role: 'user', content: 'Need one corroborating read before finishing.' },
     ];
 
-    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
     assert.equal(outcome.summaryText, 'SUMMARY BODY');
     const captured = capturedRequests[0];
@@ -479,7 +482,7 @@ test('a near-window 170k summary request shrinks its oldest tool output before t
       { role: 'user', content: 'latest user intent' },
     ];
 
-    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
     assert.equal(outcome.summaryText, 'SUMMARY BODY');
     const captured = capturedRequests[0];
@@ -590,17 +593,18 @@ test('an overflow reported by a turnless caller names no turn', async () => {
   );
 });
 
-test('latest_user retention fails loudly when the transcript has no user message', async () => {
+test('continue_work compacts a transcript that holds no user message', async () => {
   const compactor = makeCompactor([{ content: 'SUMMARY BODY' }]);
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
     { role: 'assistant', content: 'assistant only' },
   ];
 
-  await assert.rejects(
-    compactor.compact({ taskId: 't1', turn: 2, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH }),
-    /invalid compaction retention boundary/u,
-  );
+  const outcome = await compactor.compact({ taskId: 't1', turn: 2, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
+
+  assert.deepEqual(outcome.messages.map((message) => message.content),
+    ['SYSTEM PROMPT', `${COMPACTION_SUMMARY_MARKER}\nSUMMARY BODY`, CONTINUE_WORK_MESSAGE]);
+  assert.equal(outcome.droppedMessageCount, 1);
 });
 
 // The reserve clamps on small windows; the summary generation budget has to clamp with it,
@@ -617,7 +621,7 @@ for (const totalContextTokens of [150_000, 32_000]) {
       { role: 'user', content: 'latest user intent' },
     ];
 
-    const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+    const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
     assert.equal(outcome.summaryText, 'SUMMARY BODY');
     assert.equal(outcome.summaryGenerationTokenBudget <= budget.compactionReserveTokens, true);
@@ -642,7 +646,7 @@ test('a small-window compaction reaches the summarizer with the minimum output b
     { role: 'user', content: 'latest user intent' },
   ];
 
-  const outcome = await compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+  const outcome = await compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
   assert.equal(outcome.summaryText, 'SUMMARY BODY');
   assert.equal(outcome.summaryOutputTokenBudget >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
@@ -663,7 +667,7 @@ test('a small window compacts a prompt-limit transcript instead of failing', asy
     { role: 'user', content: 'latest user intent' },
   ];
 
-  const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+  const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
   assert.equal(outcome.summaryText, 'SUMMARY BODY');
   assert.equal(outcome.summaryOutputTokenBudget >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
@@ -699,7 +703,7 @@ test('a transcript near the physical window clamps the generation budget below t
     { role: 'user', content: 'latest user intent' },
   ];
 
-  const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+  const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
   assert.equal(outcome.summaryText, 'SUMMARY BODY');
   assert.equal(outcome.summaryGenerationTokenBudget < budget.compactionReserveTokens, true);
@@ -809,7 +813,7 @@ test('a history whose kept reasoning overfills the window is summarized without 
   const executing = captureExecutingPlannerRequest(serializeProtocolMessages(messages, true), THINKING_FLAGS, PLANNER_TOOLS, 0);
 
   const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0,
-    retention: { kind: 'latest_user' }, cacheOrigin: { kind: 'planner', executing } });
+    retention: { kind: 'continue_work' }, cacheOrigin: { kind: 'planner', executing } });
 
   assert.equal(outcome.summaryText, 'SUMMARY BODY');
   assert.equal(outcome.summaryOutputTokenBudget, Math.floor(PROMPT_COMPACTION_RESERVE_TOKENS / 3));
@@ -877,7 +881,7 @@ test('a diverging planner-origin summary history compacts from a new epoch', asy
   const executing = captureExecutingPlannerRequest(serializeProtocolMessages(executingPrefix, false), flags, PLANNER_TOOLS, 0);
 
   const outcome = await compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0,
-    retention: { kind: 'latest_user' }, cacheOrigin: { kind: 'planner', executing } });
+    retention: { kind: 'continue_work' }, cacheOrigin: { kind: 'planner', executing } });
 
   assert.equal(outcome.summaryText, 'SUMMARY BODY');
   // The branch guard never fired, so the summarizer answered on the first attempt.
@@ -895,7 +899,7 @@ test('the summary budget leaves the wire-gap reservation below the physical wind
     { role: 'user', content: 'latest user intent' },
   ];
 
-  const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+  const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
   // The prompt is at least 20,000 tokens, and the reservation grows with the request.
   assert.equal(outcome.summaryGenerationTokenBudget <= 12_000 - compactionWireGapReservationTokens(20_000), true);
@@ -923,7 +927,7 @@ test('a summary request rejected as too long is not resent', async () => {
       useEstimatedTokensOnly: true, mockResponses: undefined, tokenUsage: new TokenUsageTracker(config, true), logger: null, abortSignal: undefined,
     });
     await assert.rejects(
-      compactor.compact({ taskId: 't1', turn: 93, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH }),
+      compactor.compact({ taskId: 't1', turn: 93, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH }),
       /planner_compaction_failed attempts=1 turn=93 last_error=.*Provider rejected the prompt as too long/u,
     );
     assert.equal(requests, 1);

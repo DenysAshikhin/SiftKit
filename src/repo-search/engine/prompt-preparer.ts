@@ -23,6 +23,7 @@ import {
 import { TurnBudget } from './turn-budget.ts';
 import type { RepoSearchRuntimeProfile } from './runtime-profile.ts';
 import type { BackgroundJobs } from './background-jobs.ts';
+import { announceQueuedUserMessages, type ChatMessageQueueDelivery } from './queue-delivery.ts';
 
 /** Log visibility only: a character estimate of the preserved reasoning mass, no extra tokenize round-trip. */
 function estimateReasoningTokens(config: SiftConfig, messages: readonly ChatMessage[], reasoningContentEnabled: boolean): number {
@@ -63,6 +64,7 @@ export class PromptPreparer {
       runtimeProfile: RepoSearchRuntimeProfile;
       compactor: TranscriptCompaction;
       backgroundJobs: BackgroundJobs | null;
+      queueDelivery: ChatMessageQueueDelivery | null;
       progress: ProgressReporter;
       logger: JsonLogger | null;
       timingRecorder: TemporaryTimingRecorder | null;
@@ -80,6 +82,7 @@ export class PromptPreparer {
       runtimeProfile: RepoSearchRuntimeProfile;
       compactor: TranscriptCompaction;
       backgroundJobs: BackgroundJobs | null;
+      queueDelivery: ChatMessageQueueDelivery | null;
       progress: ProgressReporter;
       logger: JsonLogger | null;
       timingRecorder: TemporaryTimingRecorder | null;
@@ -218,7 +221,7 @@ export class PromptPreparer {
       });
       const retention: CompactionRetention = this.options.runtimeProfile.loopKind === 'chat'
         ? { kind: 'current_chat_turn', startIndex: transcript.currentTurnStartIndex }
-        : { kind: 'latest_user' };
+        : { kind: 'continue_work' };
       const compacted = await this.options.compactor.compact({
         taskId,
         turn,
@@ -233,6 +236,9 @@ export class PromptPreparer {
       // Job ids live nowhere else once the calls that started them are summarized away.
       const jobs = this.options.backgroundJobs?.describe() ?? null;
       if (jobs !== null) transcript.pushUser(jobs);
+      // Messages queued while the run compacted arrive now, after the last tool batch, and count in this prompt.
+      const queued = this.options.queueDelivery?.consume(turn - 1, transcript) ?? [];
+      announceQueuedUserMessages(queued, turn - 1, taskId, this.options.logger, progress);
       writePromptCacheEpochReset(this.options.logger, {
         taskId,
         turn,

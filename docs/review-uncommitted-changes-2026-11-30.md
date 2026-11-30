@@ -58,7 +58,7 @@ Add a test where the run starts large (about 76%) and is still refused before re
 
 ## 2. The compaction trim deletes the previous summary first (important)
 
-**Status: fixed (option B).** The trim now shrinks old tool outputs one at a time (oldest first, re-checking the fit after each) and never removes a message. The task, earlier summaries and decisions always reach the summarizer. Open question: what to keep after the summary (`latest_user` vs the task message).
+**Status: fixed (option B).** The trim now shrinks old tool outputs one at a time (oldest first, re-checking the fit after each) and never removes a message. The task, earlier summaries and decisions always reach the summarizer. After the summary, engine loops now get `Continue the work.` (`continue_work` retention, which replaces `latest_user`), and queued user messages are delivered right after it.
 
 **Where:** `src/repo-search/engine/transcript-compactor.ts:609-624` (call site), `:676-733` (`degradeSummaryRequest`), `:748-766` (`summaryTrimGroups`), `:625-635` (new-epoch fallback)
 

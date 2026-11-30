@@ -26,6 +26,9 @@ import {
 /** Marks the rebuilt assistant message so the model reads it as history, not as its own answer. */
 export const COMPACTION_SUMMARY_MARKER = '[CONTEXT COMPACTED — SUMMARY OF PRIOR CONVERSATION]';
 
+/** Follows the summary in an engine loop: a run that compacted was not done, so it resumes from the summary. */
+export const CONTINUE_WORK_MESSAGE = 'Continue the work.';
+
 /** One backend hiccup is worth retrying; a second identical failure is a real failure. */
 const COMPACTION_SUMMARY_ATTEMPTS = 2;
 
@@ -57,7 +60,7 @@ function isContextLengthRejection(error: Error): boolean {
 /** Which messages survive the compaction, decided by the caller, never by the compactor. */
 export type CompactionRetention =
   | { kind: 'current_chat_turn'; startIndex: number }
-  | { kind: 'latest_user' }
+  | { kind: 'continue_work' }
   | { kind: 'none' };
 
 export type CompactionInput = {
@@ -216,6 +219,7 @@ export class TranscriptCompactor implements TranscriptCompaction {
       ...(systemMessage ? [systemMessage] : []),
       buildCompactionSummaryMessage(summary.summaryText),
       ...partition.retainedMessages,
+      ...(input.retention.kind === 'continue_work' ? [{ role: 'user' as const, content: CONTINUE_WORK_MESSAGE }] : []),
     ];
     // A retention boundary that cut a tool batch in half would leave the model an answer to a call
     // it cannot see, and a replay of it a transcript no provider accepts. Fail here, not there.
@@ -435,23 +439,8 @@ function partitionCompactionRetention(
       }
       return { completedMessages: messages.slice(bodyStart, startIndex), retainedMessages };
     }
-    case 'latest_user': {
-      const latestUserIndex = findLatestUserIndex(messages, bodyStart);
-      if (latestUserIndex === null) {
-        throw new Error('invalid compaction retention boundary: latest_user retention requires a user message to retain');
-      }
-      return { completedMessages: messages.slice(bodyStart), retainedMessages: [messages[latestUserIndex]] };
-    }
+    case 'continue_work':
     case 'none':
       return { completedMessages: messages.slice(bodyStart), retainedMessages: [] };
   }
-}
-
-function findLatestUserIndex(messages: readonly ChatMessage[], bodyStart: number): number | null {
-  for (let index = messages.length - 1; index >= bodyStart; index -= 1) {
-    if (String(messages[index].role || '') === 'user') {
-      return index;
-    }
-  }
-  return null;
 }

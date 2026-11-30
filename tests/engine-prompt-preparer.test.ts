@@ -7,8 +7,10 @@ import { TokenUsageTracker } from '../src/repo-search/engine/token-usage.ts';
 import { TranscriptManager } from '../src/repo-search/engine/transcript-manager.ts';
 import {
   COMPACTION_SUMMARY_MARKER,
+  CONTINUE_WORK_MESSAGE,
   TranscriptCompactor,
 } from '../src/repo-search/engine/transcript-compactor.ts';
+import type { ChatDeliveredMessage, ChatMessageQueueDelivery } from '../src/repo-search/engine/queue-delivery.ts';
 import { TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import { SilentProgressWriter } from '../src/lib/progress-writer.ts';
@@ -35,6 +37,7 @@ function makePreparer(
   thinking: typeof NO_THINKING = NO_THINKING,
   taskKind: RepoSearchTaskKind = 'repo-search',
   backgroundJobs: BackgroundJobs | null = null,
+  queueDelivery: ChatMessageQueueDelivery | null = null,
 ): PromptPreparer {
   const config = mockOfflineSiftConfig();
   const plannerTools = toProtocolTools(resolveRepoSearchPlannerToolDefinitions());
@@ -76,6 +79,7 @@ function makePreparer(
     logger,
     timingRecorder: null,
     backgroundJobs,
+    queueDelivery,
   });
 }
 
@@ -139,7 +143,7 @@ test('prepareTurn returns a token count and output budget for a small prompt', a
   assert.equal(events.filter((event) => event.kind === 'prompt_cache_epoch_reset').length, 0);
 });
 
-test('prepareTurn compacts an overflowing transcript to system, summary, latest user', async () => {
+test('prepareTurn compacts an overflowing transcript to system, summary, and an instruction to continue', async () => {
   const transcript = makeCompactableTranscript();
   const events: Array<Record<string, JsonSerializable>> = [];
   const preparer = makePreparer(
@@ -153,9 +157,8 @@ test('prepareTurn compacts an overflowing transcript to system, summary, latest 
 
   const prepared = withKind(await prepareTurn(preparer, 1, 0), 'ready');
 
-  assert.deepEqual(transcript.getMessages().map((message) => message.role), ['system', 'assistant', 'user']);
-  assert.equal(transcript.render(false).includes(COMPACTION_SUMMARY_MARKER), true);
-  assert.match(transcript.render(false), /SUMMARY BODY/u);
+  assert.deepEqual(transcript.getMessages().map((message) => message.content),
+    ['SYSTEM', `${COMPACTION_SUMMARY_MARKER}\nSUMMARY BODY`, CONTINUE_WORK_MESSAGE]);
   assert.equal(prepared.compactionSummary, 'SUMMARY BODY');
   assert.equal(prepared.nextMockResponseIndex, 1);
   assert.equal(transcript.contextRevision, 1);
@@ -167,7 +170,7 @@ test('prepareTurn compacts an overflowing transcript to system, summary, latest 
       taskId: 't1',
       turn: 1,
       reason: 'context_compaction',
-      droppedMessageCount: 1,
+      droppedMessageCount: 2,
     }],
   );
 
@@ -205,6 +208,64 @@ test('compaction ends with the jobs of the run; without jobs it adds nothing', a
     assert.deepEqual(transcript.getMessages().map((message) => message.role), roles);
     assert.equal(transcript.render(false).includes('- j1 running for 60 s: npm test'), roles.length === 4);
   }
+});
+
+/** Delivers one queued user message on its first consume and records the turn of every consume. */
+class OneQueuedMessage implements ChatMessageQueueDelivery {
+  readonly consumedTurns: number[] = [];
+  readonly row: ChatDeliveredMessage = {
+    sequence: 1,
+    sessionId: 'session-1',
+    id: '4f9c1f9a-0000-4000-8000-000000000021',
+    content: 'also update the README',
+    images: [],
+    imageMeta: [],
+    options: { operationKind: 'repo-agent' },
+    revision: 1,
+    state: 'delivered',
+    deliveredRequestId: 'request-1',
+    deliveredTurn: 2,
+    createdAtUtc: '2026-11-30T00:00:00.000Z',
+  };
+
+  consume(turn: number, transcript: TranscriptManager): ChatDeliveredMessage[] {
+    this.consumedTurns.push(turn);
+    if (this.consumedTurns.length > 1) return [];
+    transcript.pushQueuedUser(this.row.id, this.row.content, this.row.images);
+    return [this.row];
+  }
+
+  initial(): ChatDeliveredMessage[] { return []; }
+}
+
+// A person's queued message arrives right after compaction, after the last tool batch, inside the prompt it counts.
+test('compaction delivers queued user messages right after the instruction to continue', async () => {
+  const budget = () => new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 });
+  const plain = withKind(await prepareTurn(makePreparer(budget(), makeCompactableTranscript(), [{ content: 'SUMMARY BODY' }], [], NO_THINKING, 'repo-agent'), 3, 0), 'ready');
+
+  const transcript = makeCompactableTranscript();
+  const events: Array<Record<string, JsonSerializable>> = [];
+  const delivery = new OneQueuedMessage();
+  const preparer = makePreparer(budget(), transcript, [{ content: 'SUMMARY BODY' }], events, NO_THINKING, 'repo-agent', null, delivery);
+  const prepared = withKind(await prepareTurn(preparer, 3, 0), 'ready');
+
+  assert.deepEqual(transcript.getMessages().map((message) => message.content),
+    ['SYSTEM', `${COMPACTION_SUMMARY_MARKER}\nSUMMARY BODY`, CONTINUE_WORK_MESSAGE, 'also update the README']);
+  assert.deepEqual(delivery.consumedTurns, [2], 'claimed as after turn 2, the last tool batch before this request');
+  const queued = events.find((event) => event.kind === 'queued_user_message');
+  assert.ok(queued);
+  assert.deepEqual([queued.id, queued.turn, queued.boundary, queued.taskId], [delivery.row.id, 2, 'post_tool_batch', 't1']);
+  assert.ok(prepared.promptTokenCount > plain.promptTokenCount, 'the queued message is counted in the prompt');
+});
+
+test('a turn that does not compact leaves queued user messages to the tool-batch boundary', async () => {
+  const transcript = new TranscriptManager({
+    systemPromptContent: 'SYSTEM', historyMessages: [], initialUserContent: 'short question', initialUserImages: [], liveImagePathKeys: new Set<string>(),
+  });
+  const delivery = new OneQueuedMessage();
+  const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 });
+  withKind(await prepareTurn(makePreparer(budget, transcript, [{ content: 'SUMMARY BODY' }], [], NO_THINKING, 'repo-agent', null, delivery), 3, 0), 'ready');
+  assert.deepEqual(delivery.consumedTurns, []);
 });
 
 test('prepareTurn returns a context_overflow outcome for an overflowing repo-search transcript', async () => {

@@ -65,6 +65,7 @@ import { DuplicateTracker } from './duplicate-tracker.ts';
 import { ForcedFinishController } from './forced-finish.ts';
 import { ProgressReporter } from './progress-reporter.ts';
 import { PromptPreparer, type PreparedTurnBudget } from './prompt-preparer.ts';
+import { announceQueuedUserMessages } from './queue-delivery.ts';
 import { ReadWindowGovernor } from './read-window-governor.ts';
 import { DEFAULT_MAX_INVALID_RESPONSES } from './runtime-profile.ts';
 import {
@@ -295,11 +296,7 @@ export class TaskLoop {
       liveImagePathKeys: this.liveImagePathKeys,
       contextRecorder: options.evidenceRecorder,
     });
-    for (const message of initialQueuedMessages) {
-      const event = { kind: 'queued_user_message' as const, id: message.id, turn: 0, boundary: 'successor_start' as const, content: message.content, images: message.images, imageMeta: message.imageMeta };
-      options.logger?.write({ ...event, taskId: task.id });
-      options.progressWriter?.write(event);
-    }
+    announceQueuedUserMessages(initialQueuedMessages, 0, task.id, options.logger || null, this.progress);
     this.promptPreparer = new PromptPreparer({
       taskId: task.id,
       config: options.config,
@@ -328,6 +325,7 @@ export class TaskLoop {
           throughputAudit: options.throughputAudit,
         }),
       backgroundJobs: options.backgroundJobs ?? null,
+      queueDelivery: options.queueDelivery ?? null,
       progress: this.progress,
       logger: options.logger || null,
       timingRecorder: options.timingRecorder || null,
@@ -678,18 +676,7 @@ export class TaskLoop {
     throwIfAborted(this.options.abortSignal);
     if (outcome === 'continue') {
       const queuedMessages = this.options.queueDelivery?.consume(context.turnNumber, this.transcript) ?? [];
-      for (const message of queuedMessages) {
-        this.options.logger?.write({ kind: 'queued_user_message', taskId: this.task.id, id: message.id, turn: context.turnNumber, boundary: 'post_tool_batch', content: message.content, images: message.images, imageMeta: message.imageMeta });
-        this.options.progressWriter?.write({
-          kind: 'queued_user_message',
-          id: message.id,
-          turn: context.turnNumber,
-          boundary: 'post_tool_batch',
-          content: message.content,
-          images: message.images,
-          imageMeta: message.imageMeta,
-        });
-      }
+      announceQueuedUserMessages(queuedMessages, context.turnNumber, this.task.id, this.options.logger || null, this.progress);
     }
     const newCommands = this.commands.slice(beforeCommandCount);
     return {
