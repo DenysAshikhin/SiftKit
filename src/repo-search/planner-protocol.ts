@@ -191,7 +191,7 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   decide: buildRepoToolDefinition({
     toolName: 'decide',
-    description: 'Answer a child approval that was escalated to you: approve, deny, or escalate it to the user. Then waits for the running child like dispatch.',
+    description: 'Answer a child approval that was escalated to you: approve, deny, or escalate it to the user. A deny or an escalation needs a reason. Then waits for the running child like dispatch.',
     exampleArgs: { approvalId: '00000000-0000-4000-8000-000000000000', decision: 'approve', reason: 'Runs the test file of the task.' },
   }),
   run_check: buildRepoToolDefinition({

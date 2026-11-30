@@ -342,12 +342,22 @@ export type OrchestratorDispatchArgs = z.infer<typeof OrchestratorDispatchArgsSc
 /**
  * The orchestrator's answer to an escalated child approval; `escalate` hands it to the person.
  * An approve needs no reason, because the run discards it; a deny or an escalation carries the reason it gives.
+ * One flat object keeps the model-visible schema small; the transform enforces the reason rule.
  */
-export const OrchestratorDecideArgsSchema = z.discriminatedUnion('decision', [
-  z.object({ approvalId: z.string().uuid(), decision: z.literal('approve'), reason: z.string().trim().min(1).optional() }).strict(),
-  z.object({ approvalId: z.string().uuid(), decision: z.literal('deny'), reason: z.string().trim().min(1) }).strict(),
-  z.object({ approvalId: z.string().uuid(), decision: z.literal('escalate'), reason: z.string().trim().min(1) }).strict(),
-]);
+export const OrchestratorDecideArgsSchema = z.object({
+  approvalId: z.string().uuid(),
+  decision: z.enum(['approve', 'deny', 'escalate']),
+  reason: z.string().trim().min(1).optional(),
+}).strict().transform((args, ctx) => {
+  if (args.decision === 'approve') {
+    return { approvalId: args.approvalId, decision: args.decision, ...(args.reason === undefined ? {} : { reason: args.reason }) };
+  }
+  if (args.reason === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['reason'], message: `A ${args.decision} needs a reason.` });
+    return z.NEVER;
+  }
+  return { approvalId: args.approvalId, decision: args.decision, reason: args.reason };
+});
 export type OrchestratorDecideArgs = z.infer<typeof OrchestratorDecideArgsSchema>;
 
 export const OrchestratorRunCheckArgsSchema = z.object({ command: z.string().trim().min(1), cwd: z.string().min(1) }).strict();

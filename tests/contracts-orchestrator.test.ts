@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { buildPlannerJsonSchema } from '../src/planner-protocol/json-schema.ts';
+
 import {
   DEFAULT_ORCHESTRATOR_BUDGET,
   ORCHESTRATOR_MAX_ATTEMPTS,
@@ -162,6 +164,16 @@ test('a decide answers approve without a reason, while deny and escalate still r
   ]) {
     assert.equal(OrchestratorDecideArgsSchema.safeParse(bad).success, false, JSON.stringify(bad));
   }
+});
+
+test('the decide schema the model sees is one flat object, not a union repeating the approval id', () => {
+  const schema = buildPlannerJsonSchema(OrchestratorDecideArgsSchema);
+  const rendered = JSON.stringify(schema);
+
+  assert.equal('oneOf' in schema, false);
+  assert.equal(schema.type, 'object');
+  assert.deepEqual(schema.required, ['approvalId', 'decision']);
+  assert.equal(rendered.split('"approvalId"').length - 1, 2, 'approvalId appears once in properties and once in required');
 });
 
 test('a check failure explains a failing command and never flags an evidence check', () => {
