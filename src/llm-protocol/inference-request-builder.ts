@@ -1,25 +1,41 @@
-import type { InferenceRequestInput } from './inference-backend.ts';
-import type { InferenceChatRequest } from './types.ts';
-import { INFERENCE_REQUEST_COMPATIBILITY } from '../inference-presets/preset-compatibility.ts';
+import type { InferenceRequestInput, InferenceThinkingPolicy } from './inference-backend.ts';
+import type { InferenceChatRequest, InferenceChatTemplateKwargs } from './types.ts';
+import type { ModelRuntimePreset } from '../config/types.ts';
+import { buildPresetRequestDefaults, INFERENCE_REQUEST_COMPATIBILITY } from '../inference-presets/preset-compatibility.ts';
+
+/** The preset's thinking settings, with an optional per-request reasoning override. */
+export function resolveThinkingPolicy(
+  preset: ModelRuntimePreset,
+  reasoningOverride: 'on' | 'off' | undefined,
+): InferenceThinkingPolicy {
+  const defaults = buildPresetRequestDefaults(preset);
+  const reasoning = reasoningOverride ?? defaults.reasoning;
+  const reasoningContent = reasoning === 'on' && preset.ReasoningContent;
+  return {
+    enabled: reasoning === 'on',
+    reasoningContent,
+    preserve: reasoningContent && preset.PreserveThinking,
+    effort: defaults.reasoningEffort,
+  };
+}
+
+/** The `chat_template_kwargs` for a thinking policy. */
+export function buildChatTemplateKwargs(thinking: InferenceThinkingPolicy): InferenceChatTemplateKwargs {
+  return {
+    enable_thinking: thinking.enabled,
+    ...(INFERENCE_REQUEST_COMPATIBILITY.reasoningContent && thinking.reasoningContent ? { reasoning_content: true } : {}),
+    ...(thinking.preserve ? { preserve_thinking: true } : {}),
+    // The template only reads effort while thinking; sending it otherwise breaks prompt-prefix reuse.
+    ...(thinking.enabled ? { reasoning_effort: thinking.effort } : {}),
+  };
+}
 
 export class InferenceRequestBuilder {
   build(input: InferenceRequestInput): InferenceChatRequest {
-    const compatibility = INFERENCE_REQUEST_COMPATIBILITY;
     return {
       ...this.buildCommonRequest(input),
-      [compatibility.repetitionPenaltyKey]: input.defaults.repetitionPenalty,
-      ...(input.thinking.enabled === undefined
-        ? {}
-        : {
-            chat_template_kwargs: {
-              enable_thinking: input.thinking.enabled,
-              ...(compatibility.reasoningContent && input.thinking.reasoningContent ? { reasoning_content: true } : {}),
-              ...(input.thinking.preserve ? { preserve_thinking: true } : {}),
-              // The template only reads effort while thinking is on, so sending it otherwise
-              // would change nothing while still breaking prompt-prefix reuse.
-              ...(input.thinking.enabled ? { reasoning_effort: input.thinking.effort } : {}),
-            },
-          }),
+      [INFERENCE_REQUEST_COMPATIBILITY.repetitionPenaltyKey]: input.defaults.repetitionPenalty,
+      chat_template_kwargs: buildChatTemplateKwargs(input.thinking),
     };
   }
 

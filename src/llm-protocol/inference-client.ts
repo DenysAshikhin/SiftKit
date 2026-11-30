@@ -50,7 +50,7 @@ import {
   type NormalizedInferenceChatResponse,
 } from './types.ts';
 import { InferenceToolCallParser } from './tool-call-parser.ts';
-import { InferenceRequestBuilder } from './inference-request-builder.ts';
+import { InferenceRequestBuilder, resolveThinkingPolicy } from './inference-request-builder.ts';
 import type { InferenceReasoningBudget } from './inference-backend.ts';
 import { LiveContentClassifier, toLiveContentResult, type LiveContentSnapshot } from './live-content-classifier.ts';
 import type { InferenceActivityObserver } from '../lib/progress-writer.ts';
@@ -256,17 +256,12 @@ export class InferenceClient {
       );
   }
 
-  private resolveReasoning(options: InferenceChatOptions): 'on' | 'off' | undefined {
-    return options.reasoningOverride
-      ?? buildPresetRequestDefaults(getActiveModelPreset(options.config)).reasoning;
-  }
-
   /** The engine enforces a thinking budget on exl3 with reasoning on; an explicit 0 ends thinking at once. */
   private resolveReasoningBudget(options: InferenceChatOptions): InferenceReasoningBudget | null {
-    if (getActiveInferenceBackend(options.config) !== 'exl3' || this.resolveReasoning(options) !== 'on') {
+    const activePreset = getActiveModelPreset(options.config);
+    if (getActiveInferenceBackend(options.config) !== 'exl3' || !resolveThinkingPolicy(activePreset, options.reasoningOverride).enabled) {
       return null;
     }
-    const activePreset = getActiveModelPreset(options.config);
     const message = options.reasoningBudgetMessage
       || activePreset.ReasoningBudgetMessage
       || SIFT_DEFAULT_ENGINE_REASONING_BUDGET_MESSAGE;
@@ -276,9 +271,6 @@ export class InferenceClient {
   private buildChatRequest(options: InferenceChatOptions, reasoningBudget: InferenceReasoningBudget | null): InferenceChatRequest {
     const activePreset = getActiveModelPreset(options.config);
     const defaults = buildPresetRequestDefaults(activePreset);
-    const resolvedReasoning = this.resolveReasoning(options);
-    const reasoningContentEnabled = resolvedReasoning === 'on' && activePreset.ReasoningContent;
-    const preserveThinkingEnabled = reasoningContentEnabled && activePreset.PreserveThinking;
     return {
       ...inferenceRequestBuilder.build({
         backend: activePreset.Backend,
@@ -291,12 +283,7 @@ export class InferenceClient {
         ...(options.responseFormat ? { responseFormat: options.responseFormat } : {}),
         ...(options.responsePrefix ? { responsePrefix: options.responsePrefix } : {}),
         ...(reasoningBudget ? { reasoningBudget } : {}),
-        thinking: {
-          ...(resolvedReasoning === undefined ? {} : { enabled: resolvedReasoning === 'on' }),
-          reasoningContent: reasoningContentEnabled,
-          preserve: preserveThinkingEnabled,
-          effort: defaults.reasoningEffort,
-        },
+        thinking: resolveThinkingPolicy(activePreset, options.reasoningOverride),
       }),
     };
   }

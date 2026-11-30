@@ -12,7 +12,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { ThroughputAuditIdentity, InferenceThroughput } from '@siftkit/contracts';
 import type { ModelRuntimePreset } from '../../config/types.ts';
 import { getConfiguredModel } from '../../config/getters.ts';
-import { isJsonObject, type JsonObject, type JsonValue } from '../../lib/json-types.ts';
+import { isJsonObject, type JsonValue } from '../../lib/json-types.ts';
 import { parseJsonValueText } from '../../lib/json.ts';
 import { httpClient } from '../../lib/http-client.ts';
 import { SseFrameParser } from '../../lib/sse-frame-parser.ts';
@@ -38,6 +38,7 @@ import {
   type TokenEncodeBody,
   type TokenEncodeTarget,
 } from '../../llm-protocol/inference-client.ts';
+import { buildChatTemplateKwargs, resolveThinkingPolicy } from '../../llm-protocol/inference-request-builder.ts';
 import type { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
 import { z } from '../../lib/zod.ts';
 import { INFERENCE_REQUEST_COMPATIBILITY } from '../../inference-presets/preset-compatibility.ts';
@@ -96,19 +97,6 @@ function buildResponseHeaders(headers: IncomingHttpHeaders): OutgoingHttpHeaders
   return downstream;
 }
 
-/** The preset owns thinking; a caller's `chat_template_kwargs` is replaced, not merged. */
-function buildThinkingKwargs(preset: ModelRuntimePreset): JsonObject {
-  const compatibility = INFERENCE_REQUEST_COMPATIBILITY;
-  const thinkingEnabled = preset.Reasoning === 'on';
-  const reasoningContent = thinkingEnabled && preset.ReasoningContent;
-  return {
-    enable_thinking: thinkingEnabled,
-    ...(compatibility.reasoningContent && reasoningContent ? { reasoning_content: true } : {}),
-    ...(reasoningContent && preset.PreserveThinking ? { preserve_thinking: true } : {}),
-    ...(thinkingEnabled ? { reasoning_effort: preset.ReasoningEffort } : {}),
-  };
-}
-
 /** Parses a request body against its schema; a mismatch reads as the request's fault. */
 export function parseRequestBody<T>(bodyText: string, schema: z.ZodType<T>): T {
   const parsed = schema.safeParse(parseJsonValueText(bodyText));
@@ -131,7 +119,8 @@ async function translateChatBody(
 ): Promise<TranslatedChatBody> {
   const defaults = buildPresetRequestDefaults(preset);
   const model = preset.Model ?? preset.id;
-  const templateKwargs = buildThinkingKwargs(preset);
+  // The preset owns thinking; a caller's `chat_template_kwargs` is replaced, not merged.
+  const templateKwargs = buildChatTemplateKwargs(resolveThinkingPolicy(preset, undefined));
   const callerMaxTokens = body.max_tokens;
   // The preset is authoritative for sampling; a caller may only lower the ceiling the
   // context leaves once this prompt, as the engine tokenizes it, is accounted for.

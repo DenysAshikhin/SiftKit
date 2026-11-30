@@ -9,7 +9,7 @@ import type {
 } from './types.ts';
 
 export type InferenceThinkingPolicy = {
-  enabled?: boolean;
+  enabled: boolean;
   preserve: boolean;
   reasoningContent: boolean;
   /** Reasoning depth for the chat template; only sent when thinking is on. */
