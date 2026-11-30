@@ -27,9 +27,8 @@ const EXPLORATION_DEADLINE_SHARE = 0.75;
 
 /**
  * Splits a compaction generation ceiling into a thinking cap and an output share.
- * The output share is a floor internal to the response reserve, not a cap: it
- * guarantees the continuation a minimum, while unspent thinking flows back to the
- * summary. It reserves nothing on the prompt side.
+ * The engine ends thinking at the cap, so the output share is a floor, not a cap: unspent
+ * thinking flows to the summary. It reserves nothing on the prompt side.
  */
 export function splitCompactionGenerationTokens(totalTokens: number): {
   totalTokens: number;

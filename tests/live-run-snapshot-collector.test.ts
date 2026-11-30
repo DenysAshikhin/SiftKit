@@ -123,12 +123,11 @@ test('collector retains the model stop tuple in the live turn snapshot', () => {
   collector.record({
     kind: 'turn_model_response',
     turn: 1,
-    stop: { earlyStopReason: null, backendEosReason: 'loop_detected', finishReason: null },
+    stop: { backendEosReason: 'loop_detected', finishReason: null },
   });
 
   const turn = LiveRunSnapshotSchema.parse(collector.build()).turns[0];
   assert.deepEqual(turn.stop, {
-    earlyStopReason: null,
     backendEosReason: 'loop_detected',
     finishReason: null,
   });

@@ -426,7 +426,7 @@ test('requestRepoSearchPlannerProtocolAction leaves rawText untouched when the b
       assert.equal(result.rawText, '{"action":"finish","output":"done"}');
       assert.equal(result.text, '{"action":"finish","output":"done"}');
       const doneEvent = events.find((event) => event.kind === 'provider_request_done');
-      assert.deepEqual(doneEvent?.stop, { earlyStopReason: null, backendEosReason: 'loop_detected', finishReason: 'stop' });
+      assert.deepEqual(doneEvent?.stop, { backendEosReason: 'loop_detected', finishReason: 'stop' });
     },
   );
 });
@@ -460,7 +460,7 @@ test('requestRepoSearchPlannerProtocolAction carries a non-loop backend eos_reas
       assert.equal(result.stop.backendEosReason, 'stop_token');
       assert.equal(result.rawText, '{"action":"finish","output":"done"}');
       const doneEvent = events.find((event) => event.kind === 'provider_request_done');
-      assert.deepEqual(doneEvent?.stop, { earlyStopReason: null, backendEosReason: 'stop_token', finishReason: 'stop' });
+      assert.deepEqual(doneEvent?.stop, { backendEosReason: 'stop_token', finishReason: 'stop' });
     },
   );
 });
@@ -1071,7 +1071,6 @@ test('context compaction branches from an actual preceding planner request', asy
         timeoutMs: 5000,
         maxTokens: 512,
         reasoningBudgetTokens: 342,
-        continuationMinTokens: 170,
       });
 
       assert.equal(capturedBodies.length, 2);
@@ -1121,7 +1120,6 @@ test('context compaction rejects a branch that diverges from its executing plann
           timeoutMs: 5000,
           maxTokens: 512,
           reasoningBudgetTokens: 342,
-          continuationMinTokens: 170,
         }),
         /context_compaction prompt-cache branch violated: message 0 diverged/u,
       );
@@ -1148,7 +1146,6 @@ test('first compaction request explicitly starts a new cache epoch', async () =>
     timeoutMs: 5000,
     maxTokens: 512,
     reasoningBudgetTokens: 342,
-    continuationMinTokens: 170,
   }), 'SUMMARY TEXT');
 
   assert.equal('id_slot' in captured, false);
@@ -1228,7 +1225,7 @@ test('sanitizer strips mutating tools from non-interactive allowed lists', () =>
   assert.equal(sanitizeNonInteractiveAllowedTools(undefined), undefined);
 });
 
-test('requestRepoSearchPlannerProtocolAction reports a backend loop stop as not a client early stop', async () => {
+test('requestRepoSearchPlannerProtocolAction reports a backend loop stop', async () => {
   await withSseFrames(
     [
       { choices: [{ delta: { content: 'partial answer' } }] },
@@ -1246,44 +1243,9 @@ test('requestRepoSearchPlannerProtocolAction reports a backend loop stop as not 
         maxTokens: 512,
       });
 
-      assert.deepEqual(result.stop, { earlyStopReason: null, backendEosReason: 'loop_detected', finishReason: 'stop' });
+      assert.deepEqual(result.stop, { backendEosReason: 'loop_detected', finishReason: 'stop' });
     },
   );
-});
-
-test('mock planner responses can declare an early stop and a backend eos reason', async () => {
-  const result = await requestRepoSearchPlannerProtocolAction({
-    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
-    ...PLANNER_REQUEST_DEFAULTS,
-    config: buildTestConfig(),
-    baseUrl: DEAD_BASE_URL,
-    model: 'mock-model',
-    messages: [{ role: 'user', content: 'finish' }],
-    timeoutMs: 5000,
-    maxTokens: 512,
-    mockResponses: [
-      { content: 'cut off', earlyStopReason: 'thinking budget exhausted', backendEosReason: 'loop_detected' },
-      { content: 'clean' },
-    ],
-    mockResponseIndex: 0,
-  });
-
-  assert.equal(result.text, 'cut off');
-  assert.deepEqual(result.stop, { earlyStopReason: 'thinking budget exhausted', backendEosReason: 'loop_detected', finishReason: null });
-
-  const clean = await requestRepoSearchPlannerProtocolAction({
-    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
-    ...PLANNER_REQUEST_DEFAULTS,
-    config: buildTestConfig(),
-    baseUrl: DEAD_BASE_URL,
-    model: 'mock-model',
-    messages: [{ role: 'user', content: 'finish' }],
-    timeoutMs: 5000,
-    maxTokens: 512,
-    mockResponses: [{ content: 'clean' }],
-    mockResponseIndex: 0,
-  });
-  assert.deepEqual(clean.stop, CLEAN_STREAM_STOP);
 });
 
 test('requestRepoSearchPlannerProtocolAction carries and logs a max-token finish_reason', async () => {
@@ -1312,10 +1274,10 @@ test('requestRepoSearchPlannerProtocolAction carries and logs a max-token finish
         },
       });
 
-      assert.deepEqual(result.stop, { earlyStopReason: null, backendEosReason: null, finishReason: 'length' });
+      assert.deepEqual(result.stop, { backendEosReason: null, finishReason: 'length' });
       assert.equal(result.rawText, 'partial answer');
       const doneEvent = events.find((event) => event.kind === 'provider_request_done');
-      assert.deepEqual(doneEvent?.stop, { earlyStopReason: null, backendEosReason: null, finishReason: 'length' });
+      assert.deepEqual(doneEvent?.stop, { backendEosReason: null, finishReason: 'length' });
     },
   );
 });
@@ -1334,7 +1296,7 @@ test('mock planner responses can declare a max-token finish_reason', async () =>
     mockResponseIndex: 0,
   });
 
-  assert.deepEqual(result.stop, { earlyStopReason: null, backendEosReason: null, finishReason: 'length' });
+  assert.deepEqual(result.stop, { backendEosReason: null, finishReason: 'length' });
 });
 
 test('every planner-protocol request audits under the operation identity stamped with its own stage', async (t) => {

@@ -129,6 +129,8 @@ Echo separators between reads are a common agent pattern. The new test only cove
 - **The "~7.5k" at turn 52 isn't a counting error.** The summary hit the thinking budget, so `continueAfterThinkingBudget` re-sent the prompt with the spent thinking as `response_prefix`. The reported cached and evaluated tokens belong to that second request, and the evaluated part is mostly the re-sent thinking.
 - **What tipped turn 93 over by one page:** the template gap, the 256-token page rounding and the budget-message wrapper. Both attempts were rejected about 30 seconds in, which is when the continuation request was sent.
 
+**Update (engine thinking budget, part 1 of 3):** the engine now enforces the thinking budget itself, via `reasoning_budget_tokens` and `reasoning_budget_message` (spec `docs/superpowers/specs/2026-11-30-engine-thinking-budget-design.md`). This removes the continuation request. Every summary is now one request of prompt + `max_tokens`, which is exactly what the fit budgets, so the re-sent thinking and the risk of the second request overflowing are gone. Thinking now also runs to its real budget instead of about 68% of it. The remaining gap is the chat-template overhead; part 2 will count prompts with the real template.
+
 **Where:** `src/repo-search/engine/turn-budget.ts:778-789` (`compactionWireGapReservationTokens`), used at `transcript-compactor.ts:656-658` and `:698-700`
 
 **Purpose:** reserve room for the engine's higher count of the summary request (up to about 5.8% measured) instead of a flat 1,024.

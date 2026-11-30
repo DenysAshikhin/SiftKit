@@ -16,6 +16,9 @@ export type InferenceThinkingPolicy = {
   effort: ReasoningEffort;
 };
 
+/** Engine-enforced thinking cap (TabbyAPI `reasoning_budget_tokens` / `reasoning_budget_message`). */
+export type InferenceReasoningBudget = { tokens: number; message: string };
+
 export type InferenceRequestInput = {
   backend: InferenceBackendId;
   model: string;
@@ -26,7 +29,8 @@ export type InferenceRequestInput = {
   maxTokens: number;
   toolChoice?: InferenceChatRequest['tool_choice'];
   responseFormat?: InferenceResponseFormat;
-  /** Rendered after the generation prompt (TabbyAPI `response_prefix`); used to close an exhausted or unwanted think block. */
+  /** Rendered after the generation prompt (TabbyAPI `response_prefix`); used to close an unwanted think block. */
   responsePrefix?: string;
+  reasoningBudget?: InferenceReasoningBudget;
   thinking: InferenceThinkingPolicy;
 };

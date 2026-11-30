@@ -17,12 +17,6 @@ export type FakeChatServerOptions = {
   content: string;
   /** Reasoning deltas streamed on request 1 only. Default none. */
   reasoningDeltas?: readonly string[];
-  /**
-   * 'none' emits no completion usage on reasoning frames (default).
-   * 'cumulative' reports reasoning_tokens = deltaIndex + 1.
-   * 'zero' reports reasoning_tokens = 0 on every reasoning frame.
-   */
-  reportedReasoningTokens?: 'none' | 'cumulative' | 'zero';
 };
 
 /** Usage streamed on the first frame of request 1 and of every later request. */
@@ -39,10 +33,9 @@ export function buildReasoningDeltas(count: number, chars: number): string[] {
 /**
  * OpenAI-compatible SSE stub. Records every chat body, answers token-count probes with a
  * constant, streams request 1's reasoning deltas then the content, and streams only content
- * afterward, so a thinking-budget continuation completes immediately with the answer.
+ * afterward.
  */
 export function startFakeChatServer(options: FakeChatServerOptions): Promise<FakeChatServer> {
-  const reportedMode = options.reportedReasoningTokens ?? 'none';
   return new Promise((resolve) => {
     const bodies: string[] = [];
     const server = http.createServer((req, res) => {
@@ -65,22 +58,16 @@ export function startFakeChatServer(options: FakeChatServerOptions): Promise<Fak
         const writeDelta = (delta: JsonObject, usage?: JsonObject): void => {
           res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta }], object: 'chat.completion.chunk', ...(usage ? { usage } : {}) })}\n\n`);
         };
-        // A complete usage block rides the first frame of every request, so the first
-        // request's stats survive the mid-stream budget abort and its audit stays verifiable.
+        // A complete usage block rides the first frame of every request, so each request's audit stays verifiable.
         writeDelta({}, buildTabbyUsage(bodies.length === 1 ? FAKE_PROMPT_USAGE.first : FAKE_PROMPT_USAGE.later));
         if (bodies.length === 1) {
-          (options.reasoningDeltas ?? []).forEach((text, index) => {
-            const usage = reportedMode === 'none'
-              ? undefined
-              : { completion_tokens_details: { reasoning_tokens: reportedMode === 'cumulative' ? index + 1 : 0 } };
-            writeDelta({ reasoning_content: text }, usage);
-          });
+          (options.reasoningDeltas ?? []).forEach((text) => writeDelta({ reasoning_content: text }));
         }
         writeDelta({ content: options.content });
         res.write('data: [DONE]\n\n');
         res.end();
       });
-      // The client may destroy the socket mid-stream (budget early stop).
+      // The client may destroy the socket mid-stream (abort).
       res.on('error', () => {});
       req.on('error', () => {});
     });

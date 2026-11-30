@@ -53,10 +53,9 @@ export const TRUNCATED_FINISH_MESSAGE =
   'Your previous response was cut off before completion. Continue from where you stopped and return the complete final answer.';
 
 /** Closed vocabulary for the `turn_finish_truncated.reason` log field. */
-export type StreamTruncation = 'client_early_stop' | 'backend_repetition_loop' | 'max_tokens';
+export type StreamTruncation = 'backend_repetition_loop' | 'max_tokens';
 
 const STREAM_TRUNCATION_LABELS: Record<StreamTruncation, string> = {
-  client_early_stop: 'the client stopped generation early',
   backend_repetition_loop: 'the backend detected a repetition loop',
   max_tokens: 'the max-token cap was reached',
 };
@@ -67,9 +66,6 @@ const STREAM_TRUNCATION_LABELS: Record<StreamTruncation, string> = {
  * transcript replay all read this. Structural: it never re-asks the model whether it is sure.
  */
 export function describeStreamTruncation(stop: StreamStop): StreamTruncation | null {
-  if (stop.earlyStopReason !== null) {
-    return 'client_early_stop';
-  }
   if (stop.backendEosReason === LOOP_DETECTED_EOS_REASON) {
     return 'backend_repetition_loop';
   }

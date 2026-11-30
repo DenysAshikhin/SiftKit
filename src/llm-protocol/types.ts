@@ -83,6 +83,8 @@ export type InferenceChatRequest = {
   response_format?: InferenceResponseFormat;
   chat_template_kwargs?: InferenceChatTemplateKwargs;
   response_prefix?: string;
+  reasoning_budget_tokens?: number;
+  reasoning_budget_message?: string;
 };
 
 /**
@@ -120,17 +122,13 @@ export type LiveContentResult = {
 export const LOOP_DETECTED_EOS_REASON = 'loop_detected';
 /** OpenAI-style `finish_reason` reported when the max-token cap was hit. */
 export const LENGTH_FINISH_REASON = 'length';
-/** Client early-stop reason set when streamed thinking exceeds the preset ReasoningBudget on exl3. */
-export const THINKING_BUDGET_EARLY_STOP_REASON = 'thinking budget exhausted';
 
 /**
- * How generation ended: the raw wire signals plus the client's own cut. Produced once by the
- * client and carried unchanged to `describeStreamTruncation`, the only interpreter. Nothing is
- * normalized here, so a clean OpenAI-style stream still carries `finishReason: 'stop'`.
+ * How generation ended: the raw wire signals. Produced once by the client and carried unchanged
+ * to `describeStreamTruncation`, the only interpreter. Nothing is normalized here, so a clean
+ * OpenAI-style stream still carries `finishReason: 'stop'`.
  */
 export const StreamStopSchema = z.strictObject({
-  /** Set when the client itself cut the stream (thinking budget). */
-  earlyStopReason: z.string().nullable(),
   /** Backend `choices[].eos_reason` (TabbyAPI/exl3); the last non-empty frame wins. */
   backendEosReason: z.string().nullable(),
   /** OpenAI-style `choices[].finish_reason`; the last non-empty frame wins. */
@@ -140,7 +138,6 @@ export type StreamStop = z.infer<typeof StreamStopSchema>;
 
 /** No stop signal at all: mock responses and producers that have no stream behind them. */
 export const CLEAN_STREAM_STOP: StreamStop = Object.freeze(StreamStopSchema.parse({
-  earlyStopReason: null,
   backendEosReason: null,
   finishReason: null,
 }));
@@ -151,6 +148,6 @@ export type NormalizedInferenceChatResponse = LiveContentResult & {
   usage: InferenceUsage;
   raw: JsonObject;
   stop: StreamStop;
-  /** Set when the client stopped thinking at the preset ReasoningBudget and completed via a continuation request. */
+  /** Set when the engine ended thinking at the sent budget, detected by the reasoning ending with its message. */
   thinkingBudgetExhausted?: true;
 };

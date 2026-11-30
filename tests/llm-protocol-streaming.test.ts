@@ -376,7 +376,7 @@ test('inference streaming client captures a max-token finish_reason from the fin
     allowedToolNames: [],
   });
 
-  assert.deepEqual(response.stop, { earlyStopReason: null, backendEosReason: null, finishReason: 'length' });
+  assert.deepEqual(response.stop, { backendEosReason: null, finishReason: 'length' });
 });
 
 // Activity is observed on every validated provider frame, with no live-text subscriber at all:

@@ -42,6 +42,13 @@ export class InferenceRequestBuilder {
       ...(input.toolChoice === undefined ? {} : { tool_choice: input.toolChoice }),
       ...(input.responseFormat ? { response_format: input.responseFormat } : {}),
       ...(input.responsePrefix ? { response_prefix: input.responsePrefix } : {}),
+      ...(input.reasoningBudget
+        ? {
+            reasoning_budget_tokens: input.reasoningBudget.tokens,
+            // Separates the injected message from the cut-off thinking.
+            reasoning_budget_message: `\n\n${input.reasoningBudget.message}`,
+          }
+        : {}),
     };
   }
 }

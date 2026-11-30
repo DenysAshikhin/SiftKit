@@ -57,22 +57,17 @@ const STOP_LOG_CASES = [
   {
     name: 'backend repetition',
     response: { content: '', backendEosReason: 'loop_detected' },
-    expected: { earlyStopReason: null, backendEosReason: 'loop_detected', finishReason: null },
-  },
-  {
-    name: 'client early stop',
-    response: { content: '', earlyStopReason: 'thinking budget exhausted' },
-    expected: { earlyStopReason: 'thinking budget exhausted', backendEosReason: null, finishReason: null },
+    expected: { backendEosReason: 'loop_detected', finishReason: null },
   },
   {
     name: 'maximum token limit',
     response: { content: 'partial', finishReason: 'length' },
-    expected: { earlyStopReason: null, backendEosReason: null, finishReason: 'length' },
+    expected: { backendEosReason: null, finishReason: 'length' },
   },
   {
     name: 'clean completion',
     response: { content: 'complete answer' },
-    expected: { earlyStopReason: null, backendEosReason: null, finishReason: null },
+    expected: { backendEosReason: null, finishReason: null },
   },
 ] satisfies readonly { name: string; response: MockPlannerResponseInput; expected: StreamStop }[];
 
@@ -100,22 +95,10 @@ test('a finish produced by a backend repetition loop is rejected once and the ne
   assert.equal(truncated.length, 1);
   assert.equal(truncated[0]?.turn, 2);
   assert.equal(truncated[0]?.reason, 'backend_repetition_loop');
-  assert.deepEqual(truncated[0]?.stop, { earlyStopReason: null, backendEosReason: 'loop_detected', finishReason: null });
+  assert.deepEqual(truncated[0]?.stop, { backendEosReason: 'loop_detected', finishReason: null });
   assert.deepEqual(userMessagesOfTurn(events, 3), [TRUNCATED_FINISH_MESSAGE]);
   assert.deepEqual(assistantMessagesOfTurn(events, 3), [`${buildStreamStopNotice('backend_repetition_loop')}\npartial`]);
   assert.equal(result.toolStats.loop?.finishRejections, 1);
-});
-
-test('a finish produced by a client early stop is rejected once', async () => {
-  const { result, truncated } = await runScenario({
-    id: 'agent-early-stop',
-    mockResponses: [{ content: 'partial', earlyStopReason: 'thinking budget exhausted' }, { content: 'complete answer' }, VERDICT],
-  });
-
-  assert.equal(result.finalOutput, 'complete answer');
-  assert.equal(truncated.length, 1);
-  assert.equal(truncated[0]?.reason, 'client_early_stop');
-  assert.deepEqual(truncated[0]?.stop, { earlyStopReason: 'thinking budget exhausted', backendEosReason: null, finishReason: null });
 });
 
 test('a finish cut by the max-token cap is rejected once', async () => {

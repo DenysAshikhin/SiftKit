@@ -44,39 +44,34 @@ function verdictOptions(baseUrl: string) {
   };
 }
 
-test('a verdict whose reasoning exceeds the budget closes the think block and returns JSON', async () => {
-  // 400 deltas x 8 chars = 3200 chars ~ 1280 tokens at 2.5 chars/token, past the 1024 budget.
-  const fake = await startFakeChatServer({ content: VERDICT, reasoningDeltas: buildReasoningDeltas(400, 8) });
+test('a verdict sends its own budget and message to the engine in one request', async () => {
+  const fake = await startFakeChatServer({ content: VERDICT, reasoningDeltas: buildReasoningDeltas(20, 8) });
   try {
     const response = await requestApprovalVerdict(verdictOptions(fake.baseUrl));
-    // Request 1 tripped the budget; request 2 is the continuation.
-    assert.equal(fake.requestCount(), 2);
-    // The continuation renders a response_prefix that closes the think block with the budget msg.
-    assert.ok(!('response_prefix' in fake.bodyAt(0)));
-    const prefix = String(fake.bodyAt(1).response_prefix);
-    assert.ok(prefix.startsWith('<think>\n'));
-    assert.ok(prefix.includes(APPROVAL_VERDICT_REASONING_BUDGET_MESSAGE));
-    assert.ok(prefix.trimEnd().endsWith('</think>'));
-    // The template kwargs are untouched on both requests: thinking stays on at render time.
-    for (const index of [0, 1]) {
-      assert.equal(asObject(fake.bodyAt(index).chat_template_kwargs).enable_thinking, true);
-    }
+    assert.equal(fake.requestCount(), 1);
+    const body = fake.bodyAt(0);
+    assert.equal(body.reasoning_budget_tokens, 1024);
+    assert.equal(body.reasoning_budget_message, `\n\n${APPROVAL_VERDICT_REASONING_BUDGET_MESSAGE}`);
+    assert.ok(!('response_prefix' in body));
+    // Thinking stays on at render time; the engine enforces the budget.
+    assert.equal(asObject(body.chat_template_kwargs).enable_thinking, true);
     assert.equal(response.text, VERDICT);
-    assert.equal(response.thinkingBudgetExhausted, true);
+    assert.equal(response.thinkingBudgetExhausted, undefined);
   } finally {
     await fake.close();
   }
 });
 
-test('a verdict whose reasoning fits the budget makes exactly one request', async () => {
-  // 20 deltas x 8 chars = 160 chars ~ 64 tokens: over the preset's 8-token budget, under the verdict's 1024.
-  const fake = await startFakeChatServer({ content: VERDICT, reasoningDeltas: buildReasoningDeltas(20, 8) });
+test('a verdict whose reasoning ends with the budget message is marked exhausted', async () => {
+  const fake = await startFakeChatServer({
+    content: VERDICT,
+    reasoningDeltas: [...buildReasoningDeltas(3, 8), `\n\n${APPROVAL_VERDICT_REASONING_BUDGET_MESSAGE}`],
+  });
   try {
     const response = await requestApprovalVerdict(verdictOptions(fake.baseUrl));
     assert.equal(fake.requestCount(), 1);
-    assert.ok(!('response_prefix' in fake.bodyAt(0)));
     assert.equal(response.text, VERDICT);
-    assert.equal(response.thinkingBudgetExhausted, undefined);
+    assert.equal(response.thinkingBudgetExhausted, true);
   } finally {
     await fake.close();
   }

@@ -181,7 +181,7 @@ function mergeMetric(values: readonly ThroughputMetric[]): ThroughputMetric {
 }
 
 /**
- * Combine distinct physical requests (retries, thinking-budget continuations, turns) into one
+ * Combine distinct physical requests (retries, turns) into one
  * cohort. Counts and durations are summed, so the resulting reference is duration-weighted rather
  * than an arithmetic average of rates. A fold keeps a known subtotal even when part of its cohort is
  * unmeasured; the missing-request counters say so.

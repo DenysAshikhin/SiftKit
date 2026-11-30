@@ -38,7 +38,7 @@ import type { InferenceThroughput, ThroughputAuditOperation } from '@siftkit/con
 export type PlannerActionResponse = {
   text: string;
   rawText: string;
-  /** Canonical backend throughput observation of this request (or of its merged continuation). */
+  /** Canonical backend throughput observation of this request. */
   throughput: InferenceThroughput;
   narrationText: string;
   classification: LiveContentSnapshot['classification'];
@@ -53,7 +53,7 @@ export type PlannerActionResponse = {
   generationDurationMs?: number | null;
   speculativeAcceptedTokens?: number | null;
   speculativeGeneratedTokens?: number | null;
-  /** Set when the client stopped thinking at the preset ReasoningBudget and completed via a continuation request. */
+  /** Set when the engine ended thinking at the sent budget, detected by the reasoning ending with its message. */
   thinkingBudgetExhausted?: true;
 };
 
@@ -393,7 +393,6 @@ type PlannerRequestBase = PlannerThinkingFlags & {
   toolChoice?: InferenceChatRequest['tool_choice'];
   reasoningBudgetMessage?: string;
   reasoningBudgetTokens?: number;
-  continuationMinTokens?: number;
   /** Rendered after the generation prompt; the reply continues from it. */
   responsePrefix?: string;
 } & PlannerResponseConstraint;
@@ -593,7 +592,6 @@ export async function requestRepoSearchPlannerProtocolAction(options: PlannerReq
         abortSignal: options.abortSignal,
         reasoningBudgetMessage: options.reasoningBudgetMessage,
         reasoningBudgetTokens: options.reasoningBudgetTokens,
-        continuationMinTokens: options.continuationMinTokens,
         onThinkingDelta: options.onThinkingDelta,
         onContentDelta: options.onContentDelta,
         activityObserver: options.activityObserver,
@@ -678,16 +676,13 @@ export async function requestRepoSearchPlannerProtocolAction(options: PlannerReq
 const APPROVAL_VERDICT_MAX_TOKENS = 512;
 /**
  * The verdict reasons under a fixed budget: 1024 tokens matches unbounded-thinking safety recall
- * on the red-team corpus while capping a runaway verdict that would otherwise spend 25-65 s. When
- * exceeded, the exl3 client closes the think block with a response_prefix continuation and answers. See
- * docs/superpowers/plans/2026-09-02-bounded-thinking-approval-verdict.md.
+ * on the red-team corpus while capping a runaway verdict that would otherwise spend 25-65 s. The
+ * engine ends thinking at the budget. See docs/superpowers/plans/2026-09-02-bounded-thinking-approval-verdict.md.
  */
 const APPROVAL_VERDICT_REASONING_BUDGET_TOKENS = 1024;
 /** Outer ceiling for the thinking case: the budget is the real cap, plus the same answer room as a non-thinking verdict. */
 const APPROVAL_VERDICT_THINKING_MAX_TOKENS = APPROVAL_VERDICT_REASONING_BUDGET_TOKENS + APPROVAL_VERDICT_MAX_TOKENS;
-/** Floor for the continuation that emits the JSON after the budget is hit. */
-const APPROVAL_VERDICT_CONTINUATION_MIN_TOKENS = 256;
-/** Spliced into the closed think block when the verdict budget is hit; steers straight to the JSON. */
+/** Injected by the engine when the verdict budget is hit; steers straight to the JSON. */
 export const APPROVAL_VERDICT_REASONING_BUDGET_MESSAGE =
   'Thinking budget reached. Output the approval verdict JSON now.';
 
@@ -749,7 +744,6 @@ export async function requestApprovalVerdict(options: {
       ? {
         reasoningBudgetTokens: APPROVAL_VERDICT_REASONING_BUDGET_TOKENS,
         reasoningBudgetMessage: APPROVAL_VERDICT_REASONING_BUDGET_MESSAGE,
-        continuationMinTokens: APPROVAL_VERDICT_CONTINUATION_MIN_TOKENS,
       }
       : {}),
     mockResponses: options.mockResponses,
@@ -916,7 +910,6 @@ export async function requestContextCompactionSummary(options: {
   timeoutMs: number;
   maxTokens: number;
   reasoningBudgetTokens: number;
-  continuationMinTokens: number;
   cacheOrigin: CompactionCacheOrigin;
   mockResponses?: MockPlannerResponseInput[];
   mockResponseIndex?: number;
@@ -943,7 +936,6 @@ export async function requestContextCompactionSummary(options: {
     timeoutMs: options.timeoutMs,
     maxTokens: options.maxTokens,
     reasoningBudgetTokens: options.reasoningBudgetTokens,
-    continuationMinTokens: options.continuationMinTokens,
     reasoningBudgetMessage: CONTEXT_COMPACTION_REASONING_BUDGET_MESSAGE,
     ...flags,
     mockResponses: options.mockResponses,

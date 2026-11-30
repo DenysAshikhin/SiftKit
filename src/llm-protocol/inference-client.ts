@@ -5,7 +5,6 @@ import {
   SIFT_DEFAULT_ENGINE_REASONING_BUDGET_MESSAGE,
   type SiftConfig,
 } from '../config/index.ts';
-import { resolveSpentThinkingTokens } from '../lib/token-estimate.ts';
 import { buildPresetRequestDefaults } from '../inference-presets/preset-compatibility.ts';
 import { httpClient, HttpResponseError, InferenceHttpError } from '../lib/http-client.ts';
 import { parseJsonObjectText } from '../lib/json.ts';
@@ -18,7 +17,6 @@ import {
   isTransientProviderHttpResponse,
   retryProviderRequest,
 } from '../lib/provider-helpers.ts';
-import { buildClosedThinkBlock } from './think-markers.ts';
 import { assertDeadlineFitsBudget, computeRequiredGenerationMs } from './stream-deadline.ts';
 import {
   buildStreamErrorFrameError,
@@ -35,7 +33,6 @@ import {
   type OptionalJsonValue,
 } from '../lib/json-types.ts';
 import {
-  mergeInferenceThroughput,
   observeTabbyThroughput,
   unmeasuredInferenceThroughput,
 } from '../lib/inference-throughput.ts';
@@ -46,7 +43,6 @@ import {
 import type { ThroughputAuditIdentity } from '@siftkit/contracts';
 import {
   StreamStopSchema,
-  THINKING_BUDGET_EARLY_STOP_REASON,
   type JsonObject,
   type InferenceChatMessage,
   type InferenceChatRequest,
@@ -55,6 +51,7 @@ import {
 } from './types.ts';
 import { InferenceToolCallParser } from './tool-call-parser.ts';
 import { InferenceRequestBuilder } from './inference-request-builder.ts';
+import type { InferenceReasoningBudget } from './inference-backend.ts';
 import { LiveContentClassifier, toLiveContentResult, type LiveContentSnapshot } from './live-content-classifier.ts';
 import type { InferenceActivityObserver } from '../lib/progress-writer.ts';
 
@@ -134,27 +131,16 @@ export type InferenceChatOptions = {
   retry?: false | { maxWaitMs: number };
   abortSignal?: AbortSignal;
   logger?: ProviderEventLogger | null;
-  /** Spliced into the closed think block of a budget continuation in place of the preset message. */
+  /** Sent to the engine as the budget message in place of the preset message. */
   reasoningBudgetMessage?: string;
-  /** Request-scoped client-side thinking cap; overrides the active preset without changing request rendering. */
+  /** Request-scoped thinking cap sent to the engine; overrides the active preset's ReasoningBudget. */
   reasoningBudgetTokens?: number;
-  /** Floor under the one-shot continuation issued after the thinking budget is exhausted. */
-  continuationMinTokens?: number;
   onThinkingDelta?: (accumulatedThinking: string) => void;
   onContentDelta?: (snapshot: LiveContentSnapshot) => void;
   /** Told of every validated, non-error provider frame, whether or not any text is delivered. */
   activityObserver?: InferenceActivityObserver;
   /** Identity this request's throughput is audited under; mandatory for every request. */
   throughputAudit: ThroughputAuditIdentity;
-};
-
-/**
- * Internal state of a thinking-budget continuation request: carries the closed
- * think block rendered after the generation prompt (TabbyAPI `response_prefix`)
- * and, by its presence, disables the budget gate so a continuation cannot recurse.
- */
-type ThinkingBudgetContinuation = {
-  responsePrefix: string;
 };
 
 export class InferenceClient {
@@ -250,8 +236,7 @@ export class InferenceClient {
 
   async chat(options: InferenceChatOptions): Promise<NormalizedInferenceChatResponse> {
     const response = await this.chatAtBaseUrl(options.baseUrl || getConfiguredEngineBaseUrl(options.config), options);
-    // One request-scope audit per logical model request, after final usage normalization: transient
-    // retries and thinking-budget continuations are already merged into exactly one fold by now.
+    // One request-scope audit per logical model request; transient retries never fold more than one stream.
     auditInferenceThroughput(
       { ...options.throughputAudit, scope: 'request' },
       response.usage.throughput,
@@ -261,13 +246,8 @@ export class InferenceClient {
   }
 
   private async chatAtBaseUrl(baseUrl: string, options: InferenceChatOptions): Promise<NormalizedInferenceChatResponse> {
-    const attempt = async (): Promise<NormalizedInferenceChatResponse> => {
-      const streamed = await this.streamChatAtBaseUrl(baseUrl, options);
-      if (streamed.stop.earlyStopReason !== THINKING_BUDGET_EARLY_STOP_REASON) {
-        return streamed;
-      }
-      return this.continueAfterThinkingBudget(baseUrl, options, streamed);
-    };
+    const reasoningBudget = this.resolveReasoningBudget(options);
+    const attempt = (): Promise<NormalizedInferenceChatResponse> => this.streamChatAtBaseUrl(baseUrl, options, reasoningBudget);
     return options.retry === false
       ? attempt()
       : retryProviderRequest(
@@ -276,64 +256,24 @@ export class InferenceClient {
       );
   }
 
-  /**
-   * The stream stopped at the ReasoningBudget mid-think. Re-send once with the
-   * partial reasoning and the budget message closed inside a think block
-   * (TabbyAPI `response_prefix`), so generation resumes at the answer. The
-   * continuation gets whatever the generation budget has left after the thinking
-   * already spent, floored at `continuationMinTokens`.
-   */
-  private async continueAfterThinkingBudget(
-    baseUrl: string,
-    options: InferenceChatOptions,
-    streamed: NormalizedInferenceChatResponse,
-  ): Promise<NormalizedInferenceChatResponse> {
-    const activePreset = getActiveModelPreset(options.config);
-    const budgetMessage = options.reasoningBudgetMessage
-      || activePreset.ReasoningBudgetMessage
-      || SIFT_DEFAULT_ENGINE_REASONING_BUDGET_MESSAGE;
-    const exhaustedThinking = `${streamed.reasoningText.trimEnd()}\n\n${budgetMessage}`;
-    const spentThinkingTokens = resolveSpentThinkingTokens(
-      options.config,
-      streamed.usage.thinkingTokens,
-      streamed.reasoningText,
-    );
-    const continuationFloor = options.continuationMinTokens !== undefined
-      ? Math.max(0, Math.floor(options.continuationMinTokens))
-      : 0;
-    // The thinking already spent came out of this request's generation budget, so
-    // only the remainder is still available — never a second full grant.
-    const continuationRequestMaxTokens = Math.max(1, continuationFloor, options.maxTokens - spentThinkingTokens);
-    const continuation = await this.streamChatAtBaseUrl(baseUrl, {
-      ...options,
-      maxTokens: continuationRequestMaxTokens,
-    }, {
-      responsePrefix: buildClosedThinkBlock(exhaustedThinking),
-    });
-    return {
-      ...continuation,
-      reasoningText: [exhaustedThinking, continuation.reasoningText.trim()].filter(Boolean).join('\n\n'),
-      thinkingBudgetExhausted: true,
-      usage: {
-        ...continuation.usage,
-        promptCacheTokens: sumFinite(streamed.usage.promptCacheTokens, continuation.usage.promptCacheTokens),
-        promptEvalTokens: sumFinite(streamed.usage.promptEvalTokens, continuation.usage.promptEvalTokens),
-        promptEvalDurationMs: sumFinite(streamed.usage.promptEvalDurationMs, continuation.usage.promptEvalDurationMs),
-        generationDurationMs: sumFinite(streamed.usage.generationDurationMs, continuation.usage.generationDurationMs),
-        speculativeAcceptedTokens: sumFinite(streamed.usage.speculativeAcceptedTokens, continuation.usage.speculativeAcceptedTokens),
-        speculativeGeneratedTokens: sumFinite(streamed.usage.speculativeGeneratedTokens, continuation.usage.speculativeGeneratedTokens),
-        // Two physical requests, one logical request: each is counted exactly once.
-        throughput: mergeInferenceThroughput([streamed.usage.throughput, continuation.usage.throughput]),
-      },
-    };
-  }
-
   private resolveReasoning(options: InferenceChatOptions): 'on' | 'off' | undefined {
     return options.reasoningOverride
       ?? buildPresetRequestDefaults(getActiveModelPreset(options.config)).reasoning;
   }
 
-  private buildChatRequest(options: InferenceChatOptions, responsePrefix?: string): InferenceChatRequest {
+  /** The engine enforces a thinking budget on exl3 with reasoning on; an explicit 0 ends thinking at once. */
+  private resolveReasoningBudget(options: InferenceChatOptions): InferenceReasoningBudget | null {
+    if (getActiveInferenceBackend(options.config) !== 'exl3' || this.resolveReasoning(options) !== 'on') {
+      return null;
+    }
+    const activePreset = getActiveModelPreset(options.config);
+    const message = options.reasoningBudgetMessage
+      || activePreset.ReasoningBudgetMessage
+      || SIFT_DEFAULT_ENGINE_REASONING_BUDGET_MESSAGE;
+    return { tokens: options.reasoningBudgetTokens ?? activePreset.ReasoningBudget, message };
+  }
+
+  private buildChatRequest(options: InferenceChatOptions, reasoningBudget: InferenceReasoningBudget | null): InferenceChatRequest {
     const activePreset = getActiveModelPreset(options.config);
     const defaults = buildPresetRequestDefaults(activePreset);
     const resolvedReasoning = this.resolveReasoning(options);
@@ -349,7 +289,8 @@ export class InferenceClient {
         defaults,
         maxTokens: options.maxTokens,
         ...(options.responseFormat ? { responseFormat: options.responseFormat } : {}),
-        ...(responsePrefix ? { responsePrefix } : {}),
+        ...(options.responsePrefix ? { responsePrefix: options.responsePrefix } : {}),
+        ...(reasoningBudget ? { reasoningBudget } : {}),
         thinking: {
           ...(resolvedReasoning === undefined ? {} : { enabled: resolvedReasoning === 'on' }),
           reasoningContent: reasoningContentEnabled,
@@ -363,13 +304,13 @@ export class InferenceClient {
   private async streamChatAtBaseUrl(
     baseUrl: string,
     options: InferenceChatOptions,
-    continuation?: ThinkingBudgetContinuation,
+    reasoningBudget: InferenceReasoningBudget | null,
   ): Promise<NormalizedInferenceChatResponse> {
     const startedAt = Date.now();
     const totalDeadlineMs = options.totalDeadlineMs ?? computeRequiredGenerationMs(options.maxTokens);
     assertDeadlineFitsBudget({ maxTokens: options.maxTokens, totalDeadlineMs });
     const url = `${baseUrl.replace(/\/$/u, '')}/v1/chat/completions`;
-    const body = JSON.stringify(this.buildChatRequest(options, continuation?.responsePrefix ?? options.responsePrefix));
+    const body = JSON.stringify(this.buildChatRequest(options, reasoningBudget));
     const parser = new InferenceToolCallParser();
     const contentClassifier = new LiveContentClassifier();
     const toolChunks = new Map<number, { id: string; name: string; argumentsText: string }>();
@@ -389,27 +330,14 @@ export class InferenceClient {
     // Cumulative usage frames of this one request fold into a single observation. The request is
     // counted even when no usage ever arrives, so a completed request cannot pass unaudited.
     let throughput = unmeasuredInferenceThroughput();
-    let earlyStopReason: string | null = null;
     let backendEosReason: string | null = null;
     let finishReason: string | null = null;
     let frameCount = 0;
     let invalidFrameCount = 0;
     let sawDoneSentinel = false;
-    const budgetPreset = getActiveModelPreset(options.config);
-    const configuredReasoningBudget = Number.isFinite(options.reasoningBudgetTokens)
-      && Number(options.reasoningBudgetTokens) > 0
-      ? Math.max(1, Math.floor(Number(options.reasoningBudgetTokens)))
-      : budgetPreset.ReasoningBudget;
-    const thinkingBudgetTokens = continuation === undefined
-      && getActiveInferenceBackend(options.config) === 'exl3'
-      && this.resolveReasoning(options) === 'on'
-      && Number.isFinite(configuredReasoningBudget)
-      && Number(configuredReasoningBudget) > 0
-      ? Number(configuredReasoningBudget)
-      : null;
 
     try {
-      streamFrames: for await (const frame of this.client.streamSse({
+      for await (const frame of this.client.streamSse({
         url,
         body,
         idleTimeoutMs: Math.max(1, options.idleTimeoutSeconds ?? 300) * 1000,
@@ -481,11 +409,6 @@ export class InferenceClient {
         }
         if (deltaReasoning) {
           reasoningText += deltaReasoning;
-          if (thinkingBudgetTokens !== null
-            && resolveSpentThinkingTokens(options.config, thinkingTokens, reasoningText) > thinkingBudgetTokens) {
-            earlyStopReason = THINKING_BUDGET_EARLY_STOP_REASON;
-            break streamFrames;
-          }
           options.onThinkingDelta?.(reasoningText);
         }
         if (deltaContent) {
@@ -511,11 +434,9 @@ export class InferenceClient {
           options.onContentDelta?.(contentClassifier.observeContent(contentText));
         }
       }
-      // An early stop breaks out before [DONE], so only a stream that ran to
-      // completion is required to have produced one.
       const degenerateReason: ProviderStreamDegenerateReason | null = frameCount === 0
         ? 'no_frames'
-        : (!sawDoneSentinel && earlyStopReason === null ? 'missing_done_sentinel' : null);
+        : (!sawDoneSentinel ? 'missing_done_sentinel' : null);
       if (degenerateReason !== null) {
         options.logger?.write({
           kind: 'provider_stream_degenerate',
@@ -574,17 +495,12 @@ export class InferenceClient {
         throughput,
       },
       raw: {},
-      stop: StreamStopSchema.parse({ earlyStopReason, backendEosReason, finishReason }),
+      stop: StreamStopSchema.parse({ backendEosReason, finishReason }),
+      ...(reasoningBudget !== null && reasoningText.trimEnd().endsWith(reasoningBudget.message.trim())
+        ? { thinkingBudgetExhausted: true }
+        : {}),
     };
   }
-}
-
-function sumFinite(left: number | null | undefined, right: number | null | undefined): number | null {
-  const leftValue = Number.isFinite(left) ? Number(left) : null;
-  const rightValue = Number.isFinite(right) ? Number(right) : null;
-  if (leftValue === null) return rightValue;
-  if (rightValue === null) return leftValue;
-  return leftValue + rightValue;
 }
 
 function getString(value: OptionalJsonValue): string {

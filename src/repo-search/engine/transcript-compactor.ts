@@ -357,7 +357,6 @@ export class TranscriptCompactor implements TranscriptCompaction {
           timeoutMs: this.options.timeoutMs,
           maxTokens: generationTokens.totalTokens,
           reasoningBudgetTokens: generationTokens.reasoningTokens,
-          continuationMinTokens: generationTokens.outputTokens,
           cacheOrigin: input.cacheOrigin,
           mockResponses: this.options.mockResponses,
           mockResponseIndex,

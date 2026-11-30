@@ -101,7 +101,6 @@ test('chat execution persists the provider stop tuple in its JSONL transcript', 
       .find((event) => event.kind === 'turn_model_response' && event.turn === 1);
     const modelResponse = TurnModelResponseEventSchema.parse(rawModelResponse);
     assert.deepEqual(modelResponse.stop, {
-      earlyStopReason: null,
       backendEosReason: 'loop_detected',
       finishReason: null,
     });

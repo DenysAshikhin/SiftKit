@@ -14,8 +14,6 @@ export const MockPlannerResponseSchema = z.strictObject({
   content: z.string().default(''),
   thinking: z.string().default(''),
   toolCalls: z.array(MockPlannerToolCallSchema).default([]),
-  /** Simulates a client-side early stop with this reason. */
-  earlyStopReason: StopReasonSchema,
   /** Simulates a backend `choices[].eos_reason`. */
   backendEosReason: StopReasonSchema,
   /** Simulates a `choices[].finish_reason` such as `'length'`. */
@@ -50,7 +48,6 @@ export function parseMockPlannerResponse(value: MockPlannerResponseInput, respon
       },
     })),
     stop: StreamStopSchema.parse({
-      earlyStopReason: response.earlyStopReason,
       backendEosReason: response.backendEosReason,
       finishReason: response.finishReason,
     }),
