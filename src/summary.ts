@@ -5,10 +5,7 @@ export {
 } from './summary/measure.ts';
 export { buildSummaryPrompt } from './summary/prompt.ts';
 export { getSummaryDecision } from './summary/decision.ts';
-export {
-  getPlannerPromptBudget,
-  planTokenAwareInferenceChunks,
-} from './summary/chunking.ts';
+export { getPlannerPromptBudget } from './summary/chunking.ts';
 export { buildSummaryPlannerToolDefinitions } from './planner-protocol/summary-tools.ts';
 export {
   readSummaryInput,

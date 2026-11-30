@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 
 import { getPromptLabel } from '../bench/benchmark/args.ts';
-import { SummaryReproPromptBuilder } from '../bench/repro/summary-prompt-builder.ts';
-import { getDefaultConfigObject } from '../src/config/defaults.ts';
 import {
   buildCompactSummaryPrompt,
   buildSummaryInputSection,
@@ -17,7 +13,6 @@ import {
   buildPlannerSystemPrompt,
 } from '../src/summary/planner/prompts.ts';
 import type { PresetSystemContext } from '../src/preset-system-context.ts';
-import { createManagedTempDir } from './helpers/temp-dirs.ts';
 import { buildSummaryPlannerToolDefinitions } from '../src/planner-protocol/summary-tools.ts';
 import { longestCommonPrefixLength } from './helpers/common-prefix.ts';
 
@@ -141,48 +136,6 @@ test('benchmark prompt label is fixture metadata rather than a fabricated model 
       PolicyProfile: 'pass-fail',
     },
   }), 'Which branch failed?');
-});
-
-test('summary repro prompt uses configured preset instructions and startup context', () => {
-  const repoRoot = createManagedTempDir('siftkit-summary-repro-prompt-');
-  try {
-    fs.writeFileSync(path.join(repoRoot, 'AGENTS.md'), 'REPRO_AGENT_RULE', 'utf8');
-    fs.writeFileSync(path.join(repoRoot, 'repro-policy.md'), 'REPRO_AUTOLOAD_RULE', 'utf8');
-    fs.writeFileSync(path.join(repoRoot, 'tracked.ts'), 'export const tracked = true;\n', 'utf8');
-    const config = getDefaultConfigObject();
-    const summaryPreset = config.Presets.find((preset) => preset.id === 'summary');
-    if (!summaryPreset) {
-      throw new Error('Default summary preset is required.');
-    }
-    summaryPreset.promptPrefix = 'REPRO_PRESET_RULE';
-    summaryPreset.autoloadFiles = ['repro-policy.md'];
-
-    const prompt = new SummaryReproPromptBuilder(
-      config,
-      repoRoot,
-      'REPRO_ADDITIONAL_RULE',
-    ).buildPrompt({
-      question: QUESTION,
-      inputText: INPUT,
-      format: 'text',
-      policyProfile: 'general',
-      rawReviewRequired: false,
-      sourceKind: 'standalone',
-    });
-
-    assertOrderedOnce(prompt, [
-      'REPRO_AGENT_RULE',
-      'Repository file listing',
-      'REPRO_AUTOLOAD_RULE',
-      'REPRO_PRESET_RULE',
-      BASE,
-      'REPRO_ADDITIONAL_RULE',
-      QUESTION,
-      INPUT,
-    ]);
-  } finally {
-    fs.rmSync(repoRoot, { force: true, recursive: true });
-  }
 });
 
 type SummaryPromptOptions = Parameters<typeof buildSummaryPrompt>[0];

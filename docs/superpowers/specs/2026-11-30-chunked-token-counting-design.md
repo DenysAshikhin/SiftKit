@@ -12,7 +12,7 @@
 | Summary planner (`mode.ts:397-405`, `:910-916`) | Counts the whole planner transcript every turn, and again for the forced final prompt. |
 | `generateInferenceChatResponse` (`providers/inference.ts`) | After every request, re-tokenizes the whole joined prompt for its usage figure, even when the caller passed a measured `promptTokenCount`. |
 
-**Not changed:** `planTokenAwareInferenceChunks` (`src/summary/chunking.ts`) re-counts each candidate chunk up to 8 times. But nothing in production calls it. Only the `src/summary.ts` barrel exports it, and only tests use it. It is reported as dead code rather than rewritten.
+**Not changed:** `planTokenAwareInferenceChunks` (`src/summary/chunking.ts`) re-counts each candidate chunk up to 8 times. But nothing in production calls it. Only the `src/summary.ts` barrel exports it, and only tests use it. It was deleted as dead code instead of rewritten, together with the `bench/repro/repro-fixture60-malformed-json.ts` repro of that old per-chunk pipeline.
 
 The other `countTokensWithFallback` users count each text once and are left alone: response text, the run-state digest, chat telemetry, `BackendTokenCounter`, and the raw tool-output count.
 

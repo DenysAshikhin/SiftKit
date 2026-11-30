@@ -77,7 +77,7 @@ import { parseOptionalSummaryProvider } from '../src/summary/types.ts';
 import { buildSummaryPrompt } from '../src/summary/prompt.ts';
 import { createEmptyPresetSystemContext } from './helpers/empty-preset-system-context.ts';
 import { getSummaryDecision } from '../src/summary/decision.ts';
-import { planTokenAwareInferenceChunks, getPlannerPromptBudget } from '../src/summary/chunking.ts';
+import { getPlannerPromptBudget } from '../src/summary/chunking.ts';
 import { buildSummaryPlannerToolDefinitions } from '../src/planner-protocol/summary-tools.ts';
 import { runCommand } from './helpers/run-command-for-test.ts';
 import { runBenchmarkSuite } from '../bench/benchmark/index.ts';
@@ -107,7 +107,6 @@ import {
 import { writeConfig } from '../src/status-server/config-store.ts';
 import { closeAllRuntimeDatabases } from '../src/state/runtime-db.ts';
 import { runDebugRequest } from '../bench/repro/run-benchmark-fixture-debug.ts';
-import { runFixture60MalformedJsonRepro } from '../bench/repro/repro-fixture60-malformed-json.ts';
 import type { SiftConfig, ModelRuntimePreset } from '../src/config/types.ts';
 import type { TaskKind, ToolTypeStats, Metrics } from '../src/status-server/metrics.ts';
 import { openStoredRuntimeDatabase } from './helpers/stored-runtime-database.ts';
@@ -171,9 +170,6 @@ function applyManagedScriptConfig(
 const TEST_USE_EXISTING_SERVER = process.env.SIFTKIT_TEST_USE_EXISTING_SERVER === '1';
 const EXISTING_SERVER_STATUS_URL = process.env.SIFTKIT_STATUS_BACKEND_URL;
 const EXISTING_SERVER_CONFIG_URL = process.env.SIFTKIT_CONFIG_SERVICE_URL;
-const RUN_LIVE_INFERENCE_TOKENIZE_TESTS = process.env.SIFTKIT_RUN_LIVE_INFERENCE_TOKENIZE_TESTS === '1';
-const LIVE_INFERENCE_BASE_URL = process.env.SIFTKIT_LIVE_INFERENCE_BASE_URL?.trim() || 'http://127.0.0.1:8097';
-const LIVE_CONFIG_SERVICE_URL = process.env.SIFTKIT_CONFIG_SERVICE_URL?.trim() || 'http://127.0.0.1:4765/config';
 const FAST_LEASE_WAIT_MS = 350;
 
 interface StubMetricTotals {
@@ -1649,7 +1645,7 @@ export {
   getChunkThresholdCharacters, getConfiguredEngineNumCtx,
   getEffectiveInputCharactersPerContextToken, initializeRuntime,
   getStatusServerUnavailableMessage,
-  summarizeRequest, buildSummaryPrompt, getSummaryDecision, planTokenAwareInferenceChunks,
+  summarizeRequest, buildSummaryPrompt, getSummaryDecision,
   createEmptyPresetSystemContext,
   getPlannerPromptBudget, buildSummaryPlannerToolDefinitions,
   runCommand, runBenchmarkSuite,
@@ -1658,10 +1654,9 @@ export {
   countInferenceTokens, listInferenceModels, generateInferenceResponse,
   buildIdleSummarySnapshot, buildIdleSummarySnapshotMessage, buildStatusRequestLogBody, formatElapsed,
   getIdleSummarySnapshotsPath, startStatusServer,
-  runDebugRequest, runFixture60MalformedJsonRepro,
+  runDebugRequest,
   // Local helpers
   TEST_USE_EXISTING_SERVER, EXISTING_SERVER_STATUS_URL, EXISTING_SERVER_CONFIG_URL,
-  RUN_LIVE_INFERENCE_TOKENIZE_TESTS, LIVE_INFERENCE_BASE_URL, LIVE_CONFIG_SERVICE_URL,
   FAST_LEASE_WAIT_MS, DEFAULT_TEMP_ENV_HANDOFF_MS, TEST_MANAGED_STARTUP_TIMEOUT_MS,
   deriveServiceUrl, getDefaultConfig, clone, getChatRequestText, setPresetBaseUrl,
   mergeConfig, extractPromptSection, buildOversizedTransitionsInput,
