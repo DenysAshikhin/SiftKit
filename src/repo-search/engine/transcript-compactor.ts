@@ -300,7 +300,7 @@ export class TranscriptCompactor implements TranscriptCompaction {
     throw new Error(message);
   }
 
-  /** Shrinks tool outputs oldest first, re-fitting after each, until the summary minimum fits or none remain. */
+  /** Shrinks tool outputs oldest first until their counted savings cover the shortfall, then refits; repeats until the minimum fits. */
   private async elideToolOutputs(
     summaryInput: { cacheOrigin: CompactionCacheOrigin },
     summaryHistory: readonly ChatMessage[],
@@ -310,11 +310,22 @@ export class TranscriptCompactor implements TranscriptCompaction {
     const history = [...summaryHistory];
     let currentFit = fit;
     let elidedToolOutputCount = 0;
-    for (const [index, message] of history.entries()) {
-      if (currentFit.generationTokens.outputTokens >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS) break;
-      if (message.role !== 'tool' || typeof message.content !== 'string') continue;
-      history[index] = { ...message, content: `[tool output omitted from the summary request: ${String(message.content.length)} characters]` };
-      elidedToolOutputCount += 1;
+    let next = 0;
+    while (currentFit.generationTokens.outputTokens < COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS) {
+      // Remaining tokens, not the output share clamped at zero: a prompt past the window owes its whole overshoot.
+      const shortfall = COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS - currentFit.remainingTokens;
+      const batchStart = elidedToolOutputCount;
+      let savedTokens = 0;
+      for (; next < history.length && savedTokens < shortfall; next += 1) {
+        const message = history[next];
+        if (message.role !== 'tool' || typeof message.content !== 'string') continue;
+        const placeholder = `[tool output omitted from the summary request: ${String(message.content.length)} characters]`;
+        savedTokens += await countTokensWithFallback(this.tokenCountConfig, message.content)
+          - await countTokensWithFallback(this.tokenCountConfig, placeholder);
+        history[next] = { ...message, content: placeholder };
+        elidedToolOutputCount += 1;
+      }
+      if (elidedToolOutputCount === batchStart) break;
       currentFit = await this.fitSummaryGeneration(summaryInput, [...history, instructionMessage]);
     }
     return { history, fit: currentFit, elidedToolOutputCount };

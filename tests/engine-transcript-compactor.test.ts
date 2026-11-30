@@ -930,6 +930,84 @@ test('a drifting summary count that could cross the summary minimum is recounted
   assert.equal(outcome.summaryOutputTokenBudget >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
 });
 
+function readTurn(id: string, output: string): ChatMessage[] {
+  return [
+    { role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: id, content: output },
+  ];
+}
+
+const ELISION_OUTPUT_LENGTH = 360;
+const ELISION_SAVING = ELISION_OUTPUT_LENGTH - `[tool output omitted from the summary request: ${String(ELISION_OUTPUT_LENGTH)} characters]`.length;
+
+/** Compacts four read outputs in a window `shortBy` tokens short of the summary minimum. */
+async function elideOnStub(shortBy: number): Promise<{ recounts: Dict[]; toolContents: string[]; elidedToolOutputCount: number }> {
+  const outputLength = ELISION_OUTPUT_LENGTH;
+  const instruction = buildCompactionSummaryInstruction();
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'SYSTEM PROMPT' },
+    { role: 'user', content: 'original question' },
+    ...readTurn('c1', 'A'.repeat(outputLength)),
+    ...readTurn('c2', 'B'.repeat(outputLength)),
+    ...readTurn('c3', 'C'.repeat(outputLength)),
+    ...readTurn('c4', 'D'.repeat(outputLength)),
+  ];
+  const bodies: Dict[] = [];
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  let initialFitIndex = -1;
+  await withTestEnvAndServer(async ({ stub }) => {
+    const config = asRuntimeSiftConfig(stub.state.config);
+    const exact = await preflightPlannerPromptBudget({
+      config, messages: [...messages, { role: 'user', content: instruction }], tools: PLANNER_TOOLS, thinking: NEW_EPOCH.flags,
+      maxPromptTokens: 1_000_000, promptTokenCounter: new PromptTokenCounter(),
+    });
+    const totalContextTokens = exact.promptTokenCount + COMPACTION_WINDOW_MARGIN_TOKENS + COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS - shortBy;
+    initialFitIndex = bodies.length;
+    const compactor = new TranscriptCompactor({
+      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, config, baseUrl: getConfiguredEngineBaseUrl(config), model: 'mock-model',
+      timeoutMs: 5_000, totalContextTokens, compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, useEstimatedTokensOnly: false,
+      mockResponses: [{ content: 'SUMMARY BODY' }], tokenUsage: new TokenUsageTracker(config, true),
+      logger: { path: 'memory', write: (event) => { logged.push(event); } }, abortSignal: undefined, promptTokenCounter: new PromptTokenCounter(),
+    });
+    await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
+  }, {
+    tokenizeTokenCount: (content, parsed) => {
+      bodies.push(parsed);
+      return bodyTokenCount(content, parsed);
+    },
+  });
+
+  assert.equal(Array.isArray(bodies[initialFitIndex]?.text), true);
+  const recounts = bodies.slice(initialFitIndex + 1)
+    .filter((body) => Array.isArray(body.text) || (typeof body.text === 'string' && body.text.includes(instruction)));
+  const toolContents = EncodedMessagesSchema.parse(recounts.at(-1)?.text)
+    .filter((message) => message.role === 'tool')
+    .map((message) => message.content ?? '');
+  const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
+  return { recounts, toolContents, elidedToolOutputCount: trim.elidedToolOutputCount };
+}
+
+test('elision subtracts each output\'s own count and refits the summary request once', async () => {
+  // One and a half savings short of the summary minimum: one elision falls short, two cover it.
+  const { recounts, toolContents, elidedToolOutputCount } = await elideOnStub(ELISION_SAVING + Math.floor(ELISION_SAVING / 2));
+
+  assert.equal(recounts.length, 1);
+  assert.deepEqual(toolContents.map((content) => ELIDED_TOOL_OUTPUT.test(content)), [true, true, false, false]);
+  assert.deepEqual(toolContents.slice(2), ['C'.repeat(ELISION_OUTPUT_LENGTH), 'D'.repeat(ELISION_OUTPUT_LENGTH)]);
+  assert.equal(elidedToolOutputCount, 2);
+});
+
+test('a prompt already past the window counts its whole overshoot into the shortfall and still refits once', async () => {
+  // The overshoot plus the summary minimum needs four elisions; a clamped shortfall would refit after two.
+  const { recounts, toolContents, elidedToolOutputCount } = await elideOnStub(
+    COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS + ELISION_SAVING + Math.floor(ELISION_SAVING / 2),
+  );
+
+  assert.equal(recounts.length, 1);
+  assert.deepEqual(toolContents.map((content) => ELIDED_TOOL_OUTPUT.test(content)), [true, true, true, true]);
+  assert.equal(elidedToolOutputCount, 4);
+});
+
 test('a summary request rejected as too long is not resent', async () => {
   let requests = 0;
   const server = http.createServer((request, response) => {

@@ -70,7 +70,7 @@ Command: `node ./src/test-runner/run-tests.ts tests/engine-transcript-compactor.
 
 ### Task 2: Elision subtracts each output's own count
 
-- [ ] Done
+- [x] Done (drift review: one refit per batch in a single loop; shortfall uses remaining tokens)
 
 **Goal:** `elideToolOutputs` stops refitting the whole summary request after each elided output. It elides oldest first until the counted savings cover the shortfall, then refits once.
 
@@ -79,7 +79,7 @@ Command: `node ./src/test-runner/run-tests.ts tests/engine-transcript-compactor.
 - `tests/engine-transcript-compactor.test.ts`.
 
 **Decisions:**
-- `shortfall = COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS − currentFit.generationTokens.outputTokens`.
+- `shortfall = COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS − currentFit.remainingTokens` (not the output share, which is clamped at zero).
 - For each tool message oldest first:
   - `saving = countTokensWithFallback(tokenCountConfig, content) − countTokensWithFallback(tokenCountConfig, placeholder)`;
   - replace its content with the placeholder (text unchanged: `[tool output omitted from the summary request: N characters]`);

@@ -26,15 +26,15 @@ With a shared counter:
 - Terminal synthesis tokenizes only the instruction it adds.
 
 A reused count can be short by its drift allowance: up to `CHAT_MESSAGE_DRIFT_TOKENS` per message counted as plain text. The preparer is safe because its limit forces an exact recount near the edge. The compactor and synthesizer instead size generation into the rest of the window, so they need an upper bound:
-- `PromptTokenMeasurement` gains `promptDriftTokens`: 0 for an exact count or an estimate, otherwise the counter's `driftTokens`.
-- The compactor and synthesizer fit generation against `promptTokenCount + promptDriftTokens`.
+- `PromptTokenMeasurement` gains `promptTokenCeiling`: `promptTokenCount` plus the counter's `driftTokens` (equal to the count for an exact count or an estimate).
+- The compactor and synthesizer fit generation against `promptTokenCeiling`; logs and turn records keep the measured `promptTokenCount`.
 - The compactor passes `maxPromptTokens = totalContextTokens − COMPACTION_WINDOW_MARGIN_TOKENS − COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS`. A drifting count that could cross that line is recounted exactly, so drift alone never makes a summary fail or elide.
 
 ### 2. Elision subtracts each output's own count
 
 `elideToolOutputs` stops refitting after every output:
 - Each elided output's saving is counted once, as `tokens(content) − tokens(placeholder)`, both through `countTokensWithFallback`.
-- Outputs are elided oldest first until the savings cover the shortfall, which is `COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS − fit.generationTokens.outputTokens`.
+- Outputs are elided oldest first until the savings cover the shortfall, which is `COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS − fit.remainingTokens` (remaining, not the output share clamped at zero, so a prompt past the window owes its whole overshoot).
 - Then one refit confirms. If that refit is still short, because the plain-text savings were off, the same step repeats from where it stopped.
 
 The result and the `turn_compaction_request_trimmed` event are unchanged: oldest outputs elided first, and only as many as needed.
