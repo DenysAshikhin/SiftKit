@@ -39,6 +39,8 @@ const READ_ONLY_GIT = new Set(['show', 'grep', 'log', 'status', 'diff', 'blame',
 const WRITES_FILE = new RegExp(FILE_REDIRECT, 'u');
 // Statements with no output of their own: an exit code says nothing about what the call read.
 const CONTROL_COMMANDS = new Set(['exit']);
+// Commands that only print text: neither a read nor real work, so they never decide whether a call only reads.
+const OUTPUT_ONLY_COMMANDS = new Set(['echo', 'write', 'write-output', 'write-host']);
 
 /** Splits a PowerShell command into statements on `;`, newlines, `&&`, and `||` outside quotes. */
 function splitStatements(command: string): Statement[] {
@@ -213,10 +215,7 @@ function findEscapeForm(command: string): string | null {
   return null;
 }
 
-/**
- * A run or run_check whose every command only reads: it is refused with the tool to use instead. A variable
- * expression (`$x`, `$_`) is no command; a redirect or any other command makes the whole call real work.
- */
+/** A run or run_check whose every command reads, skipping variables, exit, and output-only commands, is refused. */
 export function findShellReadCommand(call: RepoNativeToolCall): string | null {
   if (call.toolName !== 'run' && call.toolName !== 'run_check') return null;
   let first: string | null = null;
@@ -226,7 +225,7 @@ export function findShellReadCommand(call: RepoNativeToolCall): string | null {
       const index = commandHead(tokens, start);
       const token = tokens[index] ?? '';
       const head = token.toLowerCase();
-      if (token.startsWith('$') || CONTROL_COMMANDS.has(head)) continue;
+      if (token.startsWith('$') || CONTROL_COMMANDS.has(head) || OUTPUT_ONLY_COMMANDS.has(head)) continue;
       const subcommand = (tokens[index + 1] ?? '').toLowerCase();
       if (head === 'git' ? !READ_ONLY_GIT.has(subcommand) : !READ_ONLY_COMMANDS.has(head)) return null;
       first ??= head === 'git' ? `git ${subcommand}` : token;

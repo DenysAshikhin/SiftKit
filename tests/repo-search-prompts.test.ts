@@ -312,7 +312,8 @@ test('buildAgentSystemPrompt tells the run tool it is PowerShell on Windows with
   assert.ok(prompt.includes(RUN_SHELL_LABEL), 'run tool line must use the executor-derived shell label');
   assert.match(prompt, /use PowerShell syntax/u, 'must steer to PowerShell syntax');
   assert.match(prompt, /File reading and searching go through the read, grep, find, and ls tools/u, 'reading and searching are steered to the structured tools');
-  assert.match(prompt, /headed by a read cmdlet is rejected/u, 'a run call headed by a read cmdlet is rejected');
+  assert.match(prompt, /a `run` call whose every command only reads is rejected, even with `echo` or `Write-Host` between the reads/u,
+    'the prompt states the rule as enforced: every command reads, echoes do not change that');
   assert.match(prompt, /Long output reaches you as its tail/u, 'must say long output is truncated to the tail');
   assert.equal(prompt.match(/truncated to its tail|reaches you as its tail/gu)?.length, 1, 'the tail is stated once');
   assert.ok(prompt.includes(`(${DIGEST_TOOLS.join(', ')})`), 'the digest tools are listed from the parsers');

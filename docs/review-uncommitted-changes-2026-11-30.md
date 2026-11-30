@@ -78,6 +78,8 @@ Add a test where the run starts large (about 76%) and is still refused before re
 
 ## 3. Dropping `echo` / `Write-Output` / `Write-Host` from the read-only list opens a bypass (important)
 
+**Status: fixed.** Output-only commands (`echo`, `write`, `Write-Output`, `Write-Host`) are now skipped when judging, so a bare echo is allowed and reads mixed with echoes are still refused. The prompt now states the rule as enforced.
+
 **Where:** `src/repo-search/engine/shell-command-policy.ts:34-37` (set), `:220-238` (`findShellReadCommand`); prompt text in `src/repo-search/prompts.ts` (`RUN_SHELL_GUIDANCE`)
 
 **Purpose:** a bare `echo done` was refused as read-only, though no read tool can do what it does. Allowing it is right.

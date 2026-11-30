@@ -206,9 +206,24 @@ test('a run or run_check that only reads is named with the tool to use; one that
 // Real case (perf audit C4, re-confirmed live): a bare `echo done` changes nothing and no read tool emits arbitrary
 // text, so refusing it as read-only was churn with no tool to switch to. The output-only cmdlets are not reads.
 test('output-only commands are not refused as read-only; a real read still is', () => {
-  for (const command of ['echo done', 'Write-Output "x"', 'Write-Host "x"']) {
+  for (const command of ['echo done', 'Write-Output "x"', 'Write-Host "x"', 'write "x"', 'npm test; echo done', 'echo start; node scratch/probe.ts']) {
     assert.equal(findShellReadCommand(run(command)), null, command);
   }
   const problem = findShellReadCommand(run('Get-Content file')) ?? '';
   assert.ok(problem.startsWith('`Get-Content` only reads: use your read, grep, find, ls, or git tool instead.'), problem);
+});
+
+// An echo is neither a read nor real work: one between or around reads must not let a pure read through `run`.
+test('reads mixed with output-only commands are still refused, named by their first read', () => {
+  for (const [command, named] of [
+    ['Get-Content a.ts; echo ---; Get-Content b.ts', 'Get-Content'],
+    ['Get-Content a.ts | Write-Output', 'Get-Content'],
+    ['Write-Output (Get-Content a.ts)', 'Get-Content'],
+    ['cat a.ts && echo ok', 'cat'],
+    ['Get-ChildItem src -Recurse; Write-Host "=== tests"; Get-ChildItem tests', 'Get-ChildItem'],
+    ['echo "--- log"; git log -5', 'git log'],
+  ]) {
+    const problem = findShellReadCommand(run(command)) ?? '';
+    assert.ok(problem.startsWith(`\`${named}\` only reads: use your read, grep, find, ls, or git tool instead.`), `${command}\n${problem}`);
+  }
 });
