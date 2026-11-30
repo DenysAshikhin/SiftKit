@@ -2,11 +2,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describeFileLines, formatLineCount } from '../../src/lib/source-lines.ts';
 
-// The reads a deadline-growth run makes while exploring toward the deadline of a 200,000-token window.
-// The first twelve grow the run's own prompt by 138,000 tokens, short of the 150,000 deadline share;
-// the thirteenth adds 16,000 more, carrying the growth past the deadline, so the run's next read is the
-// one the deadline refuses — all of it short of the window's 185,000 compaction point.
-export const DEADLINE_GROWTH_READ_TOKENS = [6_000, 6_000, 6_000, 6_000, 7_000, 9_000, 11_000, 13_000, 15_000, 17_000, 20_000, 22_000, 16_000];
+// In a 200,000-token window twelve reads stay ~3.6k under the ~138,900 deadline; the thirteenth passes it short of 185,000.
+export const DEADLINE_GROWTH_READ_TOKENS = [6_000, 6_000, 6_000, 6_000, 7_000, 9_000, 11_000, 13_000, 15_000, 17_000, 20_000, 18_000, 20_000];
 
 /**
  * Writes a file whose `read` result is exactly `tokens` preflight tokens (4 characters per token in

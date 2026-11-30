@@ -239,14 +239,9 @@ export type ToolActionProcessorDeps = {
 export class ToolActionProcessor {
   private readonly collector = new ActivitySummaryCollector();
   private progressToolCallSeq = 0;
-  /** The prompt size of the first measured turn: the baseline the exploration deadline is measured against. */
-  private initialPromptTokenCount: number | null = null;
-  /**
-   * Set once the run's prompt has grown by the exploration deadline share of the window past its first
-   * measured turn. The growth, not the absolute prompt, trips it: a chat run whose history already fills
-   * most of the window must keep exploring until it has added that much itself. A compaction shrinks the
-   * prompt but never clears the flag.
-   */
+  /** Fixed from the first measured prompt: a share of the room left before compaction, so a late start still explores. */
+  private explorationDeadlinePromptTokens: number | null = null;
+  /** Set once a prompt reaches the exploration deadline; a compaction shrinks the prompt but never clears it. */
   private explorationDeadlinePassed = false;
 
   private readonly deps: ToolActionProcessorDeps;
@@ -264,9 +259,10 @@ export class ToolActionProcessor {
     responseContent = '',
   ): Promise<TurnOutcome> {
     const { transcript, duplicates, counters } = this.deps;
-    if (this.initialPromptTokenCount === null && promptTokenCount >= 0) this.initialPromptTokenCount = promptTokenCount;
-    if (this.initialPromptTokenCount !== null
-      && promptTokenCount - this.initialPromptTokenCount >= this.deps.budget.explorationDeadlineTokens) {
+    if (this.explorationDeadlinePromptTokens === null && promptTokenCount >= 0) {
+      this.explorationDeadlinePromptTokens = this.deps.budget.explorationDeadlinePromptTokens(promptTokenCount);
+    }
+    if (this.explorationDeadlinePromptTokens !== null && promptTokenCount >= this.explorationDeadlinePromptTokens) {
       this.explorationDeadlinePassed = true;
     }
     const state: TurnBatchState = {
@@ -573,7 +569,7 @@ export class ToolActionProcessor {
     return { normalizedToolName, nativeCall, activity: getToolActivity(nativeCall), command };
   }
 
-  /** Why an orchestrator whose own prompt growth passed the plan deadline may not run this tool: only save_plan is accepted until a plan exists. */
+  /** Why an orchestrator past its plan deadline may not run this tool: only save_plan is accepted until a plan exists. */
   private findPlanDeadline(toolName: string, promptTokenCount: number): string | null {
     const host = this.deps.orchestratorTools;
     const { budget } = this.deps;

@@ -126,10 +126,7 @@ test('an overflowing orchestrator transcript is rebuilt from the host digest wit
   assert.doesNotMatch(firstRequest, /HHHH/u);
 });
 
-// Real case (run 83af8466): the orchestrator explored to its compaction limit with no plan saved, so the
-// run-state rebuild had nothing to keep and 62 turns of exploration were lost. The deadline is the run's own
-// prompt growth, so the sized reads carry its growth past the 150,000 deadline of a 200,000 window before any
-// plan is saved, and the next read is the one it refuses.
+// Real case (run 83af8466): the orchestrator explored to compaction with no plan saved and lost 62 turns.
 test('an orchestrator that has explored three quarters of its context with no plan may only save its plan, then explores again', async () => {
   const host = new RecordingHost(() => ({ ok: true, output: 'Plan saved.' }));
   const [savePlan] = resolveRepoSearchPlannerToolDefinitions(['save_plan']);

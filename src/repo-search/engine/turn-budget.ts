@@ -33,8 +33,7 @@ export function compactionWireGapReservationTokens(promptTokenCount: number): nu
   return Math.ceil((inflationTokens + 1_280) / 256) * 256;
 }
 
-// Past this share of the window, exploring stops until the run has something a compaction cannot lose: an
-// orchestrator's saved plan, or a worker's first write. The last quarter is left for writing it.
+// Share of the room between the first prompt and compaction after which exploring stops until a plan or first write.
 const EXPLORATION_DEADLINE_SHARE = 0.75;
 
 /**
@@ -88,8 +87,10 @@ export class TurnBudget {
     this.maxTurns = Math.max(1, options.maxTurns);
   }
 
-  get explorationDeadlineTokens(): number {
-    return Math.floor(this.totalContextTokens * EXPLORATION_DEADLINE_SHARE);
+  /** The prompt size at which exploring stops: always short of the compaction point, so it fires before reads are lost. */
+  explorationDeadlinePromptTokens(firstPromptTokens: number): number {
+    const room = Math.max(0, this.maxPromptTokens - firstPromptTokens);
+    return firstPromptTokens + Math.floor(room * EXPLORATION_DEADLINE_SHARE);
   }
 
   perToolCapTokens(completedCommandCount: number, batchCommandCount: number): number {

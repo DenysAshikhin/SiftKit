@@ -1188,8 +1188,7 @@ test('a run with outputMode "full" leads with the digest over its unshaped outpu
   assert.doesNotMatch(shown, /lines omitted from validation command output/u);
 });
 
-// The deadline is the run's own prompt growth from its first measured turn, so a compaction that shrinks the prompt
-// keeps none of what was read yet the deadline holds until a write lands.
+// A compaction shrinks the prompt but keeps none of what was read, so the deadline holds until a write lands.
 test('a worker past its exploration deadline stays held to writing after its prompt shrinks, until a write lands', async () => {
   const root = createManagedTempDir('siftkit-edit-deadline-');
   const { processor, events, budget } = makeProcessor(root, ['ls', 'write', 'read'], 'repo-agent');
@@ -1197,9 +1196,8 @@ test('a worker past its exploration deadline stays held to writing after its pro
   const deadlineRejections = () => events.filter((event) => event.kind === 'turn_command_result'
     && /^Edit deadline:/u.test(String(event.rejectionReason))).length;
 
-  // The first measured prompt is the baseline; the deadline trips on the run's own growth from it.
   await processor.executeBatch(1, [ls('deadline_1', '.')], '', 0, false);
-  await processor.executeBatch(2, [ls('deadline_2', 'sub_a')], '', budget.explorationDeadlineTokens, false);
+  await processor.executeBatch(2, [ls('deadline_2', 'sub_a')], '', budget.explorationDeadlinePromptTokens(0), false);
   await processor.executeBatch(3, [ls('deadline_3', 'sub_b')], '', 100, false);
   assert.equal(deadlineRejections(), 2, 'refused once the growth reached the deadline, and again after the prompt shrank');
 
@@ -1209,10 +1207,8 @@ test('a worker past its exploration deadline stays held to writing after its pro
   assert.equal(deadlineRejections(), 2, 'the first write lifts the deadline');
 });
 
-// A chat run whose history already fills most of the window must keep its reading on the first turns: the
-// deadline is the growth the run itself adds, so an oversized start alone never trips it. The window is sized
-// as the observed run's, so a prompt at 76% of it still sits short of its 185,000 max-prompt line and reads run.
-test('a worker starting past the deadline share keeps reading while its own growth stays below it', async () => {
+// A chat history at 76% of the window must not be refused on its first reads: the deadline is a share of the room left.
+test('a worker starting past three quarters of its window keeps reading up to the deadline in its remaining room', async () => {
   const root = createManagedTempDir('siftkit-edit-deadline-baseline-');
   fs.mkdirSync(path.join(root, 'sub_a'));
   fs.mkdirSync(path.join(root, 'sub_b'));
@@ -1224,16 +1220,15 @@ test('a worker starting past the deadline share keeps reading while its own grow
   const oversizedStart = Math.floor(budget.totalContextTokens * 0.76);
   await processor.executeBatch(1, [ls('baseline_1', '.')], '', oversizedStart, false);
   await processor.executeBatch(2, [ls('baseline_2', 'sub_a')], '', oversizedStart + 2_000, false);
-  await processor.executeBatch(3, [ls('baseline_3', 'sub_b')], '', oversizedStart + 4_000, false);
-  assert.equal(deadlineRejections(), 0, 'an oversized history that adds little never trips the deadline');
+  await processor.executeBatch(3, [ls('baseline_3', 'sub_b')], '', budget.explorationDeadlinePromptTokens(oversizedStart) - 1, false);
+  assert.equal(deadlineRejections(), 0, 'reads run up to one token short of the deadline');
   const executed = events.filter((event) => event.kind === 'turn_command_result');
   assert.equal(executed.length, 3, 'every read ran');
   for (const entry of executed) assert.equal(entry.rejectionKind, undefined, String(entry.rejectionReason));
 });
 
-// The same oversized start trips the deadline once the run's own growth reaches the deadline share, and the
-// trip is sticky across a compaction until the first write lands.
-test('a worker starting past the deadline share trips it once its own growth does, and stays held', async () => {
+// The same late start trips at the deadline in its remaining room and stays held across a compaction until a write.
+test('a worker starting past three quarters of its window trips the deadline in its remaining room, and stays held', async () => {
   const root = createManagedTempDir('siftkit-edit-deadline-growth-');
   const { processor, events, budget } = makeProcessor(root, ['ls', 'write', 'read'], 'repo-agent', null, undefined, { totalContextTokens: 200_000 });
   const ls = (callId: string, dir: string) => ({ kind: 'tool' as const, callId, toolName: 'ls', args: { path: dir } });
@@ -1242,11 +1237,32 @@ test('a worker starting past the deadline share trips it once its own growth doe
 
   const oversizedStart = Math.floor(budget.totalContextTokens * 0.76);
   await processor.executeBatch(1, [ls('growth_1', '.')], '', oversizedStart, false);
-  await processor.executeBatch(2, [ls('growth_2', 'sub_a')], '', oversizedStart + budget.explorationDeadlineTokens, false);
+  await processor.executeBatch(2, [ls('growth_2', 'sub_a')], '', budget.explorationDeadlinePromptTokens(oversizedStart), false);
   await processor.executeBatch(3, [ls('growth_3', 'sub_b')], '', 100, false);
-  assert.equal(deadlineRejections(), 2, 'refused once the growth the run added reached the deadline, and again after the prompt shrank');
+  assert.equal(deadlineRejections(), 2, 'refused at the deadline, and again after the prompt shrank');
 
   await processor.executeBatch(4, [{ kind: 'tool', callId: 'growth_4', toolName: 'write', args: { path: 'notes.txt', content: 'n\n' } }], '', 100, false);
   await processor.executeBatch(5, [{ kind: 'tool', callId: 'growth_5', toolName: 'read', args: { path: 'notes.txt' } }], '', 100, false);
   assert.equal(deadlineRejections(), 2, 'the first write lifts the deadline');
+});
+
+// A deadline past the compaction point never fires, so one token short of compaction must already be held.
+test('a worker is held to writing before its compaction point, however large its first prompt', async () => {
+  for (const { totalContextTokens, firstPromptTokens } of [
+    { totalContextTokens: 200_000, firstPromptTokens: 152_000 }, // a chat history at 76% of the window
+    { totalContextTokens: 100_000, firstPromptTokens: 12_000 }, // a fresh run whose system prompt and task fill 12%
+  ]) {
+    const label = `${String(totalContextTokens)}-token window starting at ${String(firstPromptTokens)}`;
+    const root = createManagedTempDir('siftkit-edit-deadline-room-');
+    fs.mkdirSync(path.join(root, 'sub_a'));
+    const { processor, events, budget } = makeProcessor(root, ['ls', 'write'], 'repo-agent', null, undefined, { totalContextTokens });
+    const ls = (callId: string, dir: string) => ({ kind: 'tool' as const, callId, toolName: 'ls', args: { path: dir } });
+    const deadlineRejections = () => events.filter((event) => event.kind === 'turn_command_result'
+      && /^Edit deadline:/u.test(String(event.rejectionReason))).length;
+
+    await processor.executeBatch(1, [ls('room_1', '.')], '', firstPromptTokens, false);
+    assert.equal(deadlineRejections(), 0, `${label}: the first turn reads`);
+    await processor.executeBatch(2, [ls('room_2', 'sub_a')], '', budget.maxPromptTokens - 1, false);
+    assert.equal(deadlineRejections(), 1, `${label}: one token short of compaction, reading has stopped`);
+  }
 });

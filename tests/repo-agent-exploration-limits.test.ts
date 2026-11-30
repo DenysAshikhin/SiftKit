@@ -36,28 +36,26 @@ test('a worker run that only reads is refused before approval and names the read
 });
 
 const read = (file: string) => ({ toolCalls: [{ name: 'read', arguments: { path: file } }] });
-// A late history of about 78k tokens in a 100k window: however large, history alone never trips the deadline,
-// which the run's own growth from its first measured turn must reach.
-const LATE_HISTORY = [{ role: 'assistant' as const, content: 'H'.repeat(312_000) }];
-
-// Real case (run e85529c8): agent-endpoints read for 93 turns and two context windows and wrote nothing.
-// The deadline is the run's own prompt growth from its first measured turn, so the run must explore the three
-// quarters itself: the sized reads carry its growth past the 150,000 deadline of a 200,000 window, and the
-// next read is the one the deadline refuses until a write lands.
-test('a worker that has explored three quarters of its context with nothing written may only write, then reads again', async () => {
-  const events: JsonObject[] = [];
+/** Writes the sized reads that carry a 200,000-token run past its exploration deadline, plus a small stop file. */
+function writeDeadlineReads(): void {
   for (const [index, tokens] of DEADLINE_GROWTH_READ_TOKENS.entries()) {
     writeSizedReadFile(MOCK_LOOP_DEFAULTS.repoRoot, `explore-${index + 1}.txt`, tokens);
   }
   writeFileSync(join(MOCK_LOOP_DEFAULTS.repoRoot, 'explore-stop.txt'), 'stop\n', 'utf8');
+}
+const deadlineReads = () => [...DEADLINE_GROWTH_READ_TOKENS.map((unused, index) => read(`explore-${index + 1}.txt`)), read('explore-stop.txt')];
+
+// Real case (run e85529c8): agent-endpoints read for 93 turns and two context windows and wrote nothing.
+test('a worker that has explored three quarters of its context with nothing written may only write, then reads again', async () => {
+  const events: JsonObject[] = [];
+  writeDeadlineReads();
   await runTaskLoop({ id: 'worker', question: 'Add notes.txt.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS,
     plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read', 'write']),
     runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 45, minToolCallsBeforeFinish: 0, mockCommandResults: {},
     totalContextTokens: 200_000,
     mockResponses: [
-      ...DEADLINE_GROWTH_READ_TOKENS.map((unused, index) => read(`explore-${index + 1}.txt`)),
-      read('explore-stop.txt'),
+      ...deadlineReads(),
       { toolCalls: [{ name: 'write', arguments: { path: 'notes.txt', content: 'notes\n' } }] },
       read('notes.txt'), ...repoAgentFinishResponses('done')],
     logger: memoryLogger(events),
@@ -77,14 +75,16 @@ test('a worker that has explored three quarters of its context with nothing writ
 
 test('a worker without edit or write tools is never held to the edit deadline', async () => {
   const events: JsonObject[] = [];
-  await runTaskLoop({ id: 'worker', question: 'Read the readme.' }, {
+  writeDeadlineReads();
+  await runTaskLoop({ id: 'worker', question: 'Read the files.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS,
     plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
-    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 4, minToolCallsBeforeFinish: 0, mockCommandResults: {},
-    totalContextTokens: 100_000, historyMessages: LATE_HISTORY,
-    mockResponses: [read('README.md'), ...repoAgentFinishResponses('done')],
+    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 45, minToolCallsBeforeFinish: 0, mockCommandResults: {},
+    totalContextTokens: 200_000,
+    mockResponses: [...deadlineReads(), ...repoAgentFinishResponses('done')],
     logger: memoryLogger(events),
   });
-  const reads = events.filter((event) => event.kind === 'turn_command_result' && event.toolName === 'read');
-  assert.doesNotMatch(String(reads[0]?.rejectionReason), /Edit deadline/u);
+  const results = events.filter((event) => event.kind === 'turn_command_result');
+  assert.equal(results.length, 14);
+  for (const [index, result] of results.entries()) assert.equal(result.exitCode, 0, `read ${index + 1} ran past the deadline`);
 });
