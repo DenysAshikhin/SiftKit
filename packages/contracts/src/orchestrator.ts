@@ -82,7 +82,7 @@ export type OrchestratorTask = z.infer<typeof OrchestratorTaskSchema>;
 
 /** The stored plan. After a rollback it may hold no task until the next approach adds some. */
 export const OrchestratorPlanSchema = z.object({
-  goal: z.string().trim().min(1), constraints: z.array(z.string().min(1)),
+  goal: z.string().trim().min(1), constraints: z.array(z.string().min(1)).default([]),
   tasks: z.array(OrchestratorTaskSchema),
   finalVerification: z.array(OrchestratorVerificationCheckSchema).min(1),
 }).strict();
@@ -339,10 +339,15 @@ export const OrchestratorDispatchArgsSchema = z.object({
 }).strict();
 export type OrchestratorDispatchArgs = z.infer<typeof OrchestratorDispatchArgsSchema>;
 
-/** The orchestrator's answer to an escalated child approval; `escalate` hands it to the person. */
-export const OrchestratorDecideArgsSchema = z.object({
-  approvalId: z.string().uuid(), decision: z.enum(['approve', 'deny', 'escalate']), reason: z.string().trim().min(1),
-}).strict();
+/**
+ * The orchestrator's answer to an escalated child approval; `escalate` hands it to the person.
+ * An approve needs no reason, because the run discards it; a deny or an escalation carries the reason it gives.
+ */
+export const OrchestratorDecideArgsSchema = z.discriminatedUnion('decision', [
+  z.object({ approvalId: z.string().uuid(), decision: z.literal('approve'), reason: z.string().trim().min(1).optional() }).strict(),
+  z.object({ approvalId: z.string().uuid(), decision: z.literal('deny'), reason: z.string().trim().min(1) }).strict(),
+  z.object({ approvalId: z.string().uuid(), decision: z.literal('escalate'), reason: z.string().trim().min(1) }).strict(),
+]);
 export type OrchestratorDecideArgs = z.infer<typeof OrchestratorDecideArgsSchema>;
 
 export const OrchestratorRunCheckArgsSchema = z.object({ command: z.string().trim().min(1), cwd: z.string().min(1) }).strict();

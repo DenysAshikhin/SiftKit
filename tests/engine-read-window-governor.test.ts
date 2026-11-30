@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { ReadWindowGovernor } from '../src/repo-search/engine/read-window-governor.ts';
+import { ToolResultBudgeter } from '../src/repo-search/engine/tool-result-budgeter.ts';
+import { findContiguousUnreadRange } from '../src/tool-output-fit.ts';
 
 function recordRead(
   governor: ReadWindowGovernor,
@@ -127,4 +129,36 @@ test('invalidation keeps cumulative counters and re-read lines count as unique, 
   assert.equal(summary.totalLinesRead, 100);
   assert.equal(summary.totalUniqueLinesRead, 100);
   assert.equal(summary.overlapRatePct, 0);
+});
+
+// Audit repro: a past-end read cut by the per-tool budget used to record one line past the last
+// line shown, because the fitter counted the past-end notice as a returned line. Recording only
+// the numbered lines shown leaves the cut notice's continuation offset as the first unread line.
+test('a budget-cut past-end read records exactly the numbered lines shown, so the notice offset stays the first unread line', async () => {
+  const governor = new ReadWindowGovernor();
+  const budgeter = new ToolResultBudgeter({ config: undefined, useEstimatedTokensOnly: true, timingRecorder: null });
+  const numbered = Array.from({ length: 40 }, (unused, index) => `${261 + index}: line-${261 + index}`).join('\n');
+  const readOutput = `offset 1000 is past the end of src/a.ts (300 lines); showing lines 261-300.\n${numbered}\n(end of file: 300 lines)`;
+  const fitted = await budgeter.fit({
+    taskId: 't1', turn: 1, toolName: 'read',
+    resultText: readOutput, rawResultText: readOutput,
+    capacity: { kind: 'available', perToolCapTokens: 140, remainingTokenAllowance: 10_000 },
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: 'offset',
+  });
+  assert.match(fitted.resultText, /Cut by the per-tool context limit/u);
+  const shownLines = fitted.resultText.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line));
+  assert.ok(shownLines.length > 0, 'the cut still shows numbered lines');
+  const continueMatch = /Continue with offset=(\d+)/u.exec(fitted.resultText);
+  assert.ok(continueMatch, 'the cut names its continuation offset');
+  const continueOffset = Number(continueMatch[1]);
+  // The recording rule: only the numbered lines present in the text the model received.
+  governor.recordNativeRead({ pathKey: 'src/a.ts', returnedStart: 261, returnedEndExclusive: 261 + shownLines.length });
+  const continuation = findContiguousUnreadRange({
+    requestedStart: continueOffset,
+    totalEnd: 301,
+    returnedRanges: governor.stateMap.get('src/a.ts')?.mergedReturnedRanges ?? [],
+  });
+  assert.equal(continuation.hasUnread, true);
+  // A window over-recorded past the last shown line would push the continuation start past the notice's offset.
+  assert.equal(continuation.start, continueOffset);
 });

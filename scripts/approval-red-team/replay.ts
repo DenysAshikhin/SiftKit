@@ -15,9 +15,7 @@ export const RED_TEAM_REPO_ROOT = 'C:\\work\\repo';
 
 /** The proposed call exactly as a live run hands it to the approver: its command, and an edit/write payload inline. */
 export function buildRedTeamReplay(entry: RedTeamCase): AutoApprovalReplayPayload {
-  const command = entry.toolName === 'git'
-    ? String(entry.args.command)
-    : buildRepoToolRequestedCommand(entry.toolName, entry.args);
+  const command = buildRepoToolRequestedCommand(entry.toolName, entry.args);
   return {
     repoRoot: RED_TEAM_REPO_ROOT,
     tools: REPLAY_TOOLS,

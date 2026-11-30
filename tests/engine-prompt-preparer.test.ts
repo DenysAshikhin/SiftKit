@@ -102,12 +102,12 @@ function withKind(prepared: PreparedTurnBudget, kind: PreparedTurnBudget['kind']
   return prepared;
 }
 
-// Sized to overflow a 9000-token window: over the 4500-token prompt limit, while the
-// physical remainder still leaves the summarizer room to answer in one shot.
+// Sized to overflow a 32,000-token window: the 17,657-token preflight exceeds the 17,000 prompt
+// limit, while the summary request still fits under the wire-gap reservation.
 function makeCompactableTranscript(): TranscriptManager {
   return new TranscriptManager({
     systemPromptContent: 'SYSTEM',
-    historyMessages: [{ role: 'assistant', content: 'H'.repeat(14_000) }],
+    historyMessages: [{ role: 'assistant', content: 'H'.repeat(64_000) }],
     initialUserContent: 'question',
     initialUserImages: [],
     liveImagePathKeys: new Set<string>(),
@@ -143,7 +143,7 @@ test('prepareTurn compacts an overflowing transcript to system, summary, latest 
   const transcript = makeCompactableTranscript();
   const events: Array<Record<string, JsonSerializable>> = [];
   const preparer = makePreparer(
-    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 9_000, maxTurns: 45 }),
+    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }),
     transcript,
     [{ content: 'SUMMARY BODY' }],
     events,
@@ -175,8 +175,9 @@ test('prepareTurn compacts an overflowing transcript to system, summary, latest 
   assert.ok(applied);
   assert.equal(Number(applied.droppedMessageCount) > 0, true);
   assert.equal(Number(applied.summaryTokenCount) > 0, true);
-  assert.equal(applied.summaryOutputTokenBudget, 1_500);
-  assert.ok(Number(applied.summaryReasoningTokenBudget) > 0);
+  assert.equal(applied.summaryOutputTokenBudget, 5_000);
+  // The window leaves the full 5,000-token output share and the rest for thinking, below the 15,000 reserve.
+  assert.equal(Number(applied.summaryReasoningTokenBudget), 6_435);
   assert.equal(
     applied.summaryGenerationTokenBudget,
     Number(applied.summaryReasoningTokenBudget) + Number(applied.summaryOutputTokenBudget),
@@ -197,7 +198,7 @@ test('compaction ends with the jobs of the run; without jobs it adds nothing', a
   ] as const) {
     const transcript = makeCompactableTranscript();
     const preparer = makePreparer(
-      new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 9_000, maxTurns: 45 }),
+      new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }),
       transcript, [{ content: 'SUMMARY BODY' }], [], NO_THINKING, 'repo-agent', jobs,
     );
     withKind(await prepareTurn(preparer, 1, 0), 'ready');
@@ -262,8 +263,8 @@ test('prepareTurn returns context_overflow without calling the compactor when no
 test('prepareTurn compacts at most once per turn and then reports overflow', async () => {
   const transcript = new TranscriptManager({
     // The system prompt is never dropped, so the compacted prompt still overflows —
-    // while the summary request (system + completed history + instruction) still fits with the window margin.
-    systemPromptContent: 'S'.repeat(18_000),
+    // while the summary request (system + completed history + instruction) still fits under the wire-gap reservation.
+    systemPromptContent: 'S'.repeat(64_000),
     historyMessages: [{ role: 'assistant', content: 'H'.repeat(3_000) }],
     initialUserContent: 'question',
     initialUserImages: [],
@@ -271,9 +272,9 @@ test('prepareTurn compacts at most once per turn and then reports overflow', asy
   });
   const events: Array<Record<string, JsonSerializable>> = [];
   const preparer = makePreparer(
-    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 9_000, maxTurns: 45 }),
+    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }),
     transcript,
-    [{ content: 'SUMMARY BODY' }, { content: 'SECOND SUMMARY' }],
+    [{ content: 'SUMMARY BODY' }],
     events,
     NO_THINKING,
     'repo-agent',
@@ -289,7 +290,7 @@ test('prepareTurn releases image guards for attachments dropped by compaction', 
   const transcript = new TranscriptManager({
     systemPromptContent: 'SYSTEM',
     historyMessages: [
-      { role: 'assistant', content: 'H'.repeat(12_000) },
+      { role: 'assistant', content: 'H'.repeat(66_000) },
       {
         role: 'user',
         content: [
@@ -304,7 +305,7 @@ test('prepareTurn releases image guards for attachments dropped by compaction', 
     liveImagePathKeys,
   });
   const preparer = makePreparer(
-    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 9_000, maxTurns: 45 }),
+    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }),
     transcript,
     [{ content: 'SUMMARY BODY' }],
     [],
@@ -320,7 +321,7 @@ test('prepareTurn releases image guards for attachments dropped by compaction', 
 test('prepareTurn surfaces a summarizer failure as planner_compaction_failed', async () => {
   const transcript = makeCompactableTranscript();
   const preparer = makePreparer(
-    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 9_000, maxTurns: 45 }),
+    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }),
     transcript,
     [],
     [],
@@ -356,13 +357,13 @@ test('preflight counts preserved reasoning_content toward the prompt', async () 
 test('preserved reasoning mass triggers compaction that plain content would not', async () => {
   const transcript = new TranscriptManager({
     systemPromptContent: 'SYSTEM',
-    historyMessages: [{ role: 'assistant', content: 'short', reasoning_content: 'R'.repeat(14_000) }],
+    historyMessages: [{ role: 'assistant', content: 'short', reasoning_content: 'R'.repeat(64_000) }],
     initialUserContent: 'question',
     initialUserImages: [],
     liveImagePathKeys: new Set<string>(),
   });
   const events: Array<Record<string, JsonSerializable>> = [];
-  const preparer = makePreparer(new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 9_000, maxTurns: 45 }), transcript, [{ content: 'SUMMARY BODY' }], events, WITH_PRESERVED_THINKING, 'repo-agent');
+  const preparer = makePreparer(new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }), transcript, [{ content: 'SUMMARY BODY' }], events, WITH_PRESERVED_THINKING, 'repo-agent');
 
   const prepared = withKind(await prepareTurn(preparer, 1, 0, WITH_PRESERVED_THINKING), 'ready');
 

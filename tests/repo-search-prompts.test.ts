@@ -167,21 +167,28 @@ test('buildTaskSystemPrompt preserves load-bearing planner rules after compressi
     assert.match(prompt, /multiple independent tools/u);
     assert.match(prompt, /final answer as content without tool calls/u);
 
-    // Anchor-before-read
-    assert.match(prompt, /3 of your first 5/u);
+    // Anchor-before-read (a method, not a mandated call mix)
+    assert.match(prompt, /Anchor with grep before reading/u);
+    assert.match(prompt, /batch independent greps in one turn/u);
     assert.match(prompt, /5 keywords/u);
     assert.match(prompt, /500 lines/u);
 
-    // Finish gate + minimum depth
-    assert.match(prompt, /5 tool-call turns/u);
-    assert.match(prompt, /shallow search/u);
+    // Finish gate: the only enforced rule — one evidence-bearing call is not enough
+    assert.match(prompt, /exactly one evidence-bearing successful call/u);
+    assert.match(prompt, /corroborating read or a second search/u);
+    assert.match(prompt, /no minimum tool-call turn count/iu);
     assert.match(prompt, /anchor/u);
+    assert.doesNotMatch(prompt, /Minimum 5 tool-call turns/u);
+    assert.doesNotMatch(prompt, /shallow search/u);
+    assert.doesNotMatch(prompt, /MUST be grep/u);
+    assert.doesNotMatch(prompt, /Token-budget error on a read/u);
 
     // Output style
     assert.match(prompt, /<=20-line window/u);
 
     // Tool discipline
     assert.match(prompt, /read-only/u);
+    assert.match(prompt, /`git` for history, diff, and blame/u);
     assert.match(prompt, /tiny|small/u); // do-not-tiny-slice rule survives in some form
     assert.match(prompt, /duplicate/iu);
 
@@ -303,7 +310,9 @@ test('buildAgentSystemPrompt tells the run tool it is PowerShell on Windows with
   // Shell identity is single-sourced from the executor constant, not a duplicated literal.
   assert.ok(RUN_SHELL_LABEL.includes(POWERSHELL_EXECUTABLE), 'label must be built from the executable name');
   assert.ok(prompt.includes(RUN_SHELL_LABEL), 'run tool line must use the executor-derived shell label');
-  assert.match(prompt, /Select-Object|Get-Content|Select-String/u, 'must steer to PowerShell idioms');
+  assert.match(prompt, /use PowerShell syntax/u, 'must steer to PowerShell syntax');
+  assert.match(prompt, /File reading and searching go through the read, grep, find, and ls tools/u, 'reading and searching are steered to the structured tools');
+  assert.match(prompt, /headed by a read cmdlet is rejected/u, 'a run call headed by a read cmdlet is rejected');
   assert.match(prompt, /Long output reaches you as its tail/u, 'must say long output is truncated to the tail');
   assert.equal(prompt.match(/truncated to its tail|reaches you as its tail/gu)?.length, 1, 'the tail is stated once');
   assert.ok(prompt.includes(`(${DIGEST_TOOLS.join(', ')})`), 'the digest tools are listed from the parsers');
@@ -418,10 +427,18 @@ test('restricted repo-search planner prompt prefers structured tools over run', 
   const prompt = buildTaskSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(['read', 'grep', 'run']));
 
   assert.match(prompt, /Prefer the structured repository tools over `run` for repository discovery/u);
-  assert.match(prompt, /use `grep` for content search, `find` for filenames, `ls` for directory structure, and `read` for anchored file content/u);
+  assert.match(prompt, /use `grep` for content search, `find` for filenames, `ls` for directory structure, `read` for anchored file content, and `git` for history, diff, and blame/u);
   assert.match(prompt, /Do not use `run` for these operations when the corresponding structured tool is available/u);
+  assert.match(prompt, /do not run `git` subcommands through `run`/iu);
   assert.match(prompt, /Use `run` only for validation or operations that available structured tools cannot express/u);
   assert.match(prompt, /The structured `grep` tool remains available; only the Unix shell command `grep` is unavailable inside `run`/u);
+});
+
+test('run tool description names the PowerShell shell and steers long-running commands to background', () => {
+  const definition = resolveRepoSearchPlannerToolDefinitions(['run']).find((item) => item.function.name === 'run');
+  assert.ok(definition, 'the run tool must resolve');
+  assert.ok(definition.function.description.includes(RUN_SHELL_LABEL), `the run description must name the executor shell: ${definition.function.description}`);
+  assert.match(definition.function.description, /background: true/u, 'long-running commands are steered to background: true');
 });
 
 test('web chat tools ride on top of the full agent surface without restricting the prompt', () => {

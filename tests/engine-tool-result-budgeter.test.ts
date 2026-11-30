@@ -29,7 +29,7 @@ test('result under both caps passes through unchanged', async () => {
   assert.equal(fitted.resultText, resultText);
   assert.equal(fitted.resultTokenCount, estimateTokenCount(undefined, resultText));
   assert.equal(fitted.resultTokenCountEstimated, true);
-  assert.equal(fitted.fittedReturnedSegmentCount, null);
+  assert.doesNotMatch(fitted.resultText, /Cut by the per-tool context limit/u);
   assert.equal(fitted.rawResultTokenCount, estimateTokenCount(undefined, resultText));
 });
 
@@ -42,8 +42,10 @@ test('oversized successful output is fitted down to the cap with a truncation ma
     capacity: { kind: 'available', perToolCapTokens: 50, remainingTokenAllowance: 10_000 },
     commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: null,
   });
-  assert.ok(fitted.fittedReturnedSegmentCount !== null);
-  assert.ok(fitted.fittedReturnedSegmentCount < 200);
+  // A 50-token cap fits only the marker, but the fit must have fired over all 200 lines.
+  const shownMatches = (fitted.resultText.match(/match-line-\d+/gu) ?? []).length;
+  assert.ok(shownMatches < 200, 'the fit drops matched lines');
+  assert.match(fitted.resultText, /Cut by the per-tool context limit: showing the first \d+ of 200 lines\./u);
   assert.ok(fitted.resultTokenCount <= 50 + 25); // visible text + marker stays near cap
   assert.ok(fitted.resultText.length < lines.join('\n').length);
 });
@@ -60,7 +62,7 @@ test('timing spans are recorded for raw/prompt/fit tokenization paths', async ()
     commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: null,
   });
   assert.equal(fittedOk.resultTokenCountEstimated, true);
-  assert.ok(fittedOk.fittedReturnedSegmentCount !== null);
+  assert.match(fittedOk.resultText, /Cut by the per-tool context limit/u);
   const fittedFailed = await budgeter.fit({
     taskId: 't1', turn: 1, toolName: 'rg',
     resultText: 'x'.repeat(5_000), rawResultText: 'x'.repeat(5_000),
@@ -85,8 +87,9 @@ test('oversized failed output keeps a tail within the output tail cap', async ()
   });
   // Failing output over the output tail cap is trimmed even though it is far
   // under the per-tool cap, and the tail is kept regardless of the head keep hint.
-  assert.ok(fitted.fittedReturnedSegmentCount !== null);
-  assert.ok(fitted.fittedReturnedSegmentCount < 400);
+  const keptFailLines = (fitted.resultText.match(/fail-line-\d+/gu) ?? []).length;
+  assert.ok(keptFailLines > 0, 'the tail keeps some failing lines');
+  assert.ok(keptFailLines < 400, 'the tail keeps not all failing lines');
   assert.ok(fitted.resultTokenCount <= OUTPUT_TAIL_CAP_TOKENS);
   assert.match(fitted.resultText, /^Cut by the per-tool context limit: the first \d+ of 400 lines are not shown\./u);
   assert.ok(fitted.resultText.includes('fail-line-399'));
@@ -103,7 +106,7 @@ test('failed output under the output tail cap passes through unchanged', async (
     commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest: null, fullOutputRequested: false, continueArgument: null,
   });
   assert.equal(fitted.resultText, resultText);
-  assert.equal(fitted.fittedReturnedSegmentCount, null);
+  assert.doesNotMatch(fitted.resultText, /Cut by the per-tool context limit/u);
 });
 
 test('failed output tail is clamped by the remaining allowance when it is smaller', async () => {
@@ -129,7 +132,24 @@ test('a result that fits leads with its digest, then the whole output', async ()
     commandSucceededForFitting: true, outputUnit: 'lines', keep: 'tail', digest, fullOutputRequested: false, continueArgument: null,
   });
   assert.equal(fitted.resultText, `${digest}\n${resultText}`);
-  assert.equal(fitted.fittedReturnedSegmentCount, null);
+  assert.doesNotMatch(fitted.resultText, /Cut by the per-tool context limit/u);
+});
+
+test('a cut of a numbered read counts the file lines in the notice, not the notice segments', async () => {
+  const budgeter = makeBudgeter();
+  const numbered = Array.from({ length: 200 }, (unused, index) => `${801 + index}: tail-line-${index}`).join('\n');
+  const resultText = `offset 9999 is past the end of src/a.ts (1000 lines); showing lines 801-1000.\n${numbered}\n(end of file: 1000 lines)`;
+  const fitted = await budgeter.fit({
+    taskId: 't1', turn: 1, toolName: 'read',
+    resultText, rawResultText: resultText,
+    capacity: { kind: 'available', perToolCapTokens: 100, remainingTokenAllowance: 10_000 },
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: 'offset',
+  });
+  const shownLines = fitted.resultText.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line)).length;
+  assert.ok(shownLines > 0, 'the cut still shows numbered lines');
+  // 202 segments went in (notice + 200 lines + EOF marker); the notice counts the 200 lines,
+  // and its shown count must match the numbered lines actually present in the fitted text.
+  assert.match(fitted.resultText, new RegExp(`Cut by the per-tool context limit: showing the first ${String(shownLines)} of 200 lines\\. Continue with offset=\\d+\\.`));
 });
 
 // The capacity a worker had when its passing suite came back as 60,000 tokens (run 774d7a22, turn 44).

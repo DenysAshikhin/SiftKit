@@ -19,8 +19,19 @@ export const OUTPUT_TAIL_CAP_TOKENS = 1_024;
 // run fails loudly instead of emitting a stub that silently loses the conversation.
 export const COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS = 512;
 
-// The engine allocates its cache in 256-token pages and the draft model looks past max_tokens; run e85529c8 fell one page short.
-export const COMPACTION_WINDOW_MARGIN_TOKENS = 1_024;
+// The harness renders ChatML itself while the engine re-renders the summary request through the
+// model's chat template and allocates its cache in 256-token pages, so the engine counts the same
+// history higher: run e4dee97b's compaction request was rejected at "Job requires 666 pages (only
+// 665 available)" 4,625 tokens over the local count, up to +8,805 over 152,593 (5.77%) on the same
+// history, and run e85529c8 fell one 1,024-token page short. A flat reservation sized for those
+// 170k-class requests (9,984) starved small windows of the summary minimum, so the reservation
+// scales with the request it protects: 6% of the measured prompt covers the compaction-shaped
+// inflation, the 1,280 base covers the page margin plus alignment slack, and the sum is page-
+// aligned up to 256 — 152,593 -> 10,496, 165,871 -> 11,264, 10 -> 1,280, never below 1,280.
+export function compactionWireGapReservationTokens(promptTokenCount: number): number {
+  const inflationTokens = Math.floor(Math.max(0, Number(promptTokenCount) || 0) * 0.06);
+  return Math.ceil((inflationTokens + 1_280) / 256) * 256;
+}
 
 // Past this share of the window, exploring stops until the run has something a compaction cannot lose: an
 // orchestrator's saved plan, or a worker's first write. The last quarter is left for writing it.

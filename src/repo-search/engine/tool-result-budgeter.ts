@@ -9,7 +9,6 @@ export type FittedToolResult = {
   resultText: string;
   resultTokenCount: number;
   resultTokenCountEstimated: boolean;
-  fittedReturnedSegmentCount: number | null;
   rawResultTokenCount: number;
 };
 
@@ -83,7 +82,6 @@ export class ToolResultBudgeter {
     let resultText = candidateText;
     let resultTokenCount = candidateResultTokenCount;
     let resultTokenCountEstimated = candidateResultTokenResult.estimated;
-    let fittedReturnedSegmentCount: number | null = null;
 
     const successBudgetTokens = Math.min(options.capacity.perToolCapTokens, options.capacity.remainingTokenAllowance);
     const fullOutput = options.commandSucceededForFitting && (options.digest === null || options.fullOutputRequested);
@@ -116,7 +114,6 @@ export class ToolResultBudgeter {
         keep: fullOutput ? options.keep : 'tail',
         continueArgument: options.continueArgument,
       });
-      fittedReturnedSegmentCount = fitResult.returnedLineCount;
       resultText = headerText === undefined ? fitResult.visibleText : `${headerText}\n${fitResult.visibleText}`;
       const fitTokenSpan = this.timingRecorder?.start('repo.tool.tokenize_fit', {
         taskId: options.taskId, turn: options.turn, toolName: options.toolName, inputChars: resultText.length,
@@ -127,6 +124,6 @@ export class ToolResultBudgeter {
       resultTokenCountEstimated = resultTokenResult.estimated;
     }
 
-    return { resultText, resultTokenCount, resultTokenCountEstimated, fittedReturnedSegmentCount, rawResultTokenCount };
+    return { resultText, resultTokenCount, resultTokenCountEstimated, rawResultTokenCount };
   }
 }

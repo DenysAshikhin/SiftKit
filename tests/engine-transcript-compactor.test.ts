@@ -10,11 +10,13 @@ import {
 } from '../src/repo-search/engine/transcript-compactor.ts';
 import { TaskResultSchema } from '../src/repo-search/engine/task-loop-support.ts';
 import { TokenUsageTracker } from '../src/repo-search/engine/token-usage.ts';
-import { COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, COMPACTION_WINDOW_MARGIN_TOKENS, TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
+import { COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, compactionWireGapReservationTokens, TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
 import type { JsonSerializable } from '../src/lib/json-types.ts';
+import type { JsonLogger } from '../src/repo-search/types.ts';
 import { parseJsonValueText } from '../src/lib/json.ts';
 import {
   captureExecutingPlannerRequest,
+  compactionHistorySharesExecutingPrefix,
   resolveRepoSearchPlannerToolDefinitions,
   serializeProtocolMessages,
 } from '../src/repo-search/planner-protocol.ts';
@@ -48,7 +50,26 @@ const SummaryRequestSchema = z.object({
   max_tokens: z.number().int().positive(),
 }).passthrough();
 
-function makeCompactor(mockResponses: MockPlannerResponseInput[] | undefined, totalContextTokens = 32_000): TranscriptCompactor {
+const OverflowFailEventSchema = z.object({
+  kind: z.literal('turn_compaction_prompt_overflow_fail'),
+  promptTokenCount: z.number().int(),
+  remainingTokens: z.number().int(),
+  totalContextTokens: z.number().int(),
+}).passthrough();
+
+const RequestTrimmedEventSchema = z.object({
+  kind: z.literal('turn_compaction_request_trimmed'),
+  turn: z.number().int().nullable(),
+  beforePromptTokenCount: z.number().int(),
+  afterPromptTokenCount: z.number().int(),
+  droppedMessageCount: z.number().int(),
+}).passthrough();
+
+function makeCompactor(
+  mockResponses: MockPlannerResponseInput[] | undefined,
+  totalContextTokens = 32_000,
+  logger: JsonLogger | null = null,
+): TranscriptCompactor {
   const config = mockOfflineSiftConfig();
   const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 });
   return new TranscriptCompactor({
@@ -62,7 +83,7 @@ function makeCompactor(mockResponses: MockPlannerResponseInput[] | undefined, to
     useEstimatedTokensOnly: Array.isArray(mockResponses),
     mockResponses,
     tokenUsage: new TokenUsageTracker(config, true),
-    logger: null,
+    logger,
     abortSignal: undefined,
   });
 }
@@ -293,6 +314,7 @@ test('an invalid chat turn boundary fails loudly', async () => {
 });
 
 test('the summary budget excludes the retained triggering turn', async () => {
+  const logged: Array<Record<string, JsonSerializable>> = [];
   const trigger = { role: 'user' as const, content: 'Q'.repeat(40_000) };
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM' },
@@ -300,7 +322,10 @@ test('the summary budget excludes the retained triggering turn', async () => {
     trigger,
   ];
 
-  const outcome = await makeCompactor([{ content: 'SUMMARY' }], 5_000).compact({
+  // 12,000 tokens leave the small summary prompt room under the wire-gap reservation; the
+  // retained trigger is 10,000 tokens, which would force a trim if it leaked into the fit.
+
+  const outcome = await makeCompactor([{ content: 'SUMMARY' }], 12_000, { path: 'memory', write: (event) => { logged.push(event); } }).compact({
     taskId: 'chat-1',
     turn: 1,
     messages,
@@ -311,22 +336,254 @@ test('the summary budget excludes the retained triggering turn', async () => {
 
   assert.equal(outcome.summaryText, 'SUMMARY');
   assert.equal(outcome.messages.at(-1), trigger);
+  // The fit saw only the completed history, so the request needed no trim.
+  assert.equal(logged.some((event) => event.kind === 'turn_compaction_request_trimmed'), false);
 });
 
-test('compact fails hard when the summarization prompt cannot fit single-shot', async () => {
-  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], 5_000);
-  const oversized: ChatMessage[] = [
+// The hopeless case: the window is smaller than the smallest wire-gap reservation plus the
+// summary minimum, so even the bare system-plus-instruction request cannot fit. The trim drops
+// the whole completed history first, and the run still fails loudly.
+test('compact fails loudly when the system prompt alone cannot leave the summary minimum', async () => {
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const totalContextTokens = 1_500;
+  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens, { path: 'memory', write: (event) => { logged.push(event); } });
+  const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
     { role: 'user', content: 'Q'.repeat(40_000) },
   ];
 
   await assert.rejects(
-    compactor.compact({ taskId: 't1', turn: 1, messages: oversized, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH }),
+    compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH }),
     /planner_compaction_prompt_overflow prompt_tokens=\d+/u,
   );
+  // 1,500 - 1,280 - 512 is negative: no prompt of any size can leave the summary minimum.
+  assert.equal(totalContextTokens - compactionWireGapReservationTokens(0) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS < 0, true);
+  // The completed user message is trimmed before the failure; only the overflow is logged after.
+  const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
+  assert.equal(trim.droppedMessageCount, 1);
+  const overflow = OverflowFailEventSchema.parse(
+    logged.find((event) => event.kind === 'turn_compaction_prompt_overflow_fail'),
+  );
+  assert.equal(overflow.promptTokenCount, trim.afterPromptTokenCount);
+  assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
 });
 
-test('a completed-history image consumes the structured summary budget', async () => {
+// The engine re-renders the summary request through the model's chat template and allocates
+// its cache in 256-token pages, so it counts the same history up to the wire-gap reservation
+// higher than the local count. A transcript that lands in that gap no longer dies: the
+// compactor trims the oldest completed messages out of the request and summarizes what remains.
+test('a near-window transcript is summarized from a trimmed history instead of failing', async () => {
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const capturedRequests: Array<z.infer<typeof SummaryRequestSchema>> = [];
+  const server = http.createServer((request, response) => {
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk: string) => { body += chunk; });
+    request.on('end', () => {
+      capturedRequests.push(SummaryRequestSchema.parse(parseJsonValueText(body)));
+      sendChatCompletionSse(response, { choices: [{ message: { content: 'SUMMARY BODY' } }] });
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.listen(0, '127.0.0.1', (error?: Error) => error ? reject(error) : resolve());
+  });
+  const address = getAddressInfo(server);
+  const config = mockOfflineSiftConfig();
+  try {
+    const compactor = new TranscriptCompactor({
+      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
+      config,
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      model: 'mock-model',
+      timeoutMs: 5_000,
+      totalContextTokens: 32_000,
+      compactionReserveTokens: new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }).compactionReserveTokens,
+      useEstimatedTokensOnly: true,
+      mockResponses: undefined,
+      tokenUsage: new TokenUsageTracker(config, true),
+      logger: { path: 'memory', write: (event) => { logged.push(event); } },
+      abortSignal: undefined,
+    });
+    // 4 characters per token: the full history leaves 3,377 tokens of the window — below the
+    // wire-gap reservation, so the oldest 24k-token message must be trimmed out of the request.
+    const oldestMessage = 'H'.repeat(24_000 * 4);
+    const newestMessage = 'K'.repeat(4_000 * 4);
+    const messages: ChatMessage[] = [
+      { role: 'system', content: 'SYSTEM PROMPT' },
+      { role: 'assistant', content: oldestMessage },
+      { role: 'assistant', content: newestMessage },
+      { role: 'user', content: 'latest user intent' },
+    ];
+
+    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+
+    assert.equal(outcome.summaryText, 'SUMMARY BODY');
+    assert.deepEqual(outcome.messages.map((message) => message.role), ['system', 'assistant', 'user']);
+    assert.equal(outcome.messages[0].content, 'SYSTEM PROMPT');
+    assert.equal(outcome.messages[1].content, `${COMPACTION_SUMMARY_MARKER}\nSUMMARY BODY`);
+    assert.equal(outcome.messages[2].content, 'latest user intent');
+
+    const captured = capturedRequests[0];
+    assert.ok(captured);
+    // The sent request keeps the system prompt, the newest completed message and the user,
+    // and drops the oldest message that overflowed the reservation.
+    assert.deepEqual(captured.messages.map((message) => message.role), ['system', 'assistant', 'user', 'user']);
+    assert.equal(captured.messages[0].content, 'SYSTEM PROMPT');
+    assert.ok(captured.messages.some((message) => message.content === newestMessage));
+    assert.ok(captured.messages.some((message) => message.content === 'latest user intent'));
+    assert.equal(captured.messages.some((message) => message.content === oldestMessage), false);
+
+    const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
+    assert.equal(trim.turn, 93);
+    assert.equal(trim.droppedMessageCount, 1);
+    assert.equal(trim.beforePromptTokenCount > trim.afterPromptTokenCount, true);
+    // The trimmed request leaves its own wire-gap reservation and the summary minimum.
+    assert.equal(trim.afterPromptTokenCount <= 32_000 - compactionWireGapReservationTokens(trim.afterPromptTokenCount) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
+    assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
+    assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
+// The run e4dee97b shape: a local count of about 165,900 in the 170,240-token window (665
+// pages) ran up to +8,805 over on the wire, so the full-history request is doomed. The
+// request-scaled reservation keeps it from being sent: the oldest message is trimmed out.
+test('a near-window 170k transcript is trimmed before the doomed send', async () => {
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const capturedRequests: Array<z.infer<typeof SummaryRequestSchema>> = [];
+  const server = http.createServer((request, response) => {
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk: string) => { body += chunk; });
+    request.on('end', () => {
+      capturedRequests.push(SummaryRequestSchema.parse(parseJsonValueText(body)));
+      sendChatCompletionSse(response, { choices: [{ message: { content: 'SUMMARY BODY' } }] });
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.listen(0, '127.0.0.1', (error?: Error) => error ? reject(error) : resolve());
+  });
+  const address = getAddressInfo(server);
+  const config = mockOfflineSiftConfig();
+  try {
+    const totalContextTokens = 170_240;
+    const compactor = new TranscriptCompactor({
+      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
+      config,
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      model: 'mock-model',
+      timeoutMs: 5_000,
+      totalContextTokens,
+      compactionReserveTokens: new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 }).compactionReserveTokens,
+      useEstimatedTokensOnly: true,
+      mockResponses: undefined,
+      tokenUsage: new TokenUsageTracker(config, true),
+      logger: { path: 'memory', write: (event) => { logged.push(event); } },
+      abortSignal: undefined,
+    });
+    // 4 characters per token: a 165,900-class local count against the 170,240-token window.
+    const oldestMessage = 'H'.repeat(160_000 * 4);
+    const newestMessage = 'H'.repeat(5_000 * 4);
+    const messages: ChatMessage[] = [
+      { role: 'system', content: 'SYSTEM PROMPT' },
+      { role: 'assistant', content: oldestMessage },
+      { role: 'assistant', content: newestMessage },
+      { role: 'user', content: 'latest user intent' },
+    ];
+
+    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+
+    assert.equal(outcome.summaryText, 'SUMMARY BODY');
+    const captured = capturedRequests[0];
+    assert.ok(captured);
+    // The doomed send never left: the oldest message is out of the request, the newest stays.
+    assert.equal(captured.messages.some((message) => message.content === oldestMessage), false);
+    assert.ok(captured.messages.some((message) => message.content === newestMessage));
+    assert.ok(captured.messages.some((message) => message.content === 'latest user intent'));
+
+    const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
+    assert.equal(trim.turn, 93);
+    assert.equal(trim.droppedMessageCount, 1);
+    // The full request was a 170k-class local count, doomed by the measured +8,805 inflation.
+    assert.equal(trim.beforePromptTokenCount >= 160_000, true);
+    assert.equal(trim.beforePromptTokenCount + 8_805 > totalContextTokens, true);
+    // The trimmed request leaves its own wire-gap reservation and the summary minimum.
+    assert.equal(trim.afterPromptTokenCount <= totalContextTokens - compactionWireGapReservationTokens(trim.afterPromptTokenCount) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
+    assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
+    assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
+// A tool call and the results answering it drop together: trimming must never leave a result
+// whose call was dropped, or the summary request is not a transcript a provider accepts.
+test('the summary request trim drops a tool call together with its results', async () => {
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const capturedRequests: Array<z.infer<typeof SummaryRequestSchema>> = [];
+  const server = http.createServer((request, response) => {
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk: string) => { body += chunk; });
+    request.on('end', () => {
+      capturedRequests.push(SummaryRequestSchema.parse(parseJsonValueText(body)));
+      sendChatCompletionSse(response, { choices: [{ message: { content: 'SUMMARY BODY' } }] });
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.listen(0, '127.0.0.1', (error?: Error) => error ? reject(error) : resolve());
+  });
+  const address = getAddressInfo(server);
+  const config = mockOfflineSiftConfig();
+  try {
+    const compactor = new TranscriptCompactor({
+      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
+      config,
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      model: 'mock-model',
+      timeoutMs: 5_000,
+      totalContextTokens: 32_000,
+      compactionReserveTokens: new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }).compactionReserveTokens,
+      useEstimatedTokensOnly: true,
+      mockResponses: undefined,
+      tokenUsage: new TokenUsageTracker(config, true),
+      logger: { path: 'memory', write: (event) => { logged.push(event); } },
+      abortSignal: undefined,
+    });
+    // The oldest group is a tool call plus its 26k-token result; together they overflow the
+    // request's wire-gap reservation, and neither may be split from the other.
+    const messages: ChatMessage[] = [
+      { role: 'system', content: 'SYSTEM PROMPT' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'git', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(26_000 * 4) },
+      { role: 'assistant', content: 'K'.repeat(4_000 * 4) },
+      { role: 'user', content: 'latest user intent' },
+    ];
+
+    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+
+    assert.equal(outcome.summaryText, 'SUMMARY BODY');
+    const captured = capturedRequests[0];
+    assert.ok(captured);
+    // The trimmed request starts system -> assistant: no orphaned tool result at the top.
+    assert.deepEqual(captured.messages.map((message) => message.role), ['system', 'assistant', 'user', 'user']);
+    assert.equal(captured.messages.some((message) => message.content === 'A'.repeat(26_000 * 4)), false);
+
+    const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
+    assert.equal(trim.droppedMessageCount, 2);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
+test('a window below the reservation plus summary minimum fails loudly even after the image history is trimmed', async () => {
   const logged: Array<Record<string, JsonSerializable>> = [];
   const config = mockOfflineSiftConfig();
   const compactor = new TranscriptCompactor({
@@ -405,7 +662,7 @@ test('a caller with no turn is reported as such instead of borrowing turn zero',
 });
 
 test('an overflow reported by a turnless caller names no turn', async () => {
-  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], 5_000);
+  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], 1_500);
   const oversized: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
     { role: 'user', content: 'Q'.repeat(40_000) },
@@ -433,7 +690,7 @@ test('latest_user retention fails loudly when the transcript has no user message
 // The reserve clamps on small windows; the summary generation budget has to clamp with it,
 // or compaction becomes impossible exactly where the window is tightest. A transcript at
 // the shared prompt limit is the ordinary compaction trigger, so it must always fit.
-for (const totalContextTokens of [150_000, 32_000, 9_000]) {
+for (const totalContextTokens of [150_000, 32_000]) {
   test(`a transcript at the prompt limit of a ${totalContextTokens}-token window compacts inside the reserve`, async () => {
     const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 });
     const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens);
@@ -456,14 +713,70 @@ for (const totalContextTokens of [150_000, 32_000, 9_000]) {
   });
 }
 
+// The crash-recovery shape: a small-context run (10,000-token window, a few hundred tokens of
+// history) used to die with planner_compaction_prompt_overflow because the flat 9,984
+// reservation ate the whole window; the reservation must scale with the request it protects.
+test('a small-window compaction reaches the summarizer with the minimum output budget', async () => {
+  const totalContextTokens = 10_000;
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens, { path: 'memory', write: (event) => { logged.push(event); } });
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'SYSTEM PROMPT' },
+    { role: 'assistant', content: `completed answer ${'x'.repeat(400)}` },
+    { role: 'user', content: 'latest user intent' },
+  ];
+
+  const outcome = await compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+
+  assert.equal(outcome.summaryText, 'SUMMARY BODY');
+  assert.equal(outcome.summaryOutputTokenBudget >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
+  assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
+});
+
+// A 9,000-token window used to be smaller than the flat 9,984 wire-gap reservation plus the
+// summary minimum, so the run died at the one call that should save it; with the reservation
+// scaled to the request the same prompt-limit transcript now compacts.
+test('a small window compacts a prompt-limit transcript instead of failing', async () => {
+  const totalContextTokens = 9_000;
+  const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 });
+  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens);
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'SYSTEM PROMPT' },
+    // 4 characters per token is the estimate mock mode counts with.
+    { role: 'assistant', content: 'H'.repeat(budget.maxPromptTokens * 4) },
+    { role: 'user', content: 'latest user intent' },
+  ];
+
+  const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
+
+  assert.equal(outcome.summaryText, 'SUMMARY BODY');
+  assert.equal(outcome.summaryOutputTokenBudget >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
+});
+
+// The reservation must scale with the request it protects: the measured wire inflation is a
+// share of the prompt (8,805 over 152,593 = 5.77%), so a 10k-class request reserves a small
+// fraction of what a 165k-class one does, and the 1,280 base is the page margin plus slack.
+test('the wire-gap reservation scales with the request size', () => {
+  assert.equal(compactionWireGapReservationTokens(152_593), 10_496);
+  assert.equal(compactionWireGapReservationTokens(165_871), 11_264);
+  assert.equal(compactionWireGapReservationTokens(10), 1_280);
+  assert.equal(compactionWireGapReservationTokens(0), 1_280);
+  const smallRequest = compactionWireGapReservationTokens(707);
+  const largeRequest = compactionWireGapReservationTokens(165_871);
+  assert.equal(smallRequest < largeRequest, true);
+  assert.equal(smallRequest * 4 <= largeRequest, true);
+});
+
 // Between the prompt limit and the physical window the generation budget is whatever the
 // window actually leaves: below the reserve ceiling, above the summary minimum.
 test('a transcript near the physical window clamps the generation budget below the reserve', async () => {
   const totalContextTokens = 32_000;
   const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 });
-  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens);
-  // 4 characters per token: leaves roughly 3,000 tokens of the 32,000-token window, above the margin and the minimum.
-  const transcriptTokens = totalContextTokens - 3_000;
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens, { path: 'memory', write: (event) => { logged.push(event); } });
+  // 4 characters per token: leaves roughly 12,000 tokens of the 32,000-token window, above
+  // the wire-gap reservation and the summary minimum.
+  const transcriptTokens = totalContextTokens - 12_000;
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
     { role: 'assistant', content: 'H'.repeat(transcriptTokens * 4) },
@@ -479,6 +792,8 @@ test('a transcript near the physical window clamps the generation budget below t
     outcome.summaryGenerationTokenBudget,
     outcome.summaryReasoningTokenBudget + outcome.summaryOutputTokenBudget,
   );
+  // The request fits under the reservation, so the trim must not fire.
+  assert.equal(logged.some((event) => event.kind === 'turn_compaction_request_trimmed'), false);
 });
 
 test('TaskResultSchema requires compactionSummary so a missed producer fails loudly', () => {
@@ -557,13 +872,15 @@ test('a retention boundary inside a tool batch fails instead of orphaning its an
 const THINKING_FLAGS = { thinkingEnabled: true, reasoningContentEnabled: true, preserveThinking: true };
 
 // Real case (run e85529c8): one 20k-thinking turn left 4.3k of the window, and the summary could not fit.
+// The content is sized so the kept-reasoning fit overflows the wire-gap reservation while the
+// stripped request still leaves the full generation split.
 test('a history whose kept reasoning overfills the window is summarized without its reasoning', async () => {
   const logged: Array<Record<string, JsonSerializable>> = [];
   const config = mockOfflineSiftConfig();
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
-    // 4 characters per token: 8k tokens of content and 20k tokens of kept reasoning.
-    { role: 'assistant', content: 'H'.repeat(8_000 * 4), reasoning_content: 'R'.repeat(20_000 * 4) },
+    // 4 characters per token: 6k tokens of content and 20k tokens of kept reasoning.
+    { role: 'assistant', content: 'H'.repeat(6_000 * 4), reasoning_content: 'R'.repeat(20_000 * 4) },
     { role: 'user', content: 'latest user intent' },
   ];
   const compactor = new TranscriptCompactor({
@@ -584,19 +901,88 @@ test('a history whose kept reasoning overfills the window is summarized without 
   assert.deepEqual(logged.filter((event) => event.kind === 'turn_compaction_reasoning_dropped').map((event) => event.turn), [93]);
 });
 
-test('the summary budget leaves a margin below the physical window', async () => {
-  const totalContextTokens = 32_000;
-  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens);
-  // 4 characters per token: leaves 3,000 tokens of the window before the margin.
+// The guard's decision is a pure prefix comparison over the serialized messages; the compactor
+// asks it before claiming the captured origin, and the branch derive still throws for what it
+// does not share.
+test('compactionHistorySharesExecutingPrefix compares the serialized prefixes only', () => {
+  const flags = { thinkingEnabled: false, reasoningContentEnabled: false, preserveThinking: false };
+  const systemMessage: ChatMessage = { role: 'system', content: 'SYSTEM PROMPT' };
+  const userMessage: ChatMessage = { role: 'user', content: 'CRASH_PRIOR_17' };
+  const toolCallMessage: ChatMessage = { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] };
+  const toolResultMessage: ChatMessage = { role: 'tool', tool_call_id: 'c1', content: 'CRASH_TOOL_FULL_OUTPUT' };
+  const executing = captureExecutingPlannerRequest(
+    serializeProtocolMessages([systemMessage, userMessage, toolCallMessage, toolResultMessage], false),
+    flags, PLANNER_TOOLS, 0);
+
+  // A history that extends the captured prefix shares it.
+  assert.equal(compactionHistorySharesExecutingPrefix(
+    executing,
+    serializeProtocolMessages([systemMessage, userMessage, toolCallMessage], false)), true);
+  // The crash-recovery shape: the rebuilt history lost the user message, so message 1 diverged.
+  assert.equal(compactionHistorySharesExecutingPrefix(
+    executing,
+    serializeProtocolMessages([systemMessage, toolCallMessage, toolResultMessage], false)), false);
+  // A disjoint non-empty history shares nothing with its executing prefix.
+  const otherExecuting = captureExecutingPlannerRequest(
+    serializeProtocolMessages([{ role: 'system', content: 'OTHER SYSTEM PROMPT' }], false),
+    flags, PLANNER_TOOLS, 0);
+  assert.equal(compactionHistorySharesExecutingPrefix(otherExecuting, serializeProtocolMessages([systemMessage], false)), false);
+  // Empty against empty shares the prefix.
+  assert.equal(compactionHistorySharesExecutingPrefix(captureExecutingPlannerRequest([], flags, PLANNER_TOOLS, 0), []), true);
+});
+
+// The crash-recovery shape: the rebuilt transcript is what the persisted state says it was —
+// here the user message is gone, so the summary history [system, assistant(tool_call),
+// tool(result)] diverges from the captured executing prefix [system, user, ...]. Claiming
+// that origin would trip the branch guard, so the compactor starts a new epoch instead and
+// the summarizer still runs.
+test('a diverging planner-origin summary history compacts from a new epoch', async () => {
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const config = mockOfflineSiftConfig();
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
-    { role: 'assistant', content: 'H'.repeat((totalContextTokens - 3_000) * 4) },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'CRASH_TOOL_FULL_OUTPUT' },
+    { role: 'user', content: 'latest user intent' },
+  ];
+  const executingPrefix: ChatMessage[] = [
+    { role: 'system', content: 'SYSTEM PROMPT' },
+    { role: 'user', content: 'CRASH_PRIOR_17' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'CRASH_TOOL_FULL_OUTPUT' },
+  ];
+  const flags = { thinkingEnabled: false, reasoningContentEnabled: false, preserveThinking: false };
+  const compactor = new TranscriptCompactor({
+    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, config, baseUrl: DEAD_BASE_URL, model: 'mock-model', timeoutMs: 5_000,
+    totalContextTokens: 32_000, compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, useEstimatedTokensOnly: true,
+    mockResponses: [{ content: 'SUMMARY BODY' }], tokenUsage: new TokenUsageTracker(config, true),
+    logger: { path: 'memory', write(event: Record<string, JsonSerializable>) { logged.push(event); } }, abortSignal: undefined,
+  });
+  const executing = captureExecutingPlannerRequest(serializeProtocolMessages(executingPrefix, false), flags, PLANNER_TOOLS, 0);
+
+  const outcome = await compactor.compact({ taskId: 't1', turn: 1, messages, mockResponseIndex: 0,
+    retention: { kind: 'latest_user' }, cacheOrigin: { kind: 'planner', executing } });
+
+  assert.equal(outcome.summaryText, 'SUMMARY BODY');
+  // The branch guard never fired, so the summarizer answered on the first attempt.
+  assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
+});
+
+test('the summary budget leaves the wire-gap reservation below the physical window', async () => {
+  const totalContextTokens = 32_000;
+  const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens);
+  // 4 characters per token: the 20,000-token transcript leaves 12,000 of the window before the
+  // request's own wire-gap reservation.
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'SYSTEM PROMPT' },
+    { role: 'assistant', content: 'H'.repeat((totalContextTokens - 12_000) * 4) },
     { role: 'user', content: 'latest user intent' },
   ];
 
   const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
 
-  assert.equal(outcome.summaryGenerationTokenBudget <= 3_000 - COMPACTION_WINDOW_MARGIN_TOKENS, true);
+  // The prompt is at least 20,000 tokens, and the reservation grows with the request.
+  assert.equal(outcome.summaryGenerationTokenBudget <= 12_000 - compactionWireGapReservationTokens(20_000), true);
 });
 
 test('a summary request rejected as too long is not resent', async () => {

@@ -32,6 +32,7 @@ import {
 } from '../planner-protocol/repo-search.ts';
 import { emptyInferenceThroughput } from '../lib/inference-throughput.ts';
 import { UNFILTERED_CHECK_OUTPUT_RULE } from '../output-digest/types.ts';
+import { RUN_SHELL_LABEL } from '../lib/powershell.ts';
 import type { InferenceThroughput, ThroughputAuditOperation } from '@siftkit/contracts';
 
 export type PlannerActionResponse = {
@@ -126,7 +127,7 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   run: buildRepoToolDefinition({
     toolName: 'run',
-    description: `Execute a shell command in the repository root. Returns stdout and stderr. ${UNFILTERED_CHECK_OUTPUT_RULE}`,
+    description: `Execute a ${RUN_SHELL_LABEL} command in the repository root; returns stdout and stderr. Long-running commands must pass background: true to avoid the foreground timeout cap. ${UNFILTERED_CHECK_OUTPUT_RULE}`,
     exampleArgs: { command: 'npm test', outputMode: 'auto' },
   }),
   job: buildRepoToolDefinition({
@@ -842,23 +843,57 @@ export async function requestStatusUpdate(options: {
   });
 }
 
+/**
+ * Whether a serialized prompt extends the executing request's serialized prefix: every message
+ * it sends must equal the executing message at the same index. An empty history extends every
+ * prefix, and a shorter history is one too.
+ */
+function sharesSerializedExecutingPrefix(
+  executingMessageJson: readonly string[],
+  serializedMessageJson: readonly string[],
+): boolean {
+  const sharedMessageCount = Math.min(executingMessageJson.length, serializedMessageJson.length);
+  if (sharedMessageCount === 0
+    && executingMessageJson.length > 0
+    && serializedMessageJson.length > 0) {
+    return false;
+  }
+  for (let index = 0; index < sharedMessageCount; index += 1) {
+    if (executingMessageJson[index] !== serializedMessageJson[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether a compaction's serialized history extends the executing request's prefix, so it may claim that cache origin instead of starting a new epoch. */
+export function compactionHistorySharesExecutingPrefix(
+  executing: ExecutingPlannerRequest,
+  serializedHistory: readonly InferenceChatMessage[],
+): boolean {
+  return sharesSerializedExecutingPrefix(
+    executing.serializedMessageJson,
+    serializedHistory.map((message) => JSON.stringify(message)),
+  );
+}
+
 function deriveCompactionBranch(
   executing: ExecutingPlannerRequest,
   serializedHistory: readonly InferenceChatMessage[],
 ): ExecutingPlannerRequest {
   const serializedMessageJson = serializedHistory.map((message) => JSON.stringify(message));
-  const sharedMessageCount = Math.min(
-    executing.serializedMessageJson.length,
-    serializedMessageJson.length,
-  );
-  if (sharedMessageCount === 0
-    && executing.serializedMessageJson.length > 0
-    && serializedMessageJson.length > 0) {
-    throw new Error('context_compaction prompt-cache branch violated: no shared messages');
-  }
-  for (let index = 0; index < sharedMessageCount; index += 1) {
-    if (executing.serializedMessageJson[index] !== serializedMessageJson[index]) {
-      throw new Error(`context_compaction prompt-cache branch violated: message ${index} diverged`);
+  if (!sharesSerializedExecutingPrefix(executing.serializedMessageJson, serializedMessageJson)) {
+    const sharedMessageCount = Math.min(
+      executing.serializedMessageJson.length,
+      serializedMessageJson.length,
+    );
+    if (sharedMessageCount === 0) {
+      throw new Error('context_compaction prompt-cache branch violated: no shared messages');
+    }
+    for (let index = 0; index < sharedMessageCount; index += 1) {
+      if (executing.serializedMessageJson[index] !== serializedMessageJson[index]) {
+        throw new Error(`context_compaction prompt-cache branch violated: message ${index} diverged`);
+      }
     }
   }
   return {

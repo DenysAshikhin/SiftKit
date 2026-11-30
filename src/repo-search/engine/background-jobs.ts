@@ -103,7 +103,7 @@ export class BackgroundJobs {
     try {
       const result = await command.result;
       const label = result.timedOut ? 'timed out' : job.stopRequested ? 'stopped' : `exited ${result.exitCode}`;
-      const kept = keepOutput(reportedOutput(result), { tailChars: RESULT_MAX_CHARS, digestChars: DIGEST_MAX_CHARS });
+      const kept = keepOutput(reportedOutput(result), { tailChars: RESULT_MAX_CHARS, digestChars: DIGEST_MAX_CHARS }, result.droppedBytes);
       outcome = {
         label, exitCode: result.exitCode, elapsedMs: Date.now() - job.startedAtMs, ...kept,
       };

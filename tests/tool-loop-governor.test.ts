@@ -96,6 +96,34 @@ test('evaluateFinishAttempt rejects repo-search finish without corroborating evi
   assert.match(String(evaluation.warning || ''), /Need one corroborating read or second supporting search/u);
 });
 
+test('evaluateFinishAttempt allows a finish whose output cites no file:line anchors', () => {
+  const evaluation = evaluateFinishAttempt({
+    loopKind: 'repo-search',
+    finalOutput: 'The build passes and no change is required.',
+    successfulToolCalls: [
+      {
+        toolName: 'read',
+        promptResultText: 'src/foo.ts:42 export const x = 1;',
+      },
+    ],
+  });
+
+  assert.equal(evaluation.allowed, true);
+  assert.equal(evaluation.warning, null);
+});
+
+test('evaluateFinishAttempt allows an anchored finish with no evidence-bearing calls; the dead rejection text is gone', () => {
+  const evaluation = evaluateFinishAttempt({
+    loopKind: 'repo-search',
+    finalOutput: 'apps/runner/src/server.ts:203',
+    successfulToolCalls: [],
+  });
+
+  assert.equal(evaluation.allowed, true);
+  assert.equal(evaluation.warning, null);
+  assert.doesNotMatch(String(evaluation.warning ?? ''), /No repository evidence yet/u);
+});
+
 test('buildPromptToolResult keeps non-zero exit code but strips exit_code=0', () => {
   const okResult = buildPromptToolResult({
     toolName: 'find_text',

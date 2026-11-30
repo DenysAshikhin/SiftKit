@@ -97,7 +97,7 @@ export class ToolOutputFitter {
     const kept = keepTail
       ? input.segments.slice(total - segmentCount)
       : input.segments.slice(0, segmentCount);
-    const notice = truncatedCount > 0 ? describeCut(input, total, kept, keepTail) : null;
+    const notice = truncatedCount > 0 ? describeCut(input, kept, keepTail) : null;
     // Tail mode leads with the notice so the surviving tail (the summary) stays
     // last; head mode trails it after the surviving head.
     if (notice && keepTail) {
@@ -115,13 +115,19 @@ export class ToolOutputFitter {
 }
 
 /** What a cut output still shows; a numbered read also names the argument value that continues it. */
-function describeCut(input: ToolOutputFitInput, total: number, kept: readonly string[], keepTail: boolean): string {
+function describeCut(input: ToolOutputFitInput, kept: readonly string[], keepTail: boolean): string {
   const prefix = 'Cut by the per-tool context limit:';
-  if (keepTail) return `${prefix} the first ${String(total - kept.length)} of ${String(total)} ${input.unit} are not shown.`;
+  // A numbered read is cut in file lines: notice segments are not lines the model can continue from.
+  const countNumbered = (lines: readonly string[]): number => (
+    input.continueArgument === null ? lines.length : lines.filter((line) => /^\d+:/u.test(line)).length
+  );
+  const lineTotal = countNumbered(input.segments);
+  const lineKept = countNumbered(kept);
+  if (keepTail) return `${prefix} the first ${String(lineTotal - lineKept)} of ${String(lineTotal)} ${input.unit} are not shown.`;
   const argument = input.continueArgument;
   const lastLine = argument === null ? null : /^(\d+): /u.exec(kept.at(-1) ?? '');
   const next = argument === null || lastLine === null ? '' : ` Continue with ${argument}=${String(Number(lastLine[1]) + 1)}.`;
-  return `${prefix} showing the first ${String(kept.length)} of ${String(total)} ${input.unit}.${next}`;
+  return `${prefix} showing the first ${String(lineKept)} of ${String(lineTotal)} ${input.unit}.${next}`;
 }
 
 export type ReadRange = {

@@ -393,6 +393,76 @@ test('JSON-stringified object argument is repaired to a real object', () => {
   );
 });
 
+const FlagArgumentsSchema = z.strictObject({
+  command: z.string().min(1),
+  background: z.boolean().optional(),
+}).transform((value) => JsonObjectSchema.parse(value));
+const flagDefinitions = [definition('flag', FlagArgumentsSchema, { command: 'npm test', background: false })];
+
+// Real case (audit finding): run.background arrived as the JSON string 'true' or 'false'.
+test('a stringified boolean literal is repaired to a real boolean', () => {
+  for (const [sent, expected] of [['true', true], ['false', false]] as const) {
+    assert.deepEqual(
+      parseNativePlannerActions(
+        { text: '', toolCalls: [call('flag-1', 'flag', { command: 'npm test', background: sent })] },
+        { toolDefinitions: flagDefinitions, contentWithoutTools: 'finish' },
+      ),
+      [{ kind: 'tool', callId: 'flag-1', toolName: 'flag', args: { command: 'npm test', background: expected } }],
+    );
+  }
+});
+
+// Real case (audit finding): record_review.criteria.0.met arrived as the string 'true'.
+test('a stringified boolean inside an array item is repaired in place', () => {
+  const CriteriaSchema = z.strictObject({
+    criteria: z.array(z.strictObject({ index: z.number().int(), met: z.boolean() })).min(1),
+  }).transform((value) => JsonObjectSchema.parse(value));
+  assert.deepEqual(
+    parseNativePlannerActions(
+      { text: '', toolCalls: [call('flag-2', 'flag2', { criteria: [{ index: 0, met: 'true' }, { index: 1, met: 'false' }] })] },
+      { toolDefinitions: [definition('flag2', CriteriaSchema, { criteria: [{ index: 0, met: true }] })], contentWithoutTools: 'finish' },
+    ),
+    [{ kind: 'tool', callId: 'flag-2', toolName: 'flag2', args: { criteria: [{ index: 0, met: true }, { index: 1, met: false }] } }],
+  );
+});
+
+const CapSchema = z.strictObject({
+  n0: z.strictObject({ n1: z.strictObject({ n2: z.strictObject({ n3: z.strictObject({ n4: z.boolean() }) }) }) }),
+}).transform((value) => JsonObjectSchema.parse(value));
+
+test('a stringified boolean inside a stringified object is repaired across rounds', () => {
+  const within = { n0: JSON.stringify({ n1: { n2: { n3: { n4: 'true' } } } }) };
+  assert.deepEqual(
+    parseNativePlannerActions({ text: '', toolCalls: [call('cap-2', 'cap', within)] },
+      { toolDefinitions: [definition('cap', CapSchema, { n0: { n1: { n2: { n3: { n4: false } } } } })], contentWithoutTools: 'finish' }),
+    [{ kind: 'tool', callId: 'cap-2', toolName: 'cap', args: { n0: { n1: { n2: { n3: { n4: true } } } } } }],
+  );
+});
+
+test('the repair cap still bounds the rounds, for booleans as for objects', () => {
+  let inner = 'true';
+  for (let level = 4; level >= 1; level -= 1) inner = JSON.stringify({ [`n${String(level)}`]: inner });
+  assert.throws(
+    () => parseNativePlannerActions({ text: '', toolCalls: [call('cap-1', 'cap', { n0: inner })] },
+      { toolDefinitions: [definition('cap', CapSchema, { n0: { n1: { n2: { n3: { n4: false } } } } })], contentWithoutTools: 'finish' }),
+    (error) => error instanceof NativePlannerToolCallError && /invalid "n0\.n1\.n2\.n3\.n4"/u.test(error.message),
+  );
+});
+
+test('unparseable junk where a boolean is expected still fails on the field', () => {
+  for (const junk of ['maybe', 'TRUE', '1']) {
+    assert.throws(
+      () => parseNativePlannerActions(
+        { text: '', toolCalls: [call('flag-3', 'flag', { command: 'npm test', background: junk })] },
+        { toolDefinitions: flagDefinitions, contentWithoutTools: 'finish' },
+      ),
+      (error) => error instanceof NativePlannerToolCallError
+        && error.callId === 'flag-3'
+        && /invalid "background"/u.test(error.message),
+    );
+  }
+});
+
 test('non-JSON string where an array is expected still fails on the field', () => {
   assert.throws(
     () => parseNativePlannerActions(

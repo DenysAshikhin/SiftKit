@@ -641,6 +641,40 @@ test('an approval-denied call keeps its whole arguments in the transcript, while
     { path: 'a.ts', edits: [{ oldText: 'absent', newText: `${'c'.repeat(40)}${formatRejectedCallCut(560)}` }] });
 });
 
+// Regression: the retry for an invalid action demands the call's complete arguments, so the
+// model-visible history of the rejected call must still contain them (args over the 512-char
+// shorten limit).
+test('an invalid-action rejection keeps its complete arguments in the model-visible transcript', async () => {
+  const root = createManagedTempDir('siftkit-invalid-args-');
+  fs.writeFileSync(path.join(root, 'a.ts'), 'alpha\n', 'utf8');
+  const { processor, transcript } = makeProcessor(root, ['edit'], 'repo-agent');
+  const invalidArgs = { path: 'a.ts', edits: [{ oldText: 'alpha', newText: 'b'.repeat(600) }] };
+
+  processor.recordInvalidResponse(1, {
+    callId: 'invalid_1',
+    toolName: 'edit',
+    args: invalidArgs,
+    rawArguments: JSON.stringify(invalidArgs),
+    message: 'Tool "edit" was called with the shortened copy SiftKit keeps of a rejected call; re-send the call with its complete arguments.',
+    thinkingText: '',
+  });
+
+  const callArguments = transcript.getMessages().flatMap((message) => message.tool_calls ?? []).map((call) => call.function.arguments);
+  assert.deepEqual(parseJsonValueText(callArguments[0] ?? ''), invalidArgs);
+});
+
+test('a reissue-after-compaction rejection keeps its complete arguments in the model-visible transcript', async () => {
+  const root = createManagedTempDir('siftkit-reissue-args-');
+  fs.writeFileSync(path.join(root, 'a.ts'), 'alpha\n', 'utf8');
+  const { processor, budget, transcript } = makeProcessor(root, ['edit'], 'repo-agent');
+  const reissueArgs = { path: 'a.ts', edits: [{ oldText: 'alpha', newText: 'b'.repeat(600) }] };
+
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'reissue_1', toolName: 'edit', args: reissueArgs }], '', budget.maxPromptTokens, false);
+
+  const callArguments = transcript.getMessages().flatMap((message) => message.tool_calls ?? []).map((call) => call.function.arguments);
+  assert.deepEqual(parseJsonValueText(callArguments[0] ?? ''), reissueArgs);
+});
+
 test('a non-run tool between downgrade and retry preserves the full grant', async () => {
   const root = createManagedTempDir('siftkit-run-full-non-run-');
   const { processor, commands } = makeProcessor(
@@ -853,6 +887,70 @@ test('a tool with one token of capacity still executes', async () => {
   assert.equal(commands[0]?.exitCode, 0);
 });
 
+// Regression: a past-end read cut by the per-tool budget carries non-numbered segments (the
+// past-end notice, the EOF marker). The recorded window must cover only the numbered lines the
+// model actually received, so the cut notice's continuation offset lands on the first unread line.
+test('a budget-cut past-end read records only the shown lines, so the notice offset continues without a gap', async () => {
+  const root = createManagedTempDir('siftkit-cut-past-end-read-');
+  fs.writeFileSync(path.join(root, 'big.ts'), Array.from({ length: 300 }, (unused, index) => `line-${index + 1}`).join('\n') + '\n', 'utf8');
+  const { processor, commands, budget } = makeProcessor(root, ['read'], 'repo-agent');
+  // Leaves a 140-token allowance: big enough for the cut to keep a few lines, small enough to cut.
+  const promptTokenCount = budget.maxPromptTokens - 140;
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'cut_past_end', toolName: 'read', args: { path: 'big.ts', offset: 1000 } }], '', promptTokenCount, false);
+
+  const firstOutput = String(commands[0]?.promptOutput ?? '');
+  assert.match(firstOutput, /offset 1000 is past the end of big\.ts \(300 lines\); showing lines 261-300\./u);
+  assert.match(firstOutput, /Cut by the per-tool context limit/u);
+  // The 40-line window carried 42 segments (notice + 40 lines + EOF marker); the notice must
+  // count the 40 file lines, and its shown count must match the numbered lines actually shown.
+  const shown = firstOutput.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line)).length;
+  assert.ok(shown > 0);
+  assert.match(firstOutput, new RegExp(`Cut by the per-tool context limit: showing the first ${String(shown)} of 40 lines\\. Continue with offset=(\\d+)\\.`));
+  const continueMatch = /Continue with offset=(\d+)/u.exec(firstOutput);
+  assert.ok(continueMatch);
+  const continueOffset = Number(continueMatch[1]);
+  // The recorded window (the transcript's rewritten command) must end exactly where the continuation begins.
+  const recorded = /^read path="big\.ts" offset=(\d+) limit=(\d+)$/u.exec(String(commands[0]?.command ?? ''));
+  assert.ok(recorded, String(commands[0]?.command));
+  assert.equal(Number(recorded[1]) + Number(recorded[2]), continueOffset, 'the recorded window must end at the continuation offset');
+
+  await processor.executeBatch(2, [{ kind: 'tool', callId: 'cut_past_end_continuation', toolName: 'read', args: { path: 'big.ts', offset: continueOffset } }], '', promptTokenCount, false);
+  const secondOutput = String(commands.at(-1)?.promptOutput ?? '');
+  assert.ok(secondOutput.startsWith(`${String(continueOffset)}: `), `the continuation must return line ${String(continueOffset)} first: ${secondOutput.slice(0, 80)}`);
+});
+
+// Regression: the repetition guard's warning line is a segment, not a line; a cut that follows
+// it must still record only the numbered lines the model received.
+test('a budget-cut read whose output trips the repetition guard records only the numbered lines it shows', async () => {
+  const root = createManagedTempDir('siftkit-cut-guarded-read-');
+  // The final line of the window repeats one token ten times, so the guard cuts the output there.
+  const lines = [...Array.from({ length: 99 }, () => 'alpha beta gamma delta'),
+    'omega omega omega omega omega omega omega omega omega omega',
+    ...Array.from({ length: 100 }, () => 'alpha beta gamma delta')];
+  fs.writeFileSync(path.join(root, 'repeat.ts'), lines.join('\n') + '\n', 'utf8');
+  const { processor, commands, budget } = makeProcessor(root, ['read'], 'repo-agent');
+  const promptTokenCount = budget.maxPromptTokens - 140;
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'cut_guarded', toolName: 'read', args: { path: 'repeat.ts', offset: 1, limit: 100 } }], '', promptTokenCount, false);
+
+  const firstOutput = String(commands[0]?.promptOutput ?? '');
+  assert.match(firstOutput, /^SiftKit stopped tool output early: /u);
+  assert.match(firstOutput, /Cut by the per-tool context limit/u);
+  const shown = firstOutput.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line)).length;
+  assert.ok(shown > 0);
+  // The 100-line window carried 101 segments (warning + 100 lines); the notice counts the 100 lines.
+  assert.match(firstOutput, new RegExp(`Cut by the per-tool context limit: showing the first ${String(shown)} of 100 lines\\. Continue with offset=(\\d+)\\.`));
+  const continueMatch = /Continue with offset=(\d+)/u.exec(firstOutput);
+  assert.ok(continueMatch);
+  const continueOffset = Number(continueMatch[1]);
+  const recorded = /^read path="repeat\.ts" offset=(\d+) limit=(\d+)$/u.exec(String(commands[0]?.command ?? ''));
+  assert.ok(recorded, String(commands[0]?.command));
+  assert.equal(Number(recorded[1]) + Number(recorded[2]), continueOffset, 'the recorded window must end at the continuation offset');
+
+  await processor.executeBatch(2, [{ kind: 'tool', callId: 'cut_guarded_continuation', toolName: 'read', args: { path: 'repeat.ts', offset: continueOffset } }], '', promptTokenCount, false);
+  const secondOutput = String(commands.at(-1)?.promptOutput ?? '');
+  assert.ok(secondOutput.startsWith(`${String(continueOffset)}: `), `the continuation must return line ${String(continueOffset)} first: ${secondOutput.slice(0, 80)}`);
+});
+
 /** Executes one batch per turn against a real journal and returns the recorder plus the journal store. */
 function recordedProcessor(root: string) {
   const session = createTestChatSession(root);
@@ -1025,6 +1123,29 @@ test('a validation run leads with the digest of its raw output, taken before sha
   assert.doesNotMatch(commands[1]?.promptOutput ?? '', /Digest of the whole output/u);
 });
 
+// The same raw output, windowed and unwindowed: only the windowed digest may say it is not the whole output.
+test('a windowed run leads with a digest that names the bytes its output window dropped', async () => {
+  const root = createManagedTempDir('siftkit-run-window-digest-');
+  const output = readDigestFixture('pytest/fail.txt').trimEnd();
+  const droppedBytes = 4_823_451;
+  const windowed = buildRepoToolRequestedCommand('run', { command: 'npm test' });
+  const unwindowed = buildRepoToolRequestedCommand('run', { command: 'node scratch/run-pytest.ts' });
+  const { processor, commands } = makeProcessor(root, ['run'], 'repo-agent', null, {
+    [windowed]: { exitCode: 1, stdout: output, stderr: '', droppedBytes },
+    [unwindowed]: { exitCode: 1, stdout: output, stderr: '' },
+    [STABLE_COMMAND]: { exitCode: 0, stdout: 'stable\n', stderr: '' },
+  });
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'test_call_window_digest_1', toolName: 'run', args: { command: 'npm test' } }], '', 0, false);
+  await processor.executeBatch(2, [{ kind: 'tool', callId: 'test_call_window_digest_2', toolName: 'run', args: { command: 'node scratch/run-pytest.ts' } }], '', 0, false);
+  const shown = commands[0]?.promptOutput ?? '';
+  const digest = digestOutput(output, droppedBytes)?.text ?? '';
+  assert.ok(digest.length > 0);
+  assert.ok(shown.startsWith(`${digest}\n`), shown);
+  assert.match(shown, /^Digest of the visible output \(4823451 bytes dropped mid-stream\):\npytest: FAILED/u);
+  assert.doesNotMatch(shown, /^Digest of the whole output:/u, 'the windowed digest does not claim whole-output coverage');
+  assert.match(commands[1]?.promptOutput ?? '', /^Digest of the whole output:\npytest: FAILED/u, 'the unwindowed run keeps the whole-output heading');
+});
+
 // The real case: a worker's passing suite once came back as 153,089 characters, about 60,000 tokens of its context.
 test('a recognised check that passed comes back as its verdict and a capped tail, unless the run asked for full output', async () => {
   const root = createManagedTempDir('siftkit-run-pass-');
@@ -1067,20 +1188,65 @@ test('a run with outputMode "full" leads with the digest over its unshaped outpu
   assert.doesNotMatch(shown, /lines omitted from validation command output/u);
 });
 
-// A compaction shrinks the prompt below the deadline but keeps none of what was read, so the deadline holds until a write.
-test('a worker past the exploration deadline stays held to writing after its prompt shrinks, until a write lands', async () => {
+// The deadline is the run's own prompt growth from its first measured turn, so a compaction that shrinks the prompt
+// keeps none of what was read yet the deadline holds until a write lands.
+test('a worker past its exploration deadline stays held to writing after its prompt shrinks, until a write lands', async () => {
   const root = createManagedTempDir('siftkit-edit-deadline-');
-  const { processor, events, budget } = makeProcessor(root, ['ls', 'write'], 'repo-agent');
-  const ls = (callId: string) => ({ kind: 'tool' as const, callId, toolName: 'ls', args: { path: '.' } });
+  const { processor, events, budget } = makeProcessor(root, ['ls', 'write', 'read'], 'repo-agent');
+  const ls = (callId: string, dir: string) => ({ kind: 'tool' as const, callId, toolName: 'ls', args: { path: dir } });
   const deadlineRejections = () => events.filter((event) => event.kind === 'turn_command_result'
     && /^Edit deadline:/u.test(String(event.rejectionReason))).length;
 
-  await processor.executeBatch(1, [ls('deadline_1')], '', budget.explorationDeadlineTokens, false);
-  await processor.executeBatch(2, [ls('deadline_2')], '', 100, false);
-  assert.equal(deadlineRejections(), 2, 'refused at the deadline and again after the prompt shrank');
+  // The first measured prompt is the baseline; the deadline trips on the run's own growth from it.
+  await processor.executeBatch(1, [ls('deadline_1', '.')], '', 0, false);
+  await processor.executeBatch(2, [ls('deadline_2', 'sub_a')], '', budget.explorationDeadlineTokens, false);
+  await processor.executeBatch(3, [ls('deadline_3', 'sub_b')], '', 100, false);
+  assert.equal(deadlineRejections(), 2, 'refused once the growth reached the deadline, and again after the prompt shrank');
 
-  await processor.executeBatch(3, [{ kind: 'tool', callId: 'deadline_3', toolName: 'write', args: { path: 'notes.txt', content: 'n\n' } }], '', 100, false);
-  await processor.executeBatch(4, [ls('deadline_4')], '', 100, false);
+  await processor.executeBatch(4, [{ kind: 'tool', callId: 'deadline_4', toolName: 'write', args: { path: 'notes.txt', content: 'n\n' } }], '', 100, false);
+  await processor.executeBatch(5, [{ kind: 'tool', callId: 'deadline_5', toolName: 'read', args: { path: 'notes.txt' } }], '', 100, false);
   assert.equal(fs.readFileSync(path.join(root, 'notes.txt'), 'utf8'), 'n\n');
+  assert.equal(deadlineRejections(), 2, 'the first write lifts the deadline');
+});
+
+// A chat run whose history already fills most of the window must keep its reading on the first turns: the
+// deadline is the growth the run itself adds, so an oversized start alone never trips it. The window is sized
+// as the observed run's, so a prompt at 76% of it still sits short of its 185,000 max-prompt line and reads run.
+test('a worker starting past the deadline share keeps reading while its own growth stays below it', async () => {
+  const root = createManagedTempDir('siftkit-edit-deadline-baseline-');
+  fs.mkdirSync(path.join(root, 'sub_a'));
+  fs.mkdirSync(path.join(root, 'sub_b'));
+  const { processor, events, budget } = makeProcessor(root, ['ls', 'write'], 'repo-agent', null, undefined, { totalContextTokens: 200_000 });
+  const ls = (callId: string, dir: string) => ({ kind: 'tool' as const, callId, toolName: 'ls', args: { path: dir } });
+  const deadlineRejections = () => events.filter((event) => event.kind === 'turn_command_result'
+    && /Edit deadline|Plan deadline/u.test(String(event.rejectionReason))).length;
+
+  const oversizedStart = Math.floor(budget.totalContextTokens * 0.76);
+  await processor.executeBatch(1, [ls('baseline_1', '.')], '', oversizedStart, false);
+  await processor.executeBatch(2, [ls('baseline_2', 'sub_a')], '', oversizedStart + 2_000, false);
+  await processor.executeBatch(3, [ls('baseline_3', 'sub_b')], '', oversizedStart + 4_000, false);
+  assert.equal(deadlineRejections(), 0, 'an oversized history that adds little never trips the deadline');
+  const executed = events.filter((event) => event.kind === 'turn_command_result');
+  assert.equal(executed.length, 3, 'every read ran');
+  for (const entry of executed) assert.equal(entry.rejectionKind, undefined, String(entry.rejectionReason));
+});
+
+// The same oversized start trips the deadline once the run's own growth reaches the deadline share, and the
+// trip is sticky across a compaction until the first write lands.
+test('a worker starting past the deadline share trips it once its own growth does, and stays held', async () => {
+  const root = createManagedTempDir('siftkit-edit-deadline-growth-');
+  const { processor, events, budget } = makeProcessor(root, ['ls', 'write', 'read'], 'repo-agent', null, undefined, { totalContextTokens: 200_000 });
+  const ls = (callId: string, dir: string) => ({ kind: 'tool' as const, callId, toolName: 'ls', args: { path: dir } });
+  const deadlineRejections = () => events.filter((event) => event.kind === 'turn_command_result'
+    && /^Edit deadline:/u.test(String(event.rejectionReason))).length;
+
+  const oversizedStart = Math.floor(budget.totalContextTokens * 0.76);
+  await processor.executeBatch(1, [ls('growth_1', '.')], '', oversizedStart, false);
+  await processor.executeBatch(2, [ls('growth_2', 'sub_a')], '', oversizedStart + budget.explorationDeadlineTokens, false);
+  await processor.executeBatch(3, [ls('growth_3', 'sub_b')], '', 100, false);
+  assert.equal(deadlineRejections(), 2, 'refused once the growth the run added reached the deadline, and again after the prompt shrank');
+
+  await processor.executeBatch(4, [{ kind: 'tool', callId: 'growth_4', toolName: 'write', args: { path: 'notes.txt', content: 'n\n' } }], '', 100, false);
+  await processor.executeBatch(5, [{ kind: 'tool', callId: 'growth_5', toolName: 'read', args: { path: 'notes.txt' } }], '', 100, false);
   assert.equal(deadlineRejections(), 2, 'the first write lifts the deadline');
 });

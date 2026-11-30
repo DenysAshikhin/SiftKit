@@ -1052,12 +1052,12 @@ test('runTaskLoop compacts an overflowing repo-agent history and continues from 
       maxTurns: 4,
       maxInvalidResponses: 2,
       minToolCallsBeforeFinish: 0,
-      // 15k response reserve leaves a 17000-token prompt budget; the 100k-character
-      // history is 25000 tokens at mock mode's 4-characters-per-token estimate, so
+      // 15k response reserve leaves a 17000-token prompt budget; the 68k-character
+      // history is 17000 tokens at mock mode's 4-characters-per-token estimate, so
       // turn 1 overflows and the compaction summary is the first mock response
-      // consumed. The summarization request fits the physical remainder of the window.
+      // consumed. The summarization request fits under the wire-gap reservation.
       totalContextTokens: 32000,
-      historyMessages: [{ role: 'assistant', content: 'H'.repeat(100_000) }],
+      historyMessages: [{ role: 'assistant', content: 'H'.repeat(68_000) }],
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['git']),
       // The summary is consumed by turn 1's compaction; the repo-agent finish gate then
       // challenges the answer once, so the finish text is offered twice.

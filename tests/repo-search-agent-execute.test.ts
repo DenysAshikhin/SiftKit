@@ -149,19 +149,21 @@ test('compaction clears the invalid-response streak, so the first slip after it 
 test('repo-agent attempts compaction and fails when its summarization prompt is oversized', async () => {
   const dir = createManagedTempDir('siftkit-agent-overflow-');
   try {
+    // 1,500 is below the smallest wire-gap reservation plus the summary minimum, so even the
+    // bare summary request cannot fit; a larger window now compacts this oversized prompt.
     await assert.rejects(
       executeRepoSearchRequest({
       presetId: 'repo-search',
         taskKind: 'repo-agent',
         prompt: 'Q'.repeat(60_000),
         repoRoot: dir,
-        config: mockSiftConfig({ Server: { ModelPresets: { Presets: [{ NumCtx: 9_000 }] } } }),
+        config: mockSiftConfig({ Server: { ModelPresets: { Presets: [{ NumCtx: 1_500 }] } } }),
         allowedTools: [...INTERACTIVE_REPO_TOOL_NAMES],
         availableModels: ['mock'],
         mockResponses: [{ content: 'SUMMARY BODY' }],
         mockCommandResults: {},
       }),
-      /planner_compaction_prompt_overflow.*total_context_tokens=9000/u,
+      /planner_compaction_prompt_overflow.*total_context_tokens=1500/u,
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

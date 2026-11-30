@@ -202,3 +202,13 @@ test('a run or run_check that only reads is named with the tool to use; one that
   assert.ok((findShellReadCommand({ toolName: 'run_check', args: { command: 'git grep -n foo', cwd: '.' } }) ?? '').startsWith('`git grep` only reads'));
   assert.equal(findShellReadCommand({ toolName: 'read', args: { path: 'a.ts' } }), null);
 });
+
+// Real case (perf audit C4, re-confirmed live): a bare `echo done` changes nothing and no read tool emits arbitrary
+// text, so refusing it as read-only was churn with no tool to switch to. The output-only cmdlets are not reads.
+test('output-only commands are not refused as read-only; a real read still is', () => {
+  for (const command of ['echo done', 'Write-Output "x"', 'Write-Host "x"']) {
+    assert.equal(findShellReadCommand(run(command)), null, command);
+  }
+  const problem = findShellReadCommand(run('Get-Content file')) ?? '';
+  assert.ok(problem.startsWith('`Get-Content` only reads: use your read, grep, find, ls, or git tool instead.'), problem);
+});

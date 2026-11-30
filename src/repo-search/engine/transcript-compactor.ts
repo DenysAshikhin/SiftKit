@@ -1,7 +1,9 @@
 import type { SiftConfig } from '../../config/index.ts';
 import {
+  compactionHistorySharesExecutingPrefix,
   compactionRequestShape,
   requestContextCompactionSummary,
+  serializeProtocolMessages,
   type CompactionCacheOrigin,
 } from '../planner-protocol.ts';
 import { findPlannerContextViolation, type ChatMessage } from '../planner-chat-message.ts';
@@ -17,7 +19,7 @@ import { toError } from '../../lib/errors.ts';
 import { ProviderContextLengthError } from '../../llm-protocol/stream-errors.ts';
 import {
   COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS,
-  COMPACTION_WINDOW_MARGIN_TOKENS,
+  compactionWireGapReservationTokens,
   splitCompactionGenerationTokens,
 } from './turn-budget.ts';
 
@@ -178,6 +180,33 @@ export class TranscriptCompactor implements TranscriptCompaction {
       this.options.logger?.write({ kind: 'turn_compaction_reasoning_dropped', taskId: input.taskId, turn: input.turn,
         beforePromptTokenCount, afterPromptTokenCount: fit.promptTokenCount });
     }
+    if (fit.generationTokens.outputTokens < COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS) {
+      const beforePromptTokenCount = fit.promptTokenCount;
+      const degraded = await this.degradeSummaryRequest(summaryInput, systemMessage, summaryHistory, instructionMessage, fit);
+      summaryHistory = degraded.history;
+      fit = degraded.fit;
+      if (degraded.droppedMessageCount > 0) {
+        this.options.logger?.write({
+          kind: 'turn_compaction_request_trimmed',
+          taskId: input.taskId,
+          turn: input.turn,
+          beforePromptTokenCount,
+          afterPromptTokenCount: fit.promptTokenCount,
+          droppedMessageCount: degraded.droppedMessageCount,
+        });
+      }
+    }
+    // A crash-recovery replay rebuilds the transcript from persisted state, which need not
+    // extend the captured executing prefix; claiming that origin for a divergent history
+    // would trip the branch guard, so the summary starts a new epoch instead, mirroring the
+    // reasoning-drop path above.
+    if (summaryInput.cacheOrigin.kind === 'planner'
+      && !compactionHistorySharesExecutingPrefix(
+        summaryInput.cacheOrigin.executing,
+        serializeProtocolMessages(summaryHistory, compactionRequestShape(summaryInput.cacheOrigin).flags.reasoningContentEnabled),
+      )) {
+      summaryInput = { ...summaryInput, cacheOrigin: newEpochOrigin(summaryInput.cacheOrigin) };
+    }
     const generationTokens = this.requireSummaryFit(input, fit);
 
     const summary = await this.requestSummary(summaryInput, summaryHistory, instruction, generationTokens);
@@ -211,8 +240,9 @@ export class TranscriptCompactor implements TranscriptCompaction {
   }
 
   /**
-   * The summary generation gets what the window leaves after its prompt and a margin, up to the run's response
-   * reserve. Two thirds cap thinking; the remaining third is the floor under the summary output, not its cap.
+   * The summary generation gets what the window leaves after its prompt and the wire-gap
+   * reservation for that prompt, up to the run's response reserve. Two thirds cap thinking;
+   * the remaining third is the floor under the summary output, not its cap.
    */
   private async fitSummaryGeneration(
     input: { cacheOrigin: CompactionCacheOrigin },
@@ -229,7 +259,9 @@ export class TranscriptCompactor implements TranscriptCompaction {
       }),
     });
     const promptTokenCount = measurement.promptTokenCount;
-    const remainingTokens = this.options.totalContextTokens - promptTokenCount - COMPACTION_WINDOW_MARGIN_TOKENS;
+    const remainingTokens = this.options.totalContextTokens
+      - promptTokenCount
+      - compactionWireGapReservationTokens(promptTokenCount);
     const requestedTokens = splitCompactionGenerationTokens(generationTokenCeiling);
     const outputTokens = Math.min(requestedTokens.outputTokens, Math.max(remainingTokens, 0));
     const reasoningTokens = Math.min(
@@ -263,6 +295,75 @@ export class TranscriptCompactor implements TranscriptCompaction {
       error: message,
     });
     throw new Error(message);
+  }
+
+  /**
+   * The window cannot give the summary its minimum output, so the request summarizes less
+   * history: the oldest completed messages are dropped in whole tool-call groups until the
+   * request's own wire-gap reservation and the minimum fit. They are the messages compaction
+   * discards anyway, so the rebuilt transcript is unchanged. Images inside a dropped message
+   * are preserved: they move into one leading user message of the kept history, because the
+   * summarizer cannot rebuild pixel content from text and the run's own transcript still shows
+   * it. The per-message counts use the same counting path as the fit; the request is re-fitted
+   * at most twice, and the loud overflow failure remains for a request nothing can make fit.
+   */
+  private async degradeSummaryRequest(
+    summaryInput: { cacheOrigin: CompactionCacheOrigin },
+    systemMessage: ChatMessage | null,
+    summaryHistory: ChatMessage[],
+    instructionMessage: ChatMessage,
+    fit: SummaryFit,
+  ): Promise<{ history: ChatMessage[]; fit: SummaryFit; droppedMessageCount: number }> {
+    const state = compactionRequestShape(summaryInput.cacheOrigin);
+    const countMessages = (messages: readonly ChatMessage[]) => countPlannerPromptTokens({
+      config: this.tokenCountConfig,
+      prompt: renderWirePrompt({ messages, tools: state.tools, includeReasoningContent: state.flags.reasoningContentEnabled }),
+    });
+    const completedMessages = summaryHistory.slice(systemMessage ? 1 : 0);
+    // The bare request (tools and markers) is counted once; each message's cost is its own
+    // share of the rendered wire prompt, so the drop decision needs no re-fit per message.
+    const bareTokenCount = (await countMessages([])).promptTokenCount;
+    const messageTokenCounts = new Map<ChatMessage, number>();
+    for (const message of completedMessages) {
+      const messageTokenCount = (await countMessages([message])).promptTokenCount;
+      messageTokenCounts.set(message, Math.max(0, messageTokenCount - bareTokenCount));
+    }
+    // The drop budget leaves the request's own wire-gap reservation plus the summary minimum.
+    const targetPromptTokens = this.options.totalContextTokens
+      - compactionWireGapReservationTokens(fit.promptTokenCount)
+      - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS;
+    let tokensToFree = fit.promptTokenCount - targetPromptTokens;
+    let droppedMessageCount = 0;
+    for (const group of summaryTrimGroups(completedMessages)) {
+      if (tokensToFree <= 0) break;
+      tokensToFree -= group.reduce((total, message) => total + (messageTokenCounts.get(message) ?? 0), 0);
+      droppedMessageCount += group.length;
+    }
+    let keptMessages = completedMessages.slice(droppedMessageCount);
+    const withPreservedImages = (kept: ChatMessage[], dropped: ChatMessage[]): ChatMessage[] => {
+      const preserved = dropped.flatMap(message => Array.isArray(message.content)
+        ? message.content.filter(part => part.type === 'image_url')
+        : []);
+      if (preserved.length === 0) return kept;
+      return [{ role: 'user' as const, content: [{ type: 'text' as const, text: '[image from the dropped history, retained for the summary]' }, ...preserved] }, ...kept];
+    };
+    let history: ChatMessage[] = [
+      ...(systemMessage ? [systemMessage] : []),
+      ...withPreservedImages(keptMessages, completedMessages.slice(0, droppedMessageCount)),
+    ];
+    let reFit = await this.fitSummaryGeneration(summaryInput, [...history, instructionMessage]);
+    // A per-message cost is a difference of two counts, so drift can leave the request still
+    // short; dropping the remainder is the last move, and the fit decides the run's fate.
+    if (reFit.generationTokens.outputTokens < COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS && keptMessages.length > 0) {
+      droppedMessageCount = completedMessages.length;
+      keptMessages = [];
+      history = [
+        ...(systemMessage ? [systemMessage] : []),
+        ...withPreservedImages([], completedMessages),
+      ];
+      reFit = await this.fitSummaryGeneration(summaryInput, [...history, instructionMessage]);
+    }
+    return { history, fit: reFit, droppedMessageCount };
   }
 
   private async requestSummary(
@@ -400,4 +501,29 @@ function findLatestUserIndex(messages: readonly ChatMessage[], bodyStart: number
     }
   }
   return null;
+}
+
+/**
+ * The oldest-first drop groups of a summary request: a tool call and the results answering it
+ * drop together, so a cut never leaves a result without its call. Image messages the engine
+ * inserts between results of one batch stay inside the call's group.
+ */
+function summaryTrimGroups(completedMessages: readonly ChatMessage[]): ChatMessage[][] {
+  const groups: ChatMessage[][] = [];
+  let index = 0;
+  while (index < completedMessages.length) {
+    const message = completedMessages[index];
+    if (message.role === 'assistant' && message.tool_calls !== undefined && message.tool_calls.length > 0) {
+      let end = index + 1;
+      while (end < completedMessages.length && (completedMessages[end].role === 'tool' || completedMessages[end].role === 'user')) {
+        end += 1;
+      }
+      groups.push(completedMessages.slice(index, end));
+      index = end;
+    } else {
+      groups.push(completedMessages.slice(index, index + 1));
+      index += 1;
+    }
+  }
+  return groups;
 }

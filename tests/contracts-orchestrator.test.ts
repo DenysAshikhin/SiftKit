@@ -21,6 +21,7 @@ import {
   OrchestratorScheduleSchema,
   isOrchestratorOpenTaskStatus,
   OrchestratorChildWorkSchema,
+  OrchestratorDecideArgsSchema,
   OrchestratorDecideRequestSchema,
   OrchestratorDispatchArgsSchema,
   OrchestratorFinishSchema,
@@ -145,6 +146,24 @@ test('a decide request is a repo-agent decision addressed to one run approval', 
   assert.equal(OrchestratorDecideRequestSchema.safeParse({ ...ids, decision: 'abort', reason: 'x' }).success, false);
 });
 
+// Audit finding: an approve without a reason was rejected although the harness discards an approve reason.
+test('a decide answers approve without a reason, while deny and escalate still require one', () => {
+  const base = { approvalId: APPROVAL_ID };
+  assert.equal(OrchestratorDecideArgsSchema.safeParse({ ...base, decision: 'approve' }).success, true);
+  assert.equal(OrchestratorDecideArgsSchema.safeParse({ ...base, decision: 'approve', reason: 'Inside its scope.' }).success, true,
+    'the registry example, which shows a reason even for approve, still validates');
+  assert.equal(OrchestratorDecideArgsSchema.safeParse({ ...base, decision: 'deny', reason: 'Out of scope.' }).success, true);
+  assert.equal(OrchestratorDecideArgsSchema.safeParse({ ...base, decision: 'escalate', reason: 'Cannot judge it.' }).success, true);
+  for (const bad of [
+    { ...base, decision: 'deny' }, { ...base, decision: 'escalate' },
+    { ...base, decision: 'deny', reason: ' ' }, { ...base, decision: 'approve', reason: ' ' },
+    { decision: 'approve' }, { ...base, decision: 'reject', reason: 'x' },
+    { ...base, decision: 'approve', extra: true }, { ...base, decision: 'deny', reason: 'No.', extra: true },
+  ]) {
+    assert.equal(OrchestratorDecideArgsSchema.safeParse(bad).success, false, JSON.stringify(bad));
+  }
+});
+
 test('a check failure explains a failing command and never flags an evidence check', () => {
   const command = { kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 } as const;
   const evidence: OrchestratorVerificationCheck = { kind: 'evidence', instruction: 'Confirm it.', paths: ['README.md'] };
@@ -253,6 +272,17 @@ test('a stored plan may hold no task after a rollback, but save_plan needs at le
   assert.equal(OrchestratorChangeApproachArgsSchema.safeParse(change).success, true);
   assert.equal(OrchestratorChangeApproachArgsSchema.safeParse({ lesson: change.lesson, title: change.title }).success, false);
   assert.equal(OrchestratorChangeApproachArgsSchema.safeParse({ ...change, lesson: ' ' }).success, false);
+});
+
+// Audit finding: a plan without constraints was rejected although an empty constraints list is valid and renderable.
+test('a plan without constraints parses to an empty list', () => {
+  const finalVerification = [{ kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 }];
+  const noConstraints = { goal: 'Go.', tasks: [], finalVerification };
+  assert.deepEqual(OrchestratorPlanSchema.parse(noConstraints), { ...noConstraints, constraints: [] });
+  assert.equal(OrchestratorSavePlanArgsSchema.safeParse({ plan: { goal: 'Go.', tasks: [makeOrchestratorTask()], finalVerification } }).success, true,
+    'save_plan accepts a first plan that omits constraints');
+  assert.equal(OrchestratorPlanSchema.safeParse({ ...noConstraints, constraints: 'none' }).success, false);
+  assert.equal(OrchestratorPlanSchema.safeParse({ ...noConstraints, constraints: [''] }).success, false);
 });
 
 // Real case (run e85529c8): a first save_plan without temporaryPaths cost a round trip at the plan deadline.

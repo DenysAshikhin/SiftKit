@@ -254,10 +254,10 @@ const COMPLETION_REVIEW_INSTRUCTION =
   'Before finishing, re-read the original task and any referenced spec or plan, compare the completed work against every requirement, and verify nothing was missed.';
 
 const STRUCTURED_REPO_TOOL_GUIDANCE =
-  '- Prefer the structured repository tools over `run` for repository discovery: use `grep` for content search, `find` for filenames, `ls` for directory structure, and `read` for anchored file content. Do not use `run` for these operations when the corresponding structured tool is available.';
+  '- Prefer the structured repository tools over `run` for repository discovery: use `grep` for content search, `find` for filenames, `ls` for directory structure, `read` for anchored file content, and `git` for history, diff, and blame. Do not use `run` for these operations when the corresponding structured tool is available — do not run `git` subcommands through `run`.';
 
 const RUN_SHELL_GUIDANCE =
-  `- Use \`run\` only for validation or operations that available structured tools cannot express. The structured \`grep\` tool remains available; only the Unix shell command \`grep\` is unavailable inside \`run\`. \`run\` executes in ${RUN_SHELL_LABEL}: use PowerShell syntax (Select-String, Where-Object, Get-Content). Long output reaches you as its tail. Test and type-check output SiftKit recognises (${DIGEST_TOOLS.join(', ')}) also starts with a digest of the whole output: each tool's verdict, then every failure with its file:line and message. Unix (tail/head/grep) and cmd (\`&\`, \`%ERRORLEVEL%\`) are NOT available. Commands already run inside PowerShell — never wrap them in \`powershell -Command\`. Native command output, text piped to native commands, and stdin delivered through \`$input\` use UTF-8. Everything a command leaves running is killed when the command ends. Split captured text with -split "\`r?\`n" to handle both CRLF and LF; splitting on \`n alone leaves a trailing \`r on CRLF text, which makes $-anchored regexes fail.`;
+  `- Use \`run\` only for validation or operations that available structured tools cannot express. The structured \`grep\` tool remains available; only the Unix shell command \`grep\` is unavailable inside \`run\`. \`run\` executes in ${RUN_SHELL_LABEL}: use PowerShell syntax. File reading and searching go through the read, grep, find, and ls tools — a \`run\` call headed by a read cmdlet is rejected. Long output reaches you as its tail. Test and type-check output SiftKit recognises (${DIGEST_TOOLS.join(', ')}) also starts with a digest of the whole output: each tool's verdict, then every failure with its file:line and message. Unix (tail/head/grep) and cmd (\`&\`, \`%ERRORLEVEL%\`) are NOT available. Commands already run inside PowerShell — never wrap them in \`powershell -Command\`. Native command output, text piped to native commands, and stdin delivered through \`$input\` use UTF-8. Everything a command leaves running is killed when the command ends. Split captured text with -split "\`r?\`n" to handle both CRLF and LF; splitting on \`n alone leaves a trailing \`r on CRLF text, which makes $-anchored regexes fail.`;
 
 function buildNativePlannerInstructions(toolNames: readonly string[]): string {
   if (toolNames.length === 0) {
@@ -321,7 +321,7 @@ export function buildTaskSystemPrompt(
     '- Duplicate calls are auto-rejected. Vary keywords, path, or strategy.',
     '',
     'Anchor-before-read:',
-    '- ≥3 of your first 5 calls MUST be grep keyword searches; no file reads or list calls until you have anchors.',
+    '- Anchor with grep before reading; batch independent greps in one turn.',
     '- Turn 1: pick 5 keywords from the task and grep `"k1|k2|k3|k4|k5"` with no path (searches from the repo root; the ignore policy filters noise). If empty, reformulate before drilling.',
     '- Files >500 lines: run a file-scoped grep anchor first.',
     '',
@@ -329,14 +329,14 @@ export function buildTaskSystemPrompt(
     '- Concise, structured, tied to the question. Distinguish confirmed / inferred / unknown.',
     '- Anchors are single lines or <=20-line windows (e.g. `dir/foo.ts:45-60`). No whole-file or chapter ranges. Wider spans → cite multiple anchors.',
     '- `output` is anchor-bullets, not prose. If you would paraphrase, summarize, or state an uncited number, search more instead of finishing.',
-    '- Minimum 5 tool-call turns before finish. Early finish is rejected with: "that was a shallow search, there might be more hidden references/usages. Dive deeper".',
+    '- Finish gate: a finish that cites file:line anchors is rejected only when exactly one evidence-bearing successful call exists — add one corroborating read or a second search. There is no minimum tool-call turn count.',
     '',
     'Tool selection:',
     STRUCTURED_REPO_TOOL_GUIDANCE,
     '- `read` with one large window per anchor (never tiny consecutive slices). Lines you already read are skipped automatically, so re-reading with the same offset advances.',
     '- `git` for typed, read-only repo inspection. Choose operation `status`, `log`, `show`, `diff`, `blame`, `grep`, or `ls_files`; shell commands and Git options cannot be supplied.',
     '- Use multiple calls in one response only for genuinely independent searches.',
-    '- Token-budget error on a read → strengthen the anchor (grep for a symbol), don\'t shrink the window.',
+    '- A read cut by the per-tool context limit comes back with a "Continue with offset=N" notice — follow that notice, or strengthen the anchor with a symbol grep; do not shrink the window.',
     '',
     'Tool behaviour (do not fight it):',
     '- Ignored paths (node_modules, dist, .git, …) are excluded from grep/find/ls automatically.',
@@ -346,7 +346,7 @@ export function buildTaskSystemPrompt(
     'Forbidden:',
     '- Shell syntax in tool args. `grep`/`find`/`ls`/`read` take structured fields, not command lines — there is no `command` key on them.',
     '- Coverage-first noise; tiny-slice progression on one file; claims of mutation from read-only ops; answers without `file:line` evidence; paths outside the repo root.',
-    '- Wrong arg shape — only documented keys (e.g. `startLine`/`endLine` instead of `offset`/`limit`, or empty `{}`, are rejected).',
+    '- Wrong arg shape — only documented keys per tool (e.g. `read` takes `offset`/`limit`, not `startLine`/`endLine`; empty `{}` is rejected).',
   ].join('\n');
 }
 

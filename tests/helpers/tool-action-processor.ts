@@ -45,6 +45,7 @@ export function makeProcessor(
     questionGate?: QuestionGate;
     orchestratorTools?: OrchestratorToolHost;
     backgroundJobs?: BackgroundJobs;
+    totalContextTokens?: number;
   } = {},
 ): {
   processor: ToolActionProcessor;
@@ -58,7 +59,7 @@ export function makeProcessor(
   const commands: TaskCommand[] = [];
   const counters: LoopCounters = { invalidResponses: 0, rejectedCalls: 0, nonZeroExits: 0, safetyRejects: 0, reason: 'max_turns' };
   const tokenUsage = new TokenUsageTracker(undefined, true);
-  const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 20000, maxTurns: MAX_TURNS });
+  const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: options.totalContextTokens ?? 20000, maxTurns: MAX_TURNS });
   const events: JsonObject[] = [];
   const liveImagePathKeys = new Set<string>();
   const transcript = new TranscriptManager({

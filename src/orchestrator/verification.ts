@@ -40,7 +40,7 @@ export async function runVerificationCheck(input: {
   });
   input.abortSignal.throwIfAborted();
   return { check, executed: true, exitCode: result.exitCode, timedOut: result.timedOut,
-    ...keepOutput(result.output, { tailChars: CHECK_OUTPUT_MAX_CHARS, digestChars: CHECK_OUTPUT_MAX_CHARS }) };
+    ...keepOutput(result.output, { tailChars: CHECK_OUTPUT_MAX_CHARS, digestChars: CHECK_OUTPUT_MAX_CHARS }, result.droppedBytes) };
 }
 
 function normalizeCode(text: string): string {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type { JsonObject, JsonSerializable } from '../src/lib/json-types.ts';
 import { ORCHESTRATOR_TOOL_NAMES } from '../src/planner-protocol/repo-search.ts';
@@ -14,6 +16,7 @@ import { parseLoggedEvent } from './helpers/logged-events.ts';
 import { createEmptyPresetSystemContext } from './helpers/empty-preset-system-context.ts';
 import { createMockLoopDefaults } from './helpers/mock-loop-defaults.ts';
 import { mockOfflineSiftConfig } from './helpers/mock-config.ts';
+import { DEADLINE_GROWTH_READ_TOKENS, writeSizedReadFile } from './helpers/sized-read-file.ts';
 
 const MOCK_LOOP_DEFAULTS = createMockLoopDefaults('siftkit-orchestrator-tools-');
 const TOOLS = resolveRepoSearchPlannerToolDefinitions(['read', ...ORCHESTRATOR_TOOL_NAMES]);
@@ -124,27 +127,36 @@ test('an overflowing orchestrator transcript is rebuilt from the host digest wit
 });
 
 // Real case (run 83af8466): the orchestrator explored to its compaction limit with no plan saved, so the
-// run-state rebuild had nothing to keep and 62 turns of exploration were lost.
-test('an orchestrator with no plan past three quarters of its context may only save its plan, then explores again', async () => {
+// run-state rebuild had nothing to keep and 62 turns of exploration were lost. The deadline is the run's own
+// prompt growth, so the sized reads carry its growth past the 150,000 deadline of a 200,000 window before any
+// plan is saved, and the next read is the one it refuses.
+test('an orchestrator that has explored three quarters of its context with no plan may only save its plan, then explores again', async () => {
   const host = new RecordingHost(() => ({ ok: true, output: 'Plan saved.' }));
   const [savePlan] = resolveRepoSearchPlannerToolDefinitions(['save_plan']);
   if (savePlan === undefined) assert.fail('save_plan has no definition.');
   const loggedEvents: JsonObject[] = [];
-  const read = { toolCalls: [{ name: 'read', arguments: { path: 'README.md' } }] };
+  const read = (file: string) => ({ toolCalls: [{ name: 'read', arguments: { path: file } }] });
+  for (const [index, tokens] of DEADLINE_GROWTH_READ_TOKENS.entries()) {
+    writeSizedReadFile(MOCK_LOOP_DEFAULTS.repoRoot, `explore-${index + 1}.txt`, tokens);
+  }
+  writeFileSync(join(MOCK_LOOP_DEFAULTS.repoRoot, 'explore-stop.txt'), 'stop\n', 'utf8');
   await runTaskLoop({ id: 'orchestrator', question: 'Orchestrate the greeting.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, plannerToolDefinitions: TOOLS,
-    runtimeProfile: new RepoSearchRuntimeProfile('orchestrator'), maxTurns: 5, minToolCallsBeforeFinish: 0,
-    // 312k characters is about 78k tokens: past the 75k deadline of a 100k window, short of its compaction point.
-    totalContextTokens: 100_000, historyMessages: [{ role: 'assistant', content: 'H'.repeat(312_000) }],
+    runtimeProfile: new RepoSearchRuntimeProfile('orchestrator'), maxTurns: 45, minToolCallsBeforeFinish: 0,
+    totalContextTokens: 200_000,
     mockCommandResults: {}, orchestratorTools: host,
-    mockResponses: [read, { toolCalls: [{ name: 'save_plan', arguments: savePlan.exampleArgs }] }, read, { content: 'done' }, { content: 'done' }],
+    mockResponses: [
+      ...DEADLINE_GROWTH_READ_TOKENS.map((unused, index) => read(`explore-${index + 1}.txt`)),
+      read('explore-stop.txt'),
+      { toolCalls: [{ name: 'save_plan', arguments: savePlan.exampleArgs }] },
+      read('README.md'), { content: 'done' }, { content: 'done' }],
     logger: { path: 'memory', write(event: Record<string, JsonSerializable>) { loggedEvents.push(parseLoggedEvent(event)); } },
   });
   assert.equal(loggedEvents.filter((event) => event.kind === 'turn_preflight_compaction_applied').length, 0);
   assert.deepEqual(host.calls.map((call) => call.toolName), ['save_plan']);
   const reads = loggedEvents.filter((event) => event.kind === 'turn_command_result' && event.toolName === 'read');
   assert.equal(reads.length, 2);
-  assert.match(String(reads[0]?.rejectionReason), /^Plan deadline: the prompt is [\d,]+ of 100,000 context tokens and no plan is saved\./u);
+  assert.match(String(reads[0]?.rejectionReason), /^Plan deadline: the prompt is [\d,]+ of 200,000 context tokens and no plan is saved\./u);
   assert.doesNotMatch(String(reads[1]?.rejectionReason), /Plan deadline/u, 'once the plan is saved, exploring is allowed again');
 });
 

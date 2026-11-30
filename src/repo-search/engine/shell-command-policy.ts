@@ -34,7 +34,7 @@ const SIFTKIT_EXECUTABLE = /(?:^|[\\/])siftkit(?:\.(?:cmd|ps1|exe|js))?$/iu;
 const READ_ONLY_COMMANDS = new Set(['get-content', 'gc', 'cat', 'type', 'select-string', 'sls', 'findstr', 'test-path',
   'get-childitem', 'gci', 'dir', 'ls', 'get-item', 'gi', 'resolve-path', 'out-string', 'select-object', 'select',
   'measure-object', 'measure', 'where-object', 'where', '?', 'sort-object', 'sort', 'format-list', 'fl', 'format-table',
-  'ft', 'write-output', 'echo', 'write-host']);
+  'ft']);
 const READ_ONLY_GIT = new Set(['show', 'grep', 'log', 'status', 'diff', 'blame', 'ls-files']);
 const WRITES_FILE = new RegExp(FILE_REDIRECT, 'u');
 // Statements with no output of their own: an exit code says nothing about what the call read.

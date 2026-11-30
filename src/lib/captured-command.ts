@@ -23,6 +23,8 @@ export type CapturedCommandResult = {
   timedOut: boolean;
   /** False when something the command started still held the output pipes 2 s after it exited. */
   pipesClosed: boolean;
+  /** Bytes the output window let run past its kept ends, across stdout and stderr. */
+  droppedBytes: number;
 };
 
 /** `tree` walks parent ids; `process` is enough only for a command that contains itself in a job object. */
@@ -148,6 +150,7 @@ export class CapturedCommand {
         child.unref();
         const stdoutText = stdout.text();
         const stderrText = stderr.text();
+        const droppedBytes = stdout.dropped + stderr.dropped;
         stdout.release();
         stderr.release();
 
@@ -176,6 +179,7 @@ export class CapturedCommand {
           output: outputParts.join('\n').trim(),
           timedOut,
           pipesClosed,
+          droppedBytes,
         });
       };
 

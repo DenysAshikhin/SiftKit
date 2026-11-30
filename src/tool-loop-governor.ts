@@ -249,20 +249,13 @@ export function evaluateFinishAttempt(options: EvaluateFinishAttemptOptions): Fi
   const supportedCalls = options.successfulToolCalls.filter(
     (call) => extractEvidenceKeys(call.promptResultText).length > 0,
   );
-  if (!outputHasAnchors || supportedCalls.length === 0) {
+  if (!outputHasAnchors || supportedCalls.length === 0 || supportedCalls.length >= 2) {
     return { allowed: true, warning: null };
   }
-  if (supportedCalls.length >= 2) {
-    return { allowed: true, warning: null };
-  }
-  if (supportedCalls.length === 1) {
-    return {
-      allowed: false,
-      warning: 'Need one corroborating read or second supporting search before finishing.',
-    };
-  }
+  // The anchored output has exactly one evidence-bearing successful call: it is rejected
+  // until a corroborating read or a second supporting search lands.
   return {
     allowed: false,
-    warning: 'No repository evidence yet. Run a targeted search or read a supporting file section before finishing.',
+    warning: 'Need one corroborating read or second supporting search before finishing.',
   };
 }

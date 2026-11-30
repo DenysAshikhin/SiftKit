@@ -211,6 +211,8 @@ export const RepoSearchMockCommandResultSchema = z.strictObject({
   stdout: z.string().optional(),
   stderr: z.string().optional(),
   delayMs: z.number().nonnegative().finite().optional(),
+  /** Bytes the mocked command's output window dropped from the middle, for windowed digests. */
+  droppedBytes: z.number().int().nonnegative().finite().optional(),
 });
 export type RepoSearchMockCommandResult = z.infer<typeof RepoSearchMockCommandResultSchema>;
 

@@ -52,6 +52,19 @@ test('digesting output gives its rendered digest and whether any recognised tool
   assert.equal(digestOutput(readDigestFixture('pytest/fail.txt'))?.failed, true);
 });
 
+test('a digest of windowed output names the bytes its window dropped from the middle, and only when any were dropped', () => {
+  const text = readDigestFixture('node-test/pass.txt');
+  const whole = digestOutput(text);
+  assert.ok(whole !== null);
+  assert.match(whole.text, /^Digest of the whole output:\n/u);
+  assert.match(digestOutput(text, 0)?.text ?? '', /^Digest of the whole output:\n/u, 'zero dropped bytes keeps the whole-output heading');
+  const windowed = digestOutput(text, 12345);
+  assert.ok(windowed !== null);
+  assert.match(windowed.text, /^Digest of the visible output \(12345 bytes dropped mid-stream\):\nnode:test: passed/u);
+  assert.equal(renderDigests(digestToolOutput(text), 12345)?.split('\n')[0], 'Digest of the visible output (12345 bytes dropped mid-stream):');
+  assert.equal(renderDigests([], 12345), null, 'unrecognised output renders nothing however much was dropped');
+});
+
 test('a digest cut to a size keeps its first whole lines and says how many it left out', () => {
   const digest = ['Digest of the whole output:', ...Array.from({ length: 100 }, (unused, index) => `✖ test_${index} — t.py:${index}`)].join('\n');
   assert.equal(cutDigest(digest, digest.length), digest);

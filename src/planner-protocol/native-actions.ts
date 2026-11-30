@@ -69,8 +69,9 @@ function formatIssuePath(path: PropertyKey[]): string {
   return path.map(String).join('.') || 'arguments';
 }
 
-// Models occasionally JSON-stringify a nested array or object argument (the whole
-// arguments string already gets the same treatment in ModelJson.parseToolArguments).
+// Models occasionally JSON-stringify a nested array or object argument, or send the
+// JSON strings 'true'/'false' for a boolean (the whole arguments string already gets
+// the same treatment in ModelJson.parseToolArguments).
 // Bounded so a pathological response cannot loop; each round must repair at least
 // one field or the original validation error is surfaced.
 const MAX_STRINGIFIED_ARGUMENT_REPAIRS = 4;
@@ -102,7 +103,7 @@ function writeJsonPath(root: JsonObject, path: readonly PropertyKey[], value: Js
 function repairStringifiedArguments(args: JsonObject, issues: readonly z.core.$ZodIssue[]): JsonObject | null {
   let repaired: JsonObject | null = null;
   for (const issue of issues) {
-    if (issue.code !== 'invalid_type' || (issue.expected !== 'array' && issue.expected !== 'object')) {
+    if (issue.code !== 'invalid_type' || (issue.expected !== 'array' && issue.expected !== 'object' && issue.expected !== 'boolean')) {
       continue;
     }
     const target: JsonObject = repaired ?? structuredClone(args);
@@ -116,7 +117,14 @@ function repairStringifiedArguments(args: JsonObject, issues: readonly z.core.$Z
     } catch {
       continue;
     }
-    const matchesExpected = issue.expected === 'array' ? Array.isArray(parsed) : isJsonObject(parsed);
+    let matchesExpected: boolean;
+    if (issue.expected === 'array') {
+      matchesExpected = Array.isArray(parsed);
+    } else if (issue.expected === 'object') {
+      matchesExpected = isJsonObject(parsed);
+    } else {
+      matchesExpected = typeof parsed === 'boolean';
+    }
     if (!matchesExpected) {
       continue;
     }

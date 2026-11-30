@@ -239,7 +239,14 @@ export type ToolActionProcessorDeps = {
 export class ToolActionProcessor {
   private readonly collector = new ActivitySummaryCollector();
   private progressToolCallSeq = 0;
-  /** Set by the first turn whose prompt reaches the exploration deadline; a compaction shrinks the prompt but never clears it. */
+  /** The prompt size of the first measured turn: the baseline the exploration deadline is measured against. */
+  private initialPromptTokenCount: number | null = null;
+  /**
+   * Set once the run's prompt has grown by the exploration deadline share of the window past its first
+   * measured turn. The growth, not the absolute prompt, trips it: a chat run whose history already fills
+   * most of the window must keep exploring until it has added that much itself. A compaction shrinks the
+   * prompt but never clears the flag.
+   */
   private explorationDeadlinePassed = false;
 
   private readonly deps: ToolActionProcessorDeps;
@@ -257,7 +264,11 @@ export class ToolActionProcessor {
     responseContent = '',
   ): Promise<TurnOutcome> {
     const { transcript, duplicates, counters } = this.deps;
-    if (promptTokenCount >= this.deps.budget.explorationDeadlineTokens) this.explorationDeadlinePassed = true;
+    if (this.initialPromptTokenCount === null && promptTokenCount >= 0) this.initialPromptTokenCount = promptTokenCount;
+    if (this.initialPromptTokenCount !== null
+      && promptTokenCount - this.initialPromptTokenCount >= this.deps.budget.explorationDeadlineTokens) {
+      this.explorationDeadlinePassed = true;
+    }
     const state: TurnBatchState = {
       batchId: randomUUID(),
       batchIndex: 0,
@@ -400,7 +411,6 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason: attempt.rejectionReason,
         rejectionKind: 'budget',
-        keepArgs: false,
       });
       state.pendingForcedFinishCountdownText = attempt.countdownText;
       if (attempt.exhausted) {
@@ -422,7 +432,6 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason: deadline,
         rejectionKind: 'budget',
-        keepArgs: false,
       });
       return 'next';
     }
@@ -448,7 +457,6 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason,
         rejectionKind: 'budget',
-        keepArgs: false,
       });
       return 'next';
     }
@@ -464,7 +472,6 @@ export class ToolActionProcessor {
         transcriptCommand: command,
         reason: commandProblem,
         rejectionKind: 'safety',
-        keepArgs: true,
       });
       return 'next';
     }
@@ -513,7 +520,6 @@ export class ToolActionProcessor {
           transcriptCommand: command,
           reason,
           rejectionKind: 'safety',
-          keepArgs: true,
         });
         return 'next';
       }
@@ -567,11 +573,11 @@ export class ToolActionProcessor {
     return { normalizedToolName, nativeCall, activity: getToolActivity(nativeCall), command };
   }
 
-  /** Why an orchestrator past its plan deadline may not run this tool: only save_plan is accepted until a plan exists. */
+  /** Why an orchestrator whose own prompt growth passed the plan deadline may not run this tool: only save_plan is accepted until a plan exists. */
   private findPlanDeadline(toolName: string, promptTokenCount: number): string | null {
     const host = this.deps.orchestratorTools;
     const { budget } = this.deps;
-    if (host === null || toolName === 'save_plan' || promptTokenCount < budget.explorationDeadlineTokens || host.planSaved()) return null;
+    if (host === null || toolName === 'save_plan' || !this.explorationDeadlinePassed || host.planSaved()) return null;
     return `Plan deadline: the prompt is ${formatInteger(promptTokenCount)} of ${formatInteger(budget.totalContextTokens)} context tokens `
       + 'and no plan is saved. Exploring has stopped, because compacting before a plan exists would drop everything you found: '
       + 'call save_plan now with what you know, then refine it with update_tasks.';
@@ -644,7 +650,6 @@ export class ToolActionProcessor {
       reason: string;
       output?: string;
       rejectionKind: RejectionKind;
-      keepArgs: boolean;
     },
   ): void {
     const { commands } = this.deps;
@@ -671,17 +676,16 @@ export class ToolActionProcessor {
       rejectionKind: rejection.rejectionKind,
       args: rejection.rawArgs,
     });
-    const transcriptAction = {
-      toolName: rejection.toolName,
-      rawArgs: rejection.rawArgs,
-      commandToRun: rejection.transcriptCommand,
-    };
     state.batchOutcomes.push({
       call: this.callIdentity(turn, state, rejection.progressToolCallId),
-      // An approval denial rejects a well-formed call; a retry needs its arguments, so they are never elided.
-      action: rejection.keepArgs
-        ? buildEffectiveTranscriptAction(transcriptAction)
-        : buildRejectedTranscriptAction(transcriptAction),
+      // The builder decides from the rejection kind and message: re-sendable rejections keep
+      // their complete arguments, move-on rejections get a shortened copy.
+      action: buildRejectedTranscriptAction({
+        toolName: rejection.toolName,
+        rawArgs: rejection.rawArgs,
+        commandToRun: rejection.transcriptCommand,
+        rejection: { kind: rejection.rejectionKind, reason: rejection.reason },
+      }),
       toolCallId: this.getToolCallId(state),
       toolContent: output,
     });
@@ -867,7 +871,6 @@ export class ToolActionProcessor {
           reason: 'duplicate web tool',
           output: duplicateDecision.message,
           rejectionKind: 'duplicate',
-          keepArgs: false,
         });
         return 'next';
       }
@@ -944,6 +947,7 @@ export class ToolActionProcessor {
           toolName: normalizedToolName,
           rawArgs: toolAction.args,
           commandToRun: command,
+          rejection: { kind: 'duplicate', reason: duplicateMessage },
         }),
         toolCallId: this.getToolCallId(state),
         toolContent: duplicateMessage,
@@ -1070,6 +1074,7 @@ export class ToolActionProcessor {
           output: [mockResult.stdout, mockResult.stderr]
             .filter((part) => typeof part === 'string' && part.length > 0)
             .join('\n'),
+          droppedBytes: mockResult.droppedBytes,
           toolType: nativeCall.toolName,
         }
       : await executeRepoTool(nativeCall, {
@@ -1104,7 +1109,8 @@ export class ToolActionProcessor {
       decision: runFullOutputDecision,
     });
     // Digested before validation shaping keeps only the last lines, so the failures it drops still lead the result.
-    const digest = digestOutput(execution.output);
+    // The window's dropped bytes travel with the result, so the digest's heading says what it covers.
+    const digest = digestOutput(execution.output, execution.droppedBytes);
     return {
       ...execution,
       output,
@@ -1129,7 +1135,6 @@ export class ToolActionProcessor {
       transcriptCommand: nativeExecution.command,
       reason: nativeExecution.reason,
       rejectionKind: 'safety',
-      keepArgs: false,
     });
     return 'next';
   }
@@ -1310,16 +1315,15 @@ export class ToolActionProcessor {
       fullOutputRequested: requestsFullOutput(context.runFullOutputDecision),
     });
     resultText = fitted.resultText;
-    const fittedReturnedSegmentCount = fitted.fittedReturnedSegmentCount;
     const rawResultTokenCount = fitted.rawResultTokenCount;
     let lineReadStats = nativeExecution && nativeExecution.ok && nativeExecution.lineReadStats
       ? nativeExecution.lineReadStats
       : getRepoSearchLineReadStats(commandToRun, baseOutput, rawResultTokenCount);
     if (nativeExecution && nativeExecution.ok && nativeExecution.readFile && nativeExecution.lineReadStats && nativeExecution.lineReadStats.lineReadLinesTotal > 0) {
-      // Output fitting may have truncated the window; record only what the model actually saw.
+      // Output fitting may have truncated the window; record only the numbered lines the model actually received.
       const returnedLineCount = Math.min(
         nativeExecution.lineReadStats.lineReadLinesTotal,
-        fittedReturnedSegmentCount ?? resultText.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line)).length,
+        resultText.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line)).length,
       );
       if (returnedLineCount > 0) {
         const { readFile } = nativeExecution;

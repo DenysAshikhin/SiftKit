@@ -10,6 +10,7 @@ import {
   buildEffectiveTranscriptAction,
   buildRejectedTranscriptAction,
   REJECTED_ARGS_SHORTEN_LIMIT,
+  rejectionKeepsFullArguments,
   buildReadCommand,
   buildReadExecution,
   executeRepoTool,
@@ -117,6 +118,7 @@ test('buildRejectedTranscriptAction keeps small argument payloads intact', () =>
     toolName: 'git',
     rawArgs: { operation: 'status' },
     commandToRun: 'git operation="status"',
+    rejection: { kind: 'duplicate', reason: 'duplicate command' },
   });
   assert.deepEqual(action, { toolName: 'git', args: { operation: 'status' } });
 });
@@ -126,6 +128,7 @@ test('buildRejectedTranscriptAction keeps a shortened real copy of an oversized 
     toolName: 'edit',
     rawArgs: { path: 'src/summary/core-runner.ts', edits: [{ oldText: 'a'.repeat(25_448), newText: 'b'.repeat(25_802) }] },
     commandToRun: 'edit path="src/summary/core-runner.ts"',
+    rejection: { kind: 'duplicate', reason: 'duplicate command' },
   });
   assert.deepEqual(action, {
     toolName: 'edit',
@@ -141,11 +144,78 @@ test('buildRejectedTranscriptAction shortens only above the limit, and only the 
     toolName: 'run',
     rawArgs: { command: 'x'.repeat(padding), timeoutMs: 1000, label: 'short label' },
     commandToRun: 'x'.repeat(padding),
+    rejection: { kind: 'duplicate', reason: 'duplicate command' },
   });
   assert.deepEqual(build(REJECTED_ARGS_SHORTEN_LIMIT - 60).args, { command: 'x'.repeat(REJECTED_ARGS_SHORTEN_LIMIT - 60), timeoutMs: 1000, label: 'short label' });
   assert.deepEqual(build(REJECTED_ARGS_SHORTEN_LIMIT).args, {
     command: `${'x'.repeat(40)}${formatRejectedCallCut(REJECTED_ARGS_SHORTEN_LIMIT - 40)}`, timeoutMs: 1000, label: 'short label',
   });
+});
+
+// A rejected call whose message tells the model to re-send or reissue the call must keep its
+// complete arguments: a shortened copy would demand information the harness just deleted.
+test('buildRejectedTranscriptAction keeps complete arguments for an invalid-action rejection', () => {
+  const args = { path: 'src/summary/core-runner.ts', edits: [{ oldText: 'a'.repeat(25_448), newText: 'b'.repeat(25_802) }] };
+  const action = buildRejectedTranscriptAction({
+    toolName: 'edit',
+    rawArgs: args,
+    commandToRun: 'edit path="src/summary/core-runner.ts"',
+    rejection: {
+      kind: 'invalid',
+      reason: 'Tool "edit" was called with the shortened copy SiftKit keeps of a rejected call; re-send the call with its complete arguments.',
+    },
+  });
+  assert.deepEqual(action, { toolName: 'edit', args });
+});
+
+test('buildRejectedTranscriptAction keeps complete arguments for an invalid-arguments rejection', () => {
+  const args = { path: 'src/summary/core-runner.ts', edits: 'a'.repeat(1_024) };
+  const action = buildRejectedTranscriptAction({
+    toolName: 'edit',
+    rawArgs: args,
+    commandToRun: 'edit path="src/summary/core-runner.ts"',
+    rejection: { kind: 'invalid', reason: 'Tool "edit" has invalid "edits": Expected array, received string' },
+  });
+  assert.deepEqual(action, { toolName: 'edit', args });
+});
+
+test('buildRejectedTranscriptAction keeps complete arguments for a reissue-after-compaction rejection', () => {
+  const args = { command: 'x'.repeat(2_048), timeoutMs: 1000 };
+  const action = buildRejectedTranscriptAction({
+    toolName: 'run',
+    rawArgs: args,
+    commandToRun: 'run command="x..."',
+    rejection: {
+      kind: 'budget',
+      reason: 'context budget exhausted: prompt_tokens=19900 max_prompt_tokens=20000 remaining_tool_tokens=0; tool was not executed. Reissue the action after compaction.',
+    },
+  });
+  assert.deepEqual(action, { toolName: 'run', args });
+});
+
+test('rejectionKeepsFullArguments keeps every re-sendable rejection and shortens the move-on ones', () => {
+  // Re-sendable: the model must send this call back, complete or corrected.
+  assert.equal(rejectionKeepsFullArguments({ kind: 'invalid', reason: 'Tool "edit" was called with the shortened copy SiftKit keeps of a rejected call; re-send the call with its complete arguments.' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'invalid', reason: 'Tool "edit" has invalid "edits": Expected array, received string' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'invalid', reason: 'Unknown or disallowed tool "edit2". Allowed tools: edit, read.' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'budget', reason: 'context budget exhausted: prompt_tokens=19900 max_prompt_tokens=20000 remaining_tool_tokens=0; tool was not executed. Reissue the action after compaction.' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: 'user denied this command' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: 'user denied — the repo owner said no' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: 'C:\\other\\build.cmd is outside the repository root C:\\repo; run every command inside the repository, with repository-relative paths.' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: '`tail -n 20` cuts the output of a test, build, lint, or typecheck command. Run the check unfiltered.' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: 'Agents may not run `siftkit`: search with your own read, grep, find, and ls tools, and leave repo-agent work to the orchestrator.' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: '`docker run -d` starts a process this run could not stop. Run it as a normal command, or as `run` with background=true.' }), true);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: '`git status` only reads: use your read, grep, find, ls, or git tool instead. run and run_check are for tests, builds, and commands that execute or change something.' }), true);
+  // Move-on: the model is told to do something else, so the call is never re-sent.
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: 'path must stay within the repository root' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'safety', reason: 'edits[0].oldText not found in file; its first line does not occur anywhere: "alpha". Re-read the file and copy oldText verbatim.' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'budget', reason: 'Forced finish mode active. Return the final answer as plain content now. Attempts remaining: 2.' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'budget', reason: 'Edit deadline: the prompt is 18000 of 20000 context tokens and nothing has been written yet. Reading has stopped, because a compaction would drop everything you read: write the failing test or make your first edit now with what you know, or finish if no change is needed. Reading resumes after your first successful edit or write.' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'budget', reason: 'Plan deadline: the prompt is 18000 of 20000 context tokens and no plan is saved. Exploring has stopped, because compacting before a plan exists would drop everything you found: call save_plan now with what you know, then refine it with update_tasks.' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'duplicate', reason: 'duplicate command' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'duplicate', reason: 'semantic duplicate command' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'duplicate', reason: 'exhausted read' }), false);
+  assert.equal(rejectionKeepsFullArguments({ kind: 'duplicate', reason: 'duplicate web tool' }), false);
 });
 
 // ---------------------------------------------------------------------------

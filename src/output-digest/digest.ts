@@ -17,6 +17,13 @@ const DIGEST_HEADING = 'Digest of the whole output:';
 // Room for the `… N more digest lines` notice a cut digest ends with.
 const CUT_NOTICE_RESERVE_CHARS = 32;
 
+/** The heading states what the digest covered: everything, or only the window's kept ends. */
+function digestHeading(droppedBytes: number | undefined): string {
+  return droppedBytes === undefined || droppedBytes <= 0
+    ? DIGEST_HEADING
+    : `Digest of the visible output (${droppedBytes} bytes dropped mid-stream):`;
+}
+
 /** One digest per tool whose output markers appear in `text`, in a fixed order; none for unrecognised output. */
 export function digestToolOutput(text: string): ToolDigest[] {
   const lines = stripTerminalCodes(text).split(/\r?\n/u);
@@ -42,20 +49,20 @@ function detailLines(failure: DigestFailure): string[] {
 }
 
 /** Every tool's verdict and failure list come before any details, so cutting the text from its end keeps them. */
-export function renderDigests(digests: readonly ToolDigest[]): string | null {
+export function renderDigests(digests: readonly ToolDigest[], droppedBytes?: number): string | null {
   if (digests.length === 0) return null;
   const details = digests.flatMap((digest) => digest.failures.flatMap(detailLines));
   return [
-    DIGEST_HEADING,
+    digestHeading(droppedBytes),
     ...digests.flatMap((digest) => [headline(digest), ...digest.failures.map(failureLine)]),
     ...(details.length > 0 ? ['Details:', ...details] : []),
   ].join('\n');
 }
 
 /** The rendered digest of `text` and whether any recognised tool failed; null when no parser recognised it. */
-export function digestOutput(text: string): { failed: boolean; text: string } | null {
+export function digestOutput(text: string, droppedBytes?: number): { failed: boolean; text: string } | null {
   const digests = digestToolOutput(text);
-  const rendered = renderDigests(digests);
+  const rendered = renderDigests(digests, droppedBytes);
   return rendered === null ? null : { failed: digests.some((digest) => digest.failed), text: rendered };
 }
 
