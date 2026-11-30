@@ -178,7 +178,6 @@ test('repo-search puts the image part on the first user message it sends', async
         config: mockSiftConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: `http://127.0.0.1:${port}` }] } } }),
         maxTurns: 1,
         maxInvalidResponses: 1,
-        minToolCallsBeforeFinish: 0,
         plannerToolDefinitions: [],
         initialUserImages: ['data:image/png;base64,AAAA'],
         mockCommandResults: {},

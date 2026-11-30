@@ -98,7 +98,6 @@ async function runOneTurnAgainstServer(options: { plannerTools?: readonly Infere
         systemContext: createEmptyPresetSystemContext(),
         config: mockSiftConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: baseUrl, NumCtx: 32_000 }] } } }),
         maxTurns: 2,
-        minToolCallsBeforeFinish: 0,
         mockCommandResults: {},
         progressWriter: new CollectingProgressWriter<RepoSearchProgressEvent>(events),
         logger: {

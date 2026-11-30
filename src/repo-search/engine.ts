@@ -153,7 +153,6 @@ export async function runRepoSearch(options: {
   maxTurns?: number;
   timeoutMs?: number;
   maxInvalidResponses?: number;
-  minToolCallsBeforeFinish?: number;
   allowEmptyTools?: boolean;
   streamFinishAsAnswer?: boolean;
   systemPromptOverride?: string;
@@ -244,7 +243,6 @@ export async function runRepoSearch(options: {
       timeoutMs: options.timeoutMs || DEFAULT_TIMEOUT_MS,
       maxTurns: runtimeProfile.resolveMaxTurns(options.maxTurns, DEFAULT_MAX_TURNS),
       maxInvalidResponses: runtimeProfile.resolveMaxInvalidResponses(options.maxInvalidResponses),
-      minToolCallsBeforeFinish: options.minToolCallsBeforeFinish,
       runtimeProfile,
       streamFinishAsAnswer: options.streamFinishAsAnswer,
       systemPromptOverride: options.systemPromptOverride,

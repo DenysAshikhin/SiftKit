@@ -32,7 +32,7 @@ test('a rejected submission returns its feedback to the same conversation, and t
     { kind: 'accept', output: 'report with facts' },
   ]);
   const result = await runTaskLoop({ id: 'submission', question: 'Do the task.' }, {
-    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, maxTurns: 4, minToolCallsBeforeFinish: 0,
+    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, maxTurns: 4,
     mockResponses: [{ content: 'first report' }, { content: 'second report' }, PASS_VERDICT],
     mockCommandResults: {}, submissionGate: gate,
   });
@@ -43,7 +43,7 @@ test('a rejected submission returns its feedback to the same conversation, and t
 
 test('without a gate the first finish is the answer', async () => {
   const result = await runTaskLoop({ id: 'no-gate', question: 'Do the task.' }, {
-    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, maxTurns: 2, minToolCallsBeforeFinish: 0,
+    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, maxTurns: 2,
     mockResponses: [{ content: 'only report' }, PASS_VERDICT], mockCommandResults: {},
   });
   assert.equal(result.finalOutput, 'only report');

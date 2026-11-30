@@ -81,7 +81,6 @@ import {
   POST_LIMIT_ANSWER_SLACK_TURNS,
   resolvePlannerThinkingFlags,
   type LoopCounters,
-  MIN_TOOL_CALLS_BEFORE_FINISH,
   type RunTaskLoopOptions,
   type TaskDefinition,
   type TaskResult,
@@ -167,7 +166,6 @@ export class TaskLoop {
   private readonly webTools: WebResearchTools;
   private readonly tokenUsage: TokenUsageTracker;
   private readonly toolStats: ToolStatsRecorder;
-  private readonly minToolCallsBeforeFinish: number;
   private readonly budget: TurnBudget;
   private readonly useEstimatedTokensOnly: boolean;
   private readonly plannerThinking: PlannerThinkingFlags;
@@ -238,7 +236,6 @@ export class TaskLoop {
     this.useEstimatedTokensOnly = Array.isArray(options.mockResponses);
     this.tokenUsage = new TokenUsageTracker(options.config, this.useEstimatedTokensOnly);
     this.toolStats = new ToolStatsRecorder();
-    this.minToolCallsBeforeFinish = Math.max(0, Number(options.minToolCallsBeforeFinish ?? MIN_TOOL_CALLS_BEFORE_FINISH));
     const contextTokens = getConfiguredContextTokens(options.config);
     this.budget = new TurnBudget({
       totalContextTokens: options.totalContextTokens || contextTokens.totalContextTokens,
@@ -850,7 +847,7 @@ export class TaskLoop {
     if (!finishEvaluation.allowed) {
       const warning = finishEvaluation.warning || 'Need stronger repository evidence before finishing.';
       this.rejectFinish(response, warning);
-      this.options.logger?.write({ kind: 'turn_finish_rejected', taskId: this.task.id, turn, toolCallTurns: this.commands.length, minToolCallsBeforeFinish: this.minToolCallsBeforeFinish, warning });
+      this.options.logger?.write({ kind: 'turn_finish_rejected', taskId: this.task.id, turn, toolCallTurns: this.commands.length, warning });
       return 'continue';
     }
     const groundingDecision = this.chatWebGroundingPolicy.evaluateFinish();

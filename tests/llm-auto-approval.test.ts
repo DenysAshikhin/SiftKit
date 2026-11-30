@@ -163,7 +163,6 @@ function makeAutoLoopOptions(
     config: mockOfflineSiftConfig(),
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
     maxTurns: 4,
-    minToolCallsBeforeFinish: 0,
     mockResponses,
     // grep runs through ripgrep, so the fast-path grep case answers from a mocked result.
     mockCommandResults: {
@@ -478,7 +477,6 @@ test('auto mode over HTTP reviews each write in its own request, skips the exemp
         },
       }),
       maxTurns: 6,
-      minToolCallsBeforeFinish: 0,
       mockCommandResults: {},
       approvalGate: gate,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions([...INTERACTIVE_REPO_TOOL_NAMES]),

@@ -148,7 +148,7 @@ test('the next actual provider request includes the complete tool batch followed
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
       ...createMockLoopDefaults('siftkit-provider-queue-'),
       baseUrl, config: mockSiftConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: baseUrl }] } } }),
-      timeoutMs: 5000, maxTurns: 2, minToolCallsBeforeFinish: 0,
+      timeoutMs: 5000, maxTurns: 2,
       queueDelivery: new CaptureDelivery(),
       mockCommandResults: {
         'git operation="status"': { exitCode: 0, stdout: 'full first result' },
@@ -219,7 +219,6 @@ test('task loop delivers queued messages after the complete tool batch before th
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
       ...defaults,
       maxTurns: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ id: 'tool-1', name: 'git', arguments: { operation: 'status' } }] },
         { content: 'done' },

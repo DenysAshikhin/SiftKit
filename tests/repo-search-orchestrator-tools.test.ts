@@ -47,7 +47,7 @@ class RecordingHost implements OrchestratorToolHost {
 function run(host: OrchestratorToolHost, mockResponses: Parameters<typeof runTaskLoop>[1]['mockResponses']) {
   return runTaskLoop({ id: 'orchestrator', question: 'Orchestrate.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, plannerToolDefinitions: TOOLS,
-    maxTurns: 4, minToolCallsBeforeFinish: 0, mockCommandResults: {}, orchestratorTools: host, mockResponses,
+    maxTurns: 4, mockCommandResults: {}, orchestratorTools: host, mockResponses,
   });
 }
 
@@ -107,7 +107,7 @@ test('an overflowing orchestrator transcript is rebuilt from the host digest wit
   const loggedEvents: JsonObject[] = [];
   const result = await runTaskLoop({ id: 'orchestrator', question: 'Orchestrate the greeting.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, plannerToolDefinitions: TOOLS,
-    runtimeProfile: new RepoSearchRuntimeProfile('orchestrator'), maxTurns: 4, minToolCallsBeforeFinish: 0,
+    runtimeProfile: new RepoSearchRuntimeProfile('orchestrator'), maxTurns: 4,
     // A 100k-character history is 25000 tokens against a 17000-token prompt budget: turn 1 compacts.
     totalContextTokens: 32000, historyMessages: [{ role: 'assistant', content: 'H'.repeat(100_000) }],
     mockCommandResults: {}, orchestratorTools: host,
@@ -139,7 +139,7 @@ test('an orchestrator that has explored three quarters of its context with no pl
   writeFileSync(join(MOCK_LOOP_DEFAULTS.repoRoot, 'explore-stop.txt'), 'stop\n', 'utf8');
   await runTaskLoop({ id: 'orchestrator', question: 'Orchestrate the greeting.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, plannerToolDefinitions: TOOLS,
-    runtimeProfile: new RepoSearchRuntimeProfile('orchestrator'), maxTurns: 45, minToolCallsBeforeFinish: 0,
+    runtimeProfile: new RepoSearchRuntimeProfile('orchestrator'), maxTurns: 45,
     totalContextTokens: 200_000,
     mockCommandResults: {}, orchestratorTools: host,
     mockResponses: [

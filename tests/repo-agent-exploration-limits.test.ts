@@ -25,7 +25,7 @@ test('a worker run that only reads is refused before approval and names the read
   await runTaskLoop({ id: 'worker', question: 'Check the readme.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS,
     plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['run']),
-    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 4, minToolCallsBeforeFinish: 0, mockCommandResults: {},
+    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 4, mockCommandResults: {},
     mockResponses: [{ toolCalls: [{ name: 'run', arguments: { command: 'Get-Content README.md | Select-String install' } }] },
       ...repoAgentFinishResponses('done')],
     logger: memoryLogger(events),
@@ -52,7 +52,7 @@ test('a worker that has explored three quarters of its context with nothing writ
   await runTaskLoop({ id: 'worker', question: 'Add notes.txt.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS,
     plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read', 'write']),
-    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 45, minToolCallsBeforeFinish: 0, mockCommandResults: {},
+    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 45, mockCommandResults: {},
     totalContextTokens: 200_000,
     mockResponses: [
       ...deadlineReads(),
@@ -79,7 +79,7 @@ test('a worker without edit or write tools is never held to the edit deadline', 
   await runTaskLoop({ id: 'worker', question: 'Read the files.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS,
     plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
-    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 45, minToolCallsBeforeFinish: 0, mockCommandResults: {},
+    runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 45, mockCommandResults: {},
     totalContextTokens: 200_000,
     mockResponses: [...deadlineReads(), ...repoAgentFinishResponses('done')],
     logger: memoryLogger(events),

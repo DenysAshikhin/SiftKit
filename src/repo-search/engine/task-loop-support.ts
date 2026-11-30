@@ -39,7 +39,6 @@ import { InferenceThroughputSchema, type ThroughputAuditOperation } from '@siftk
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_TIMEOUT_MS = 120_000;
-export const MIN_TOOL_CALLS_BEFORE_FINISH = 5;
 
 const TOOL_BUDGET_PERCENT_NOTICES = [25, 50, 75] as const;
 const TOOL_BUDGET_COUNTDOWN_WINDOW = 9;
@@ -260,7 +259,6 @@ export type RunTaskLoopOptions = {
   timeoutMs?: number;
   maxTurns?: number;
   maxInvalidResponses?: number;
-  minToolCallsBeforeFinish?: number;
   runtimeProfile: RepoSearchRuntimeProfile;
   streamFinishAsAnswer?: boolean;
   thinkingEnabledOverride?: boolean;

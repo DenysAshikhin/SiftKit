@@ -32,7 +32,6 @@ async function runScenario(args: {
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
       ...MOCK_LOOP_DEFAULTS,
       runtimeProfile: args.runtimeProfile ?? AGENT_RUNTIME_PROFILE,
-      minToolCallsBeforeFinish: 0,
       maxTurns: args.maxTurns ?? 6,
       mockResponses: args.mockResponses,
       mockCommandResults: { [GREP_KEY]: GREP_OK },

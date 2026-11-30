@@ -461,7 +461,6 @@ export async function executeRepoSearchRequest(
       plannerToolDefinitions,
       allowEmptyTools: taskKind === 'chat',
       streamFinishAsAnswer: taskKind === 'chat',
-      minToolCallsBeforeFinish: (taskKind === 'chat' || isAgent || executionTaskKind === 'orchestrator') ? 0 : undefined,
       systemPromptOverride,
       historyMessages: request.history ?? (taskKind === 'chat' ? [] : undefined),
       thinkingEnabledOverride: taskKind === 'chat' ? (request.thinkingEnabled !== false) : undefined,

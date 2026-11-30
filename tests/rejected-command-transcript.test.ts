@@ -93,7 +93,6 @@ test('a rejected read writes a turn_command_result with rejected=true', async ()
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -139,7 +138,6 @@ test('a rejected oversized edit keeps its full arguments in the transcript', asy
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['edit']),
       mockResponses: [

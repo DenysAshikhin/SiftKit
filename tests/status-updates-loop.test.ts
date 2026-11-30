@@ -79,7 +79,7 @@ async function run(repoRoot: string, statusUpdates: boolean, reply: Reply): Prom
       repoRoot, model: 'mock-model', baseUrl,
       runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), systemContext: createEmptyPresetSystemContext(),
       config: mockSiftConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: baseUrl, NumCtx: 32_000 }] } } }),
-      maxTurns: 4, minToolCallsBeforeFinish: 0, progressWriter: progress, statusUpdates,
+      maxTurns: 4, progressWriter: progress, statusUpdates,
       mockCommandResults: { 'run command="npm test"': { exitCode: 0, stdout: 'ok', stderr: '', delayMs: 4_000 } },
       logger: { path: 'memory', write(event) { logged.push(JsonObjectSchema.parse(parseJsonValueText(JSON.stringify(event)))); } },
     });

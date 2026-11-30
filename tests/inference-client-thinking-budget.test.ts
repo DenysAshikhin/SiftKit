@@ -250,7 +250,6 @@ async function runBudgetedTaskLoop(
       baseUrl,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       ...(loopKind === 'chat' ? { plannerToolDefinitions: [] } : {}),
       mockCommandResults: {},
       progressWriter: new CollectingProgressWriter(),

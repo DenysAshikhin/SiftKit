@@ -47,7 +47,6 @@ test('runTaskLoop passes a mixed-quote grep regex through to rg without shell ma
       baseUrl: 'http://127.0.0.1:8097',
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         // The pattern carries both quote flavours; grep builds an rg argv directly,
         // so nothing re-quotes it on the way to the process.

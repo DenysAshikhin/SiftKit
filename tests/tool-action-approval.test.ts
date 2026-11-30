@@ -55,7 +55,6 @@ function makeLoopOptions(tempRoot: string, mockResponses: MockPlannerResponseInp
     config: mockOfflineSiftConfig(),
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
     maxTurns: 4,
-    minToolCallsBeforeFinish: 0,
     mockResponses,
     mockCommandResults: {},
     progressWriter: writer,
@@ -267,7 +266,6 @@ test('without a gate, mutating tools stay invalid actions (non-interactive uncha
       baseUrl: DEAD_BASE_URL,
       runtimeProfile: RUNTIME_PROFILE,
       maxTurns: 4,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "write", arguments: {"path":"out.txt","content":"hello"} }] },
         { content: "done" },

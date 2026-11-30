@@ -228,7 +228,6 @@ test('collector counters agree with the task result for one run', async () => {
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read', 'git']),
       mockResponses: [
@@ -303,7 +302,6 @@ test('a screened call counts as a safety reject in both the task result and the 
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [

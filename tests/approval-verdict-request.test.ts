@@ -113,7 +113,6 @@ test('a task loop refuses an approval verdict before any planner request', async
         baseUrl: DEAD_BASE_URL,
         runtimeProfile: new RepoSearchRuntimeProfile('repo-search'),
         maxTurns: 1,
-        minToolCallsBeforeFinish: 0,
         mockResponses: [],
         mockCommandResults: {},
       },

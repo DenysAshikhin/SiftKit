@@ -130,7 +130,6 @@ test('runTaskLoop reports the configured turn cap on the result', async () => {
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { content: 'done' },
         { content: '{"verdict":"pass","reason":"supported"}' },
@@ -155,7 +154,6 @@ test('runTaskLoop returns invalid native arguments on the failing call before a 
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ id: 'invalid-git', name: 'git', arguments: { operation: 'grep', path: 'src' } }] },
         { toolCalls: [{ id: 'valid-git', name: 'git', arguments: { operation: 'grep', pattern: 'planner', path: 'src' } }] },
@@ -207,7 +205,6 @@ test('runTaskLoop nudges unrecoverable responses without inventing a tool call',
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         {},
         { content: "done" },
@@ -245,7 +242,6 @@ test('runTaskLoop treats a finish with empty narration as an invalid response an
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { content: '<tool_call' },
         { content: 'done' },
@@ -342,7 +338,6 @@ test('runTaskLoop rejects a malformed native dialect call and reprompts once', {
         config: mockLoopConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: baseUrl }] } } }),
         maxTurns: 3,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         abortSignal: controller.signal,
         logger: {
           path: 'memory',
@@ -386,7 +381,6 @@ test('runTaskLoop publishes the final turn usage with the answer output tokens',
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { content: 'the final answer text' },
         { content: '{"verdict":"pass","reason":"supported"}' },
@@ -436,7 +430,6 @@ test('runTaskLoop reports streamed provider frames as writer activity without li
         model: 'mock-model',
         config: mockLoopConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: baseUrl }] } } }),
         maxTurns: 2,
-        minToolCallsBeforeFinish: 0,
         progressWriter: progress,
       },
     );
@@ -468,7 +461,6 @@ test('runTaskLoop truncates oversized rg output to the largest fitting prefix', 
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
@@ -520,7 +512,6 @@ test('runTaskLoop advances overlapping read calls to the next unread span', asyn
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -567,7 +558,6 @@ test('runTaskLoop replays effective read range after native unread expansion', a
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       // The 15k response reserve leaves a 20000-token prompt limit, enough for the
       // first read to return all 80 lines.
       totalContextTokens: 35000,
@@ -626,7 +616,6 @@ test('runTaskLoop replays only the returned read range after fitting an oversize
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['git', 'read']),
       mockResponses: [
@@ -687,7 +676,6 @@ test('runTaskLoop bounds the unread read span at the next returned range', async
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -727,7 +715,6 @@ test('runTaskLoop rejects a read whose whole range was already returned', async 
       repoRoot,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -777,7 +764,6 @@ test('runTaskLoop forces finish after repeated exhausted reads', async () => {
       repoRoot,
       maxTurns: 8,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -820,7 +806,6 @@ test('runTaskLoop truncates oversized find output with omitted file count', asyn
       repoRoot,
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 7000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['find']),
       mockResponses: [
@@ -861,7 +846,6 @@ test('runTaskLoop records line-read stats for the lines a fitted read actually r
       repoRoot,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -980,7 +964,6 @@ test('runTaskLoop fails before any provider request when the repo-agent summariz
           config: mockLoopConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: notFound.baseUrl }] } } }),
           maxTurns: 1,
           maxInvalidResponses: 1,
-          minToolCallsBeforeFinish: 0,
           totalContextTokens: 7000,
           logger: {
             path: 'memory',
@@ -1015,7 +998,6 @@ test('runTaskLoop includes planner provider reserve in dynamic output budget', a
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 1,
       maxInvalidResponses: 1,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 32000,
       mockResponses: [
         { content: "done" },
@@ -1051,7 +1033,6 @@ test('runTaskLoop compacts an overflowing repo-agent history and continues from 
       runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'),
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       // 15k response reserve leaves a 17000-token prompt budget; the 68k-character
       // history is 17000 tokens at mock mode's 4-characters-per-token estimate, so
       // turn 1 overflows and the compaction summary is the first mock response
@@ -1102,7 +1083,7 @@ test('runTaskLoop lets a compacted run read again what the summary replaced', as
   const result = await runTaskLoop({ id: 'task-reread-after-compaction', question: 'Read target file.' }, {
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, repoRoot,
     runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'),
-    maxTurns: 5, maxInvalidResponses: 2, minToolCallsBeforeFinish: 0,
+    maxTurns: 5, maxInvalidResponses: 2,
     // Turn 1 fits the 17000-token prompt budget (about 16.6k). Tool output is clipped to fit, so turn 1's
     // 2000-character narration is what pushes turn 2 over it.
     totalContextTokens: 32000,
@@ -1136,7 +1117,6 @@ test('runTaskLoop increases per-tool cap as tool-call progress grows', async () 
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 10,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
@@ -1187,7 +1167,6 @@ test('runTaskLoop fits tool output that exceeds remaining token allowance', asyn
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 10,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['git']),
       mockResponses: [
@@ -1237,7 +1216,6 @@ test('runTaskLoop subtracts accepted same-turn tool results from remaining allow
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 10,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 30000,
       mockResponses: [
         { toolCalls: [
@@ -1292,7 +1270,6 @@ test('runTaskLoop accepts first finish immediately when runtime reasoning is off
       }),
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { content: "first finish" },
       ],
@@ -1331,7 +1308,6 @@ test('runTaskLoop accepts first finish immediately when runtime reasoning is on'
       }),
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { content: "final answer" },
       ],
@@ -1394,7 +1370,6 @@ test('runTaskLoop does not emit follow-up finish events after many reasoning-off
       }),
       maxTurns: 11,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses,
       mockCommandResults,
       logger: {
@@ -1433,7 +1408,6 @@ test('runTaskLoop keeps reasoning disabled across max-turn exhaustion when runti
       // Above the post-budget strike count (the slack turns) so the run reaches
       // the turn cap instead of the invalid-response limit.
       maxInvalidResponses: POST_LIMIT_ANSWER_SLACK_TURNS + 1,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner2","path":"src"} }] },
@@ -1531,7 +1505,6 @@ test('runTaskLoop retries transient provider network failures via shared retry h
         config: mockLoopConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: baseUrl }] } } }),
         maxTurns: 6,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         mockCommandResults: {
           "git operation=\"grep\" path=\"src\" pattern=\"q1\"": { exitCode: 0, stdout: 'q1', stderr: '' },
           "git operation=\"grep\" path=\"src\" pattern=\"q2\"": { exitCode: 0, stdout: 'q2', stderr: '' },
@@ -1606,7 +1579,6 @@ test('runTaskLoop waits for planner endpoint warm-up when initial connections ar
         config: mockLoopConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: notFound.baseUrl }] } } }),
         maxTurns: 1,
         maxInvalidResponses: 1,
-        minToolCallsBeforeFinish: 0,
         logger: {
           path: 'memory',
           write(event: Record<string, JsonSerializable>) {
@@ -1667,7 +1639,6 @@ test('runTaskLoop retries planner calls when endpoint returns HTTP 503 Loading m
         config: mockLoopConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: `http://127.0.0.1:${port}` }] } } }),
         maxTurns: 1,
         maxInvalidResponses: 1,
-        minToolCallsBeforeFinish: 0,
         logger: {
           path: 'memory',
           write(event: Record<string, JsonSerializable>) {
@@ -1698,7 +1669,6 @@ test('runTaskLoop blocks exact duplicate commands with explicit error message', 
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 5,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
@@ -1731,7 +1701,6 @@ test('runTaskLoop blocks an identical typed Git call as an exact duplicate', asy
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 5,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"log","limit":5} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"log","limit":5} }] },
@@ -1775,7 +1744,6 @@ test('runTaskLoop tracks per-file overlap telemetry and isolates histories acros
       repoRoot,
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -1825,7 +1793,6 @@ test('runTaskLoop with ExpandReads disabled skips returned lines but stops at th
       config: mockLoopConfig({ ...modelPresetReasoning('off'), ExpandReads: false }),
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
@@ -1865,7 +1832,6 @@ test('runTaskLoop does not compact different commands that happen to return the 
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"alpha","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"beta","path":"src"} }] },
@@ -1920,7 +1886,6 @@ test('runTaskLoop forces finish mode after ten zero-output commands', async () =
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 12,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses,
       mockCommandResults,
       logger: {
@@ -1956,7 +1921,6 @@ test('runTaskLoop enables thinking on every tool-call turn when runtime reasonin
       }),
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"a","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"b","path":"src"} }] },
@@ -2008,7 +1972,6 @@ test('runTaskLoop disables thinking on every tool-call turn when runtime reasoni
       }),
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"a","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"b","path":"src"} }] },
@@ -2082,7 +2045,7 @@ test('mock planner strips think block from response text', async () => {
     {
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
       ...MOCK_LOOP_DEFAULTS,
-      maxTurns: 1, maxInvalidResponses: 2, minToolCallsBeforeFinish: 0,
+      maxTurns: 1, maxInvalidResponses: 2,
       mockResponses: [{ thinking: 'hidden', content: 'done' }],
       mockCommandResults: {},
       logger: { path: 'memory', write(event: Record<string, JsonSerializable>) { events.push(parseLoggedEvent(event)); } },
@@ -2101,7 +2064,6 @@ test('runTaskLoop records real planner turn per command and per-turn thinking', 
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { thinking: 'plan step a', toolCalls: [{ name: 'git', arguments: { operation: 'grep', pattern: 'a', path: 'src' } }] },
         { thinking: 'plan step b', toolCalls: [{ name: 'git', arguments: { operation: 'grep', pattern: 'b', path: 'src' } }] },
@@ -2129,7 +2091,6 @@ test('runTaskLoop keeps only latest planner thinking when per-step thinking is d
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       config: mockLoopConfig({
         Server: {
           ModelPresets: {
@@ -2170,7 +2131,6 @@ test('runTaskLoop sets turn on a duplicate-rejected command push', async () => {
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 5,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
@@ -2196,7 +2156,6 @@ test('runTaskLoop records turn thinking for an invalid-parse turn', async () => 
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 5,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { thinking: 'bad reasoning' },
         { thinking: 'final', content: 'done' },
@@ -2224,7 +2183,6 @@ test('runTaskLoop lets a read repeat after an edit invalidates the file window',
       repoRoot,
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read', 'edit']),
       mockResponses: [
@@ -2269,7 +2227,6 @@ test('runTaskLoop keeps read history across a typed read-only Git call', async (
       repoRoot,
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read', 'git']),
       mockResponses: [
@@ -2318,7 +2275,6 @@ test('runTaskLoop lets a read repeat after run invalidates every window with Exp
       config: mockLoopConfig({ ...modelPresetReasoning('off'), ExpandReads: false }),
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 20000,
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read', 'run']),
       mockResponses: [
@@ -2360,7 +2316,6 @@ test('runTaskLoop forces a repo-search answer when the prompt outgrows the conte
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 7000,
       mockResponses: [{ content: 'best effort from partial evidence' }],
       mockCommandResults: {},
@@ -2430,7 +2385,6 @@ async function runHistoryLoop(options: {
       runtimeProfile: new RepoSearchRuntimeProfile(options.taskKind),
       maxTurns: 6,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: options.totalContextTokens,
       historyMessages: blindZoneHistory(options.historyChars),
       plannerToolDefinitions: BLIND_ZONE_TOOLS,

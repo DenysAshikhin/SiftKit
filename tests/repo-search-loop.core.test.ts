@@ -149,7 +149,6 @@ test('runTaskLoop accumulates thinking tokens across turns on every token-bearin
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         {
           thinking: 'first turn reasoning '.repeat(20),
@@ -204,7 +203,6 @@ test('runTaskLoop reports prompt tokens and elapsed time on command progress eve
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { content: "done" },
@@ -244,7 +242,6 @@ test('runTaskLoop tool_result outputTokens reflects the fitted bubble output', a
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 10000,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
@@ -274,7 +271,6 @@ test('runTaskLoop logs fitted tool result truncation in the full inserted output
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       totalContextTokens: 10000,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
@@ -312,7 +308,6 @@ test('runTaskLoop replaces long repeated tool output before inserting it into co
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       // 20000 total leaves a 10000-token prompt limit after the 10000-token response
       // reserve; the per-tool cap derived from it is what truncates this output.
       totalContextTokens: 20000,
@@ -354,7 +349,6 @@ test('runTaskLoop does not replay final output as thinking progress', async () =
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 1,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { content: "Duplicated answer body" },
         { content: '{"verdict":"pass","reason":"supported"}' },
@@ -435,7 +429,6 @@ test('runTaskLoop reuses preflight prompt token count for tool progress and allo
         }),
         totalContextTokens: 128000,
         maxTurns: 2,
-        minToolCallsBeforeFinish: 0,
         mockCommandResults: {
           "git operation=\"status\"": { exitCode: 0, stdout: ' M src/repo-search/engine.ts', stderr: '' },
         },
@@ -474,7 +467,6 @@ test('runTaskLoop executes find and read natively', async () => {
         repoRoot,
         maxTurns: 3,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         mockResponses: [
           { toolCalls: [{ name: "find", arguments: {"pattern":"*.ts","path":"src"} }] },
           { toolCalls: [{ name: "read", arguments: {"path":"src/sample.ts","offset":2,"limit":2} }] },
@@ -525,7 +517,6 @@ test('runTaskLoop executes ls at repository root natively', async () => {
         repoRoot,
         maxTurns: 2,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         mockResponses: [
           { toolCalls: [{ name: "ls", arguments: {"path":"."} }] },
           { content: "done" },
@@ -574,7 +565,6 @@ test('runTaskLoop executes find with a runner-* glob natively', async () => {
         repoRoot,
         maxTurns: 2,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         mockResponses: [
           { toolCalls: [{ name: "find", arguments: {"pattern":"runner-*","path":"logs"} }] },
           { content: "done" },
@@ -631,7 +621,6 @@ test('runTaskLoop logs provider request error details and surfaces enriched netw
           timeoutMs: 500,
           maxTurns: 1,
           maxInvalidResponses: 1,
-          minToolCallsBeforeFinish: 0,
           logger: {
             path: 'memory',
             write(event) {
@@ -671,7 +660,6 @@ test('runTaskLoop counts non-zero command exits as command failures without fail
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { content: "done" },
@@ -708,7 +696,6 @@ test('runTaskLoop counts exit code 1 from non-search commands as a command failu
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"log"} }] },
         { content: "failed" },
@@ -735,7 +722,6 @@ test('runTaskLoop stops on finish action', async () => {
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 10,
       maxInvalidResponses: 3,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { content: "find_text read_lines json_filter" },
         { content: '{"verdict":"pass","reason":"supported"}' },
@@ -760,7 +746,6 @@ test('runTaskLoop executes tool batches sequentially and counts each tool call t
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 2,
       mockResponses: [
         { toolCalls: [
           { name: 'git', arguments: { operation: 'grep', pattern: 'planner prompt', path: 'src' } },
@@ -791,7 +776,7 @@ test('runTaskLoop executes tool batches sequentially and counts each tool call t
   assert.equal(result.commands[1].command.startsWith("git operation=\"grep\" path=\"src\" pattern=\"prompt budget\""), true);
 });
 
-test('runTaskLoop accepts corroborated finish before minimum tool-call depth', async () => {
+test('runTaskLoop accepts a corroborated finish after two tool calls without rejecting it', async () => {
   const events: JsonObject[] = [];
   const result = await runTaskLoop(
     {
@@ -803,7 +788,6 @@ test('runTaskLoop accepts corroborated finish before minimum tool-call depth', a
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 4,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 2,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"show","ref":"HEAD","path":"src/summary.ts"} }] },
@@ -912,7 +896,6 @@ test('runTaskLoop prompt omits visible tool-call budget counters', async () => {
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"summary","path":"src"} }] },
@@ -960,7 +943,6 @@ test('runTaskLoop records line-read stats for read windows', async () => {
         repoRoot,
         maxTurns: 2,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         mockResponses: [
           { toolCalls: [{ name: "read", arguments: {"path":"summary.ts","offset":41,"limit":6} }] },
           { content: "done" },
@@ -1066,7 +1048,6 @@ test('runTaskLoop sends append-only chat requests without removed slot or cache 
         }),
         maxTurns: 2,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         mockCommandResults: {
           "git operation=\"grep\" path=\"src\" pattern=\"planner\"": { exitCode: 0, stdout: 'planner hit', stderr: '' },
         },
@@ -1189,7 +1170,6 @@ test('runTaskLoop keeps one duplicate warning tool turn and forces finish on the
         }),
         maxTurns: 6,
         maxInvalidResponses: 2,
-        minToolCallsBeforeFinish: 0,
         mockCommandResults: {
           [OVERSIZED_DUPLICATE_COMMAND]: { exitCode: 0, stdout: 'src\\planner.ts:10: planner hit', stderr: '' },
         },
@@ -1308,7 +1288,6 @@ test('155k planner generation uses the current prompt position without the remov
         config,
         totalContextTokens,
         maxTurns: 1,
-        minToolCallsBeforeFinish: 0,
         logger: {
           path: 'test',
           write(event) {
@@ -1391,7 +1370,6 @@ test('runTaskLoop uses dynamic max_tokens for terminal synthesis requests', asyn
         totalContextTokens,
         maxTurns: 1,
         maxInvalidResponses: 1,
-        minToolCallsBeforeFinish: 0,
         logger: {
           path: 'test',
           write(event) {
@@ -1495,7 +1473,6 @@ async function runAnswerSchemaTask(input: {
         }),
         maxTurns: 1,
         maxInvalidResponses: 1,
-        minToolCallsBeforeFinish: 0,
         answerSchema: input.answerSchema,
         logger: { path: 'test', write(event) { events.push(JsonObjectSchema.parse(event)); } },
       },
@@ -1591,7 +1568,6 @@ test('runTaskLoop assigns a unique toolCallId pairing tool_start with tool_resul
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       mockResponses: [
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"planner","path":"src"} }] },
         { toolCalls: [{ name: "git", arguments: {"operation":"grep","pattern":"prompt","path":"src"} }] },
@@ -1627,7 +1603,6 @@ test('runTaskLoop counts a multi-call batch as one tool-budget turn and leaves a
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 2,
       maxInvalidResponses: 2,
-      minToolCallsBeforeFinish: 0,
       logger,
       mockResponses: [
         {
@@ -1669,7 +1644,6 @@ test('runTaskLoop does not hand back tool turns for turns that spent no tool bat
       ...MOCK_LOOP_DEFAULTS,
       maxTurns: 3,
       maxInvalidResponses: 5,
-      minToolCallsBeforeFinish: 2,
       mockResponses: [
         { toolCalls: [{ name: 'git', arguments: { operation: 'grep', pattern: 'alpha', path: 'src' } }] },
         // Turn 2 is spent on a finish rejected for too few tool calls: it executes no tool

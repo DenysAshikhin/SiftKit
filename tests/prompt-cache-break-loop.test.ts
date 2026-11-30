@@ -32,7 +32,6 @@ async function runWithPrefills(id: string, prefills: readonly (number | null)[])
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
     ...createMockLoopDefaults('siftkit-cache-break-'),
     runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'),
-    minToolCallsBeforeFinish: 0,
     maxTurns: 8,
     mockResponses: [...PATTERNS.map((pattern, index) => grepCall(pattern, prefills[index] ?? null)), { content: 'complete answer' }, VERDICT],
     mockCommandResults: Object.fromEntries(PATTERNS.map((pattern) => [grepKey(pattern), { exitCode: 0, stdout: `src/a.ts:1:${pattern}`, stderr: '' }])),
