@@ -1,3 +1,5 @@
+import { TextBlockTokens, type ToolOutputTokenCounter } from './text-block-tokens.ts';
+
 export type ToolOutputTruncationUnit = 'lines' | 'files' | 'results' | 'characters';
 
 // Which end of the output survives truncation. 'head' keeps the first segments
@@ -26,10 +28,6 @@ export type ToolOutputFitInput = {
   continueArgument: ToolOutputContinueArgument | null;
 };
 
-export type ToolOutputTokenCounter = {
-  countToolOutputTokens(text: string): Promise<number>;
-};
-
 export class ToolOutputFitter {
   private readonly tokenCounter: ToolOutputTokenCounter;
 
@@ -43,39 +41,31 @@ export class ToolOutputFitter {
     const totalCount = segments.length;
     if (totalCount === 0) {
       return {
-        visibleText: String(input.headerText || '').trim(),
+        visibleText: headerOf(input),
         returnedLineCount: 0,
         truncatedLineCount: 0,
         truncationReason: null,
       };
     }
 
-    const fullText = this.buildCandidate(input, totalCount);
-    if (await this.tokenCounter.countToolOutputTokens(fullText) <= maxTokens) {
+    const pieces = segments.map((segment, index) => (index < totalCount - 1 ? segment + input.separator : segment));
+    const blockTokens = await TextBlockTokens.build(this.tokenCounter, pieces);
+    const headerText = headerOf(input);
+    const headerTokens = headerText ? await this.tokenCounter.countToolOutputTokens(headerText + input.separator) : 0;
+    if (headerTokens + blockTokens.totalTokens <= maxTokens) {
       return {
-        visibleText: fullText,
+        visibleText: this.buildCandidate(input, totalCount),
         returnedLineCount: totalCount,
         truncatedLineCount: 0,
         truncationReason: null,
       };
     }
 
-    const truncationTargetTokens = Math.max(1, Math.floor(maxTokens * 0.5));
-    let low = 0;
-    let high = totalCount;
-    let bestCount = 0;
-    while (low <= high) {
-      const mid = Math.floor((low + high) / 2);
-      const candidate = this.buildCandidate(input, mid);
-      const tokenCount = await this.tokenCounter.countToolOutputTokens(candidate);
-      if (tokenCount <= truncationTargetTokens) {
-        bestCount = mid;
-        low = mid + 1;
-      } else {
-        high = mid - 1;
-      }
-    }
-
+    const keepTail = input.keep === 'tail';
+    // The longest notice bounds every cut: all kept for a head cut (largest continue line), none kept for a tail cut.
+    const noticeTokens = await this.tokenCounter.countToolOutputTokens(describeCut(input, keepTail ? [] : input.segments, keepTail) + input.separator);
+    const budget = Math.max(0, Math.max(1, Math.floor(maxTokens * 0.5)) - headerTokens - noticeTokens);
+    const bestCount = keepTail ? await blockTokens.fitTail(budget) : await blockTokens.fitHead(budget);
     const visibleText = this.buildCandidate(input, bestCount);
     return {
       visibleText,
@@ -87,7 +77,7 @@ export class ToolOutputFitter {
 
   private buildCandidate(input: ToolOutputFitInput, segmentCount: number): string {
     const parts: string[] = [];
-    const headerText = String(input.headerText || '').trim();
+    const headerText = headerOf(input);
     if (headerText) {
       parts.push(headerText);
     }
@@ -112,6 +102,10 @@ export class ToolOutputFitter {
     }
     return parts.join(input.separator).trim();
   }
+}
+
+function headerOf(input: ToolOutputFitInput): string {
+  return (input.headerText ?? '').trim();
 }
 
 /** What a cut output still shows; a numbered read also names the argument value that continues it. */

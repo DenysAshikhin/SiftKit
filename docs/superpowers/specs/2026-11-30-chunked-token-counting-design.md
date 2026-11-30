@@ -45,14 +45,15 @@ A text is given as **pieces that join with no separator**, each ending in a newl
 
 ```ts
 export const TEXT_BLOCK_CHARS = 16_000;
+export type ToolOutputTokenCounter = { countToolOutputTokens(text: string): Promise<number> };
 export class TextBlockTokens {
   /** Counts every block once. */
   static async build(counter: ToolOutputTokenCounter, pieces: readonly string[]): Promise<TextBlockTokens>;
   get totalTokens(): number;
   /** Most leading pieces whose text fits `maxTokens`; counts only the one partial block at the cut. */
-  fitHead(maxTokens: number): Promise<{ count: number; tokens: number }>;
+  fitHead(maxTokens: number): Promise<number>;
   /** Most trailing pieces whose text fits `maxTokens`; counts only the one partial block at the cut. */
-  fitTail(maxTokens: number): Promise<{ count: number; tokens: number }>;
+  fitTail(maxTokens: number): Promise<number>;
 }
 ```
 
@@ -68,7 +69,7 @@ Every block boundary falls right after a newline, and the tokenizer starts a new
 
 `fitSegments`:
 1. Turns the segments into pieces: `segment + separator` for every segment but the last. It builds `TextBlockTokens` once.
-2. Counts once each: the header with its separator, and the cut notice built as if every segment were kept. That notice has the most digits, so its count is an upper bound for every real cut.
+2. Counts once each: the header with its separator, and the longest cut notice: every segment kept for a head cut, none kept for a tail cut. Its count is an upper bound for every real cut.
 3. The "fits whole" check is `header + totalTokens ≤ maxTokens`, with no whole-candidate count.
 4. On a cut, the budget is `max(1, floor(maxTokens * 0.5)) − header − notice − separator`, followed by `fitHead(budget)` for `keep: 'head'` or `fitTail(budget)` for `keep: 'tail'`.
 

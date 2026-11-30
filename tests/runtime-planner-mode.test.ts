@@ -1116,7 +1116,7 @@ test('planner fits oversized read_lines output and reports omitted lines', async
         if (/Planner mode:/u.test(content)) {
           return 1000;
         }
-        if (/read_lines startLine=/u.test(content)) {
+        if (/read_lines startLine=|^\d+: line \d+/mu.test(content)) {
           return oversizedToolResultTokens(String(content));
         }
         return 1000;
@@ -1219,7 +1219,7 @@ test('planner advances repeated read_lines calls from fitted returned lines only
         if (/Planner mode:/u.test(content)) {
           return 1000;
         }
-        if (/read_lines startLine=/u.test(content)) {
+        if (/read_lines startLine=|^\d+: line \d+/mu.test(content)) {
           return oversizedToolResultTokens(String(content));
         }
         return 1000;
@@ -1317,7 +1317,7 @@ test('planner fits oversized find_text output and reports omitted results', asyn
         if (/Planner mode:/u.test(content)) {
           return 1000;
         }
-        if (/find_text mode=/u.test(content)) {
+        if (/find_text mode=|needle/u.test(content)) {
           return oversizedToolResultTokens(String(content));
         }
         return 1000;

@@ -102,7 +102,7 @@ Command: `node ./src/test-runner/run-tests.ts tests/engine-transcript-compactor.
 
 ### Task 3: Block token counts for `ToolOutputFitter`
 
-- [ ] Done
+- [x] Done (drift review: counter type lives in text-block-tokens.ts, fits return the piece count, tail cuts count the longest notice)
 
 **Goal:** A new `TextBlockTokens` counts a long text in ≤16k-char blocks once each. `ToolOutputFitter.fitSegments` uses it, so a cut costs one pass over the output plus the one boundary block, instead of about log₂(segments) whole-output counts.
 
@@ -115,26 +115,26 @@ Command: `node ./src/test-runner/run-tests.ts tests/engine-transcript-compactor.
 - Public shape:
   ```ts
   export const TEXT_BLOCK_CHARS = 16_000;
+  export type ToolOutputTokenCounter = { countToolOutputTokens(text: string): Promise<number> };
   export class TextBlockTokens {
     static async build(counter: ToolOutputTokenCounter, pieces: readonly string[]): Promise<TextBlockTokens>;
     get totalTokens(): number;
-    fitHead(maxTokens: number): Promise<{ count: number; tokens: number }>;
-    fitTail(maxTokens: number): Promise<{ count: number; tokens: number }>;
+    fitHead(maxTokens: number): Promise<number>;
+    fitTail(maxTokens: number): Promise<number>;
   }
   ```
 - Blocks: consecutive pieces up to `TEXT_BLOCK_CHARS`, cut only at piece boundaries. A longer piece is its own block.
 - `fitHead`/`fitTail`:
   - take whole blocks while the running total fits;
   - binary-search the piece count inside the next block, counting only that partial block's text each step;
-  - `tokens` is the sum of counts for the returned pieces.
 - `fitSegments`:
   - pieces = `segment + separator` for all but the last segment;
   - count `header + separator` once (0 when there is no header);
-  - count once the notice from `describeCut(input, input.segments, keepTail)` plus the separator;
+  - count once the longest notice plus the separator: `describeCut(input, input.segments, false)` for a head cut, `describeCut(input, [], true)` for a tail cut;
   - fits whole when `header + totalTokens ≤ maxTokens`;
   - otherwise `budget = max(0, max(1, floor(maxTokens * 0.5)) − header − notice)`, then `fitHead(budget)` / `fitTail(budget)` for the kept count;
   - `buildCandidate` stays as the only text builder.
-- `ToolOutputTokenCounter` is unchanged. Both callers (`src/repo-search/engine/tool-result-budgeter.ts:94`, `src/summary/planner/mode.ts:1213`) are unchanged.
+- `ToolOutputTokenCounter` moves to `src/text-block-tokens.ts` (no re-export). Both callers (`src/repo-search/engine/tool-result-budgeter.ts:94`, `src/summary/planner/mode.ts:1213`) match it structurally and are unchanged.
 
 **Failing tests:**
 - `tests/text-block-tokens.test.ts`, with a recording counter (1 token per char, plus a variant at 1 token per 4 chars rounded up per call):

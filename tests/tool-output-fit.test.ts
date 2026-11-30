@@ -9,6 +9,41 @@ class CharsTokenCounter {
   }
 }
 
+class RecordingCharsTokenCounter {
+  countedChars = 0;
+
+  async countToolOutputTokens(text: string): Promise<number> {
+    this.countedChars += text.length;
+    return text.length;
+  }
+}
+
+test('a cut tokenizes about one pass over the output, not one per search step', async () => {
+  const counter = new RecordingCharsTokenCounter();
+  const segments = Array.from({ length: 2_000 }, (_value, index) => `${String(index).padStart(4, '0')}${'y'.repeat(36)}`);
+  const fullText = segments.join('\n');
+
+  const result = await new ToolOutputFitter(counter).fitSegments({
+    segments, separator: '\n', maxTokens: 10_000, unit: 'lines', keep: 'head', continueArgument: null,
+  });
+
+  assert.equal(result.truncationReason, 'per-tool context limit');
+  assert.ok(result.visibleText.length <= 5_000, `visibleText length ${String(result.visibleText.length)} must fit the 50% target`);
+  assert.ok(result.visibleText.length > 4_800, `visibleText length ${String(result.visibleText.length)} must use the 50% target`);
+  assert.ok(counter.countedChars < 2 * fullText.length, `tokenized ${String(counter.countedChars)} chars for a ${String(fullText.length)}-char output`);
+});
+
+test('a tail cut stays within the 50% target with its longest notice', async () => {
+  const segments = Array.from({ length: 200 }, () => 'x');
+
+  const result = await new ToolOutputFitter(new CharsTokenCounter()).fitSegments({
+    segments, separator: '\n', maxTokens: 300, unit: 'lines', keep: 'tail', continueArgument: null,
+  });
+
+  assert.equal(result.truncationReason, 'per-tool context limit');
+  assert.ok(result.visibleText.length <= 150, `visibleText length ${String(result.visibleText.length)} must be <= 50% of maxTokens (150)`);
+});
+
 test('ToolOutputFitter returns full text when it already fits under maxTokens', async () => {
   const fitter = new ToolOutputFitter(new CharsTokenCounter());
   const segments = ['aaa', 'bbb', 'ccc'];
