@@ -837,27 +837,13 @@ export async function requestStatusUpdate(options: {
   });
 }
 
-/**
- * Whether a serialized prompt extends the executing request's serialized prefix: every message
- * it sends must equal the executing message at the same index. An empty history extends every
- * prefix, and a shorter history is one too.
- */
-function sharesSerializedExecutingPrefix(
-  executingMessageJson: readonly string[],
-  serializedMessageJson: readonly string[],
-): boolean {
+/** The first index where the two serialized prompts differ, or null when one extends the other (an empty one extends every prefix). */
+function firstDivergentMessage(executingMessageJson: readonly string[], serializedMessageJson: readonly string[]): number | null {
   const sharedMessageCount = Math.min(executingMessageJson.length, serializedMessageJson.length);
-  if (sharedMessageCount === 0
-    && executingMessageJson.length > 0
-    && serializedMessageJson.length > 0) {
-    return false;
-  }
   for (let index = 0; index < sharedMessageCount; index += 1) {
-    if (executingMessageJson[index] !== serializedMessageJson[index]) {
-      return false;
-    }
+    if (executingMessageJson[index] !== serializedMessageJson[index]) return index;
   }
-  return true;
+  return null;
 }
 
 /** Whether a compaction's serialized history extends the executing request's prefix, so it may claim that cache origin instead of starting a new epoch. */
@@ -865,10 +851,7 @@ export function compactionHistorySharesExecutingPrefix(
   executing: ExecutingPlannerRequest,
   serializedHistory: readonly InferenceChatMessage[],
 ): boolean {
-  return sharesSerializedExecutingPrefix(
-    executing.serializedMessageJson,
-    serializedHistory.map((message) => JSON.stringify(message)),
-  );
+  return firstDivergentMessage(executing.serializedMessageJson, serializedHistory.map((message) => JSON.stringify(message))) === null;
 }
 
 function deriveCompactionBranch(
@@ -876,19 +859,9 @@ function deriveCompactionBranch(
   serializedHistory: readonly InferenceChatMessage[],
 ): ExecutingPlannerRequest {
   const serializedMessageJson = serializedHistory.map((message) => JSON.stringify(message));
-  if (!sharesSerializedExecutingPrefix(executing.serializedMessageJson, serializedMessageJson)) {
-    const sharedMessageCount = Math.min(
-      executing.serializedMessageJson.length,
-      serializedMessageJson.length,
-    );
-    if (sharedMessageCount === 0) {
-      throw new Error('context_compaction prompt-cache branch violated: no shared messages');
-    }
-    for (let index = 0; index < sharedMessageCount; index += 1) {
-      if (executing.serializedMessageJson[index] !== serializedMessageJson[index]) {
-        throw new Error(`context_compaction prompt-cache branch violated: message ${index} diverged`);
-      }
-    }
+  const divergent = firstDivergentMessage(executing.serializedMessageJson, serializedMessageJson);
+  if (divergent !== null) {
+    throw new Error(`context_compaction prompt-cache branch violated: message ${divergent} diverged`);
   }
   return {
     ...executing,
