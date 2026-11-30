@@ -118,6 +118,17 @@ Echo separators between reads are a common agent pattern. The new test only cove
 
 ## 5. Wire-gap reservation (the margin is now sized to the request)
 
+**Status: cushion removed (A), the gap explained (C), and the root cause not yet fixed.** The margin is back to a flat `COMPACTION_WINDOW_MARGIN_TOKENS = 1_024`. Measuring run e4dee97b showed where the gap comes from:
+- **Steady gap.** SiftKit counts a hand-made ChatML render (`renderWirePrompt`), but the engine applies the model's Jinja chat template. That template adds:
+  - a reasoning-effort line and a tool-use preamble with the format rules and the `<IMPORTANT>` reminder;
+  - spaced `tojson` tool schemas;
+  - a `<think></think>` wrapper on every assistant turn;
+  - XML tool calls and `<tool_response>` wrappers.
+
+  Measured: about 690 tokens plus about 3.5 per message. That's 1,109 at 117 messages, already more than the 1,024 margin.
+- **The "~7.5k" at turn 52 isn't a counting error.** The summary hit the thinking budget, so `continueAfterThinkingBudget` re-sent the prompt with the spent thinking as `response_prefix`. The reported cached and evaluated tokens belong to that second request, and the evaluated part is mostly the re-sent thinking.
+- **What tipped turn 93 over by one page:** the template gap, the 256-token page rounding and the budget-message wrapper. Both attempts were rejected about 30 seconds in, which is when the continuation request was sent.
+
 **Where:** `src/repo-search/engine/turn-budget.ts:778-789` (`compactionWireGapReservationTokens`), used at `transcript-compactor.ts:656-658` and `:698-700`
 
 **Purpose:** reserve room for the engine's higher count of the summary request (up to about 5.8% measured) instead of a flat 1,024.

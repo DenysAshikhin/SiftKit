@@ -19,7 +19,7 @@ import { toError } from '../../lib/errors.ts';
 import { ProviderContextLengthError } from '../../llm-protocol/stream-errors.ts';
 import {
   COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS,
-  compactionWireGapReservationTokens,
+  COMPACTION_WINDOW_MARGIN_TOKENS,
   splitCompactionGenerationTokens,
 } from './turn-budget.ts';
 
@@ -245,11 +245,7 @@ export class TranscriptCompactor implements TranscriptCompaction {
     };
   }
 
-  /**
-   * The summary generation gets what the window leaves after its prompt and the wire-gap
-   * reservation for that prompt, up to the run's response reserve. Two thirds cap thinking;
-   * the remaining third is the floor under the summary output, not its cap.
-   */
+  /** The window left after the prompt and page margin, up to the reserve: two thirds cap thinking, a third floors output. */
   private async fitSummaryGeneration(
     input: { cacheOrigin: CompactionCacheOrigin },
     summaryRequestMessages: ChatMessage[],
@@ -265,9 +261,7 @@ export class TranscriptCompactor implements TranscriptCompaction {
       }),
     });
     const promptTokenCount = measurement.promptTokenCount;
-    const remainingTokens = this.options.totalContextTokens
-      - promptTokenCount
-      - compactionWireGapReservationTokens(promptTokenCount);
+    const remainingTokens = this.options.totalContextTokens - promptTokenCount - COMPACTION_WINDOW_MARGIN_TOKENS;
     const requestedTokens = splitCompactionGenerationTokens(generationTokenCeiling);
     const outputTokens = Math.min(requestedTokens.outputTokens, Math.max(remainingTokens, 0));
     const reasoningTokens = Math.min(

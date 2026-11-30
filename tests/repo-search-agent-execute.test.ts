@@ -149,8 +149,7 @@ test('compaction clears the invalid-response streak, so the first slip after it 
 test('repo-agent attempts compaction and fails when its summarization prompt is oversized', async () => {
   const dir = createManagedTempDir('siftkit-agent-overflow-');
   try {
-    // 1,500 is below the smallest wire-gap reservation plus the summary minimum, so even the
-    // bare summary request cannot fit; a larger window now compacts this oversized prompt.
+    // 1,500 is below the page margin plus the summary minimum, so even the bare summary request cannot fit.
     await assert.rejects(
       executeRepoSearchRequest({
       presetId: 'repo-search',

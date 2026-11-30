@@ -11,7 +11,7 @@ import {
 } from '../src/repo-search/engine/transcript-compactor.ts';
 import { TaskResultSchema } from '../src/repo-search/engine/task-loop-support.ts';
 import { TokenUsageTracker } from '../src/repo-search/engine/token-usage.ts';
-import { COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, compactionWireGapReservationTokens, TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
+import { COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, COMPACTION_WINDOW_MARGIN_TOKENS, TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
 import type { JsonSerializable } from '../src/lib/json-types.ts';
 import type { JsonLogger } from '../src/repo-search/types.ts';
 import { parseJsonValueText } from '../src/lib/json.ts';
@@ -328,8 +328,7 @@ test('the summary budget excludes the retained triggering turn', async () => {
     trigger,
   ];
 
-  // 12,000 tokens leave the small summary prompt room under the wire-gap reservation; the
-  // retained trigger is 10,000 tokens, which would force a trim if it leaked into the fit.
+  // The retained 10,000-token trigger would overfill the 12,000-token window if it leaked into the summary fit.
 
   const outcome = await makeCompactor([{ content: 'SUMMARY' }], 12_000, { path: 'memory', write: (event) => { logged.push(event); } }).compact({
     taskId: 'chat-1',
@@ -363,7 +362,7 @@ test('compact fails loudly when the system prompt alone cannot leave the summary
     /planner_compaction_prompt_overflow prompt_tokens=\d+/u,
   );
   // 1,500 - 1,280 - 512 is negative: no prompt of any size can leave the summary minimum.
-  assert.equal(totalContextTokens - compactionWireGapReservationTokens(0) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS < 0, true);
+  assert.equal(totalContextTokens - COMPACTION_WINDOW_MARGIN_TOKENS - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS < 0, true);
   const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
   assert.equal(trim.elidedToolOutputCount, 1);
   const overflow = OverflowFailEventSchema.parse(
@@ -423,14 +422,14 @@ test('a near-window summary request keeps the earlier summary, the task and ever
   const logged: Array<Record<string, JsonSerializable>> = [];
   const { compactor, capturedRequests, server } = await startCapturingCompactor(32_000, logged);
   try {
-    // 4 characters per token: about 29k tokens leave less than the wire-gap reservation of the 32k window.
+    // 4 characters per token: about 31k tokens leave less than the page margin plus the summary minimum of the 32k window.
     const recentOutput = 'B'.repeat(4_000 * 4);
     const messages: ChatMessage[] = [
       { role: 'system', content: 'SYSTEM PROMPT' },
       { role: 'assistant', content: `${COMPACTION_SUMMARY_MARKER}\nEARLIER SUMMARY` },
       { role: 'user', content: 'TASK: add notes.txt' },
       { role: 'assistant', content: 'DECISION ONE', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{"path":"a.ts"}' } }] },
-      { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(25_000 * 4) },
+      { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(27_000 * 4) },
       { role: 'assistant', content: 'DECISION TWO', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'read', arguments: '{"path":"b.ts"}' } }] },
       { role: 'tool', tool_call_id: 'c2', content: recentOutput },
       { role: 'user', content: 'Need one corroborating read before finishing.' },
@@ -457,46 +456,9 @@ test('a near-window summary request keeps the earlier summary, the task and ever
     assert.equal(trim.turn, 93);
     assert.equal(trim.elidedToolOutputCount, 1);
     assert.equal(trim.beforePromptTokenCount > trim.afterPromptTokenCount, true);
-    assert.equal(trim.afterPromptTokenCount <= 32_000 - compactionWireGapReservationTokens(trim.afterPromptTokenCount) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
+    assert.equal(trim.afterPromptTokenCount <= 32_000 - COMPACTION_WINDOW_MARGIN_TOKENS - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
     assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
     assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
-  } finally {
-    await closeServer(server);
-  }
-});
-
-// Run e4dee97b: a ~165,900 local count in a 170,240 window ran +8,805 over on the wire; the oldest output is shrunk first.
-test('a near-window 170k summary request shrinks its oldest tool output before the doomed send', async () => {
-  const logged: Array<Record<string, JsonSerializable>> = [];
-  const totalContextTokens = 170_240;
-  const { compactor, capturedRequests, server } = await startCapturingCompactor(totalContextTokens, logged);
-  try {
-    const recentOutput = 'B'.repeat(5_000 * 4);
-    const messages: ChatMessage[] = [
-      { role: 'system', content: 'SYSTEM PROMPT' },
-      { role: 'user', content: 'TASK: fix the build' },
-      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] },
-      { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(160_000 * 4) },
-      { role: 'assistant', content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'read', arguments: '{}' } }] },
-      { role: 'tool', tool_call_id: 'c2', content: recentOutput },
-      { role: 'user', content: 'latest user intent' },
-    ];
-
-    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
-
-    assert.equal(outcome.summaryText, 'SUMMARY BODY');
-    const captured = capturedRequests[0];
-    assert.ok(captured);
-    assert.equal(captured.messages[1]?.content, 'TASK: fix the build');
-    assert.match(captured.messages[3]?.content ?? '', ELIDED_TOOL_OUTPUT);
-    assert.equal(captured.messages[5]?.content, recentOutput);
-
-    const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
-    assert.equal(trim.elidedToolOutputCount, 1);
-    // The full request was a 170k-class local count, doomed by the measured +8,805 inflation.
-    assert.equal(trim.beforePromptTokenCount + 8_805 > totalContextTokens, true);
-    assert.equal(trim.afterPromptTokenCount <= totalContextTokens - compactionWireGapReservationTokens(trim.afterPromptTokenCount) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
-    assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
   } finally {
     await closeServer(server);
   }
@@ -633,9 +595,7 @@ for (const totalContextTokens of [150_000, 32_000]) {
   });
 }
 
-// The crash-recovery shape: a small-context run (10,000-token window, a few hundred tokens of
-// history) used to die with planner_compaction_prompt_overflow because the flat 9,984
-// reservation ate the whole window; the reservation must scale with the request it protects.
+// A small window with a few hundred tokens of history still leaves the summary its minimum output.
 test('a small-window compaction reaches the summarizer with the minimum output budget', async () => {
   const totalContextTokens = 10_000;
   const logged: Array<Record<string, JsonSerializable>> = [];
@@ -653,9 +613,7 @@ test('a small-window compaction reaches the summarizer with the minimum output b
   assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
 });
 
-// A 9,000-token window used to be smaller than the flat 9,984 wire-gap reservation plus the
-// summary minimum, so the run died at the one call that should save it; with the reservation
-// scaled to the request the same prompt-limit transcript now compacts.
+// The ordinary compaction trigger on a small window: a transcript at the prompt limit must compact.
 test('a small window compacts a prompt-limit transcript instead of failing', async () => {
   const totalContextTokens = 9_000;
   const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 });
@@ -673,20 +631,6 @@ test('a small window compacts a prompt-limit transcript instead of failing', asy
   assert.equal(outcome.summaryOutputTokenBudget >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
 });
 
-// The reservation must scale with the request it protects: the measured wire inflation is a
-// share of the prompt (8,805 over 152,593 = 5.77%), so a 10k-class request reserves a small
-// fraction of what a 165k-class one does, and the 1,280 base is the page margin plus slack.
-test('the wire-gap reservation scales with the request size', () => {
-  assert.equal(compactionWireGapReservationTokens(152_593), 10_496);
-  assert.equal(compactionWireGapReservationTokens(165_871), 11_264);
-  assert.equal(compactionWireGapReservationTokens(10), 1_280);
-  assert.equal(compactionWireGapReservationTokens(0), 1_280);
-  const smallRequest = compactionWireGapReservationTokens(707);
-  const largeRequest = compactionWireGapReservationTokens(165_871);
-  assert.equal(smallRequest < largeRequest, true);
-  assert.equal(smallRequest * 4 <= largeRequest, true);
-});
-
 // Between the prompt limit and the physical window the generation budget is whatever the
 // window actually leaves: below the reserve ceiling, above the summary minimum.
 test('a transcript near the physical window clamps the generation budget below the reserve', async () => {
@@ -694,8 +638,7 @@ test('a transcript near the physical window clamps the generation budget below t
   const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 });
   const logged: Array<Record<string, JsonSerializable>> = [];
   const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens, { path: 'memory', write: (event) => { logged.push(event); } });
-  // 4 characters per token: leaves roughly 12,000 tokens of the 32,000-token window, above
-  // the wire-gap reservation and the summary minimum.
+  // 4 characters per token: leaves roughly 12,000 tokens of the 32,000-token window, above the margin and the minimum.
   const transcriptTokens = totalContextTokens - 12_000;
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
@@ -792,8 +735,6 @@ test('a retention boundary inside a tool batch fails instead of orphaning its an
 const THINKING_FLAGS = { thinkingEnabled: true, reasoningContentEnabled: true, preserveThinking: true };
 
 // Real case (run e85529c8): one 20k-thinking turn left 4.3k of the window, and the summary could not fit.
-// The content is sized so the kept-reasoning fit overflows the wire-gap reservation while the
-// stripped request still leaves the full generation split.
 test('a history whose kept reasoning overfills the window is summarized without its reasoning', async () => {
   const logged: Array<Record<string, JsonSerializable>> = [];
   const config = mockOfflineSiftConfig();
@@ -888,11 +829,10 @@ test('a diverging planner-origin summary history compacts from a new epoch', asy
   assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
 });
 
-test('the summary budget leaves the wire-gap reservation below the physical window', async () => {
+test('the summary budget leaves the page margin below the physical window', async () => {
   const totalContextTokens = 32_000;
   const compactor = makeCompactor([{ content: 'SUMMARY BODY' }], totalContextTokens);
-  // 4 characters per token: the 20,000-token transcript leaves 12,000 of the window before the
-  // request's own wire-gap reservation.
+  // 4 characters per token: the 20,000-token transcript leaves 12,000 of the window before the margin.
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
     { role: 'assistant', content: 'H'.repeat((totalContextTokens - 12_000) * 4) },
@@ -901,8 +841,7 @@ test('the summary budget leaves the wire-gap reservation below the physical wind
 
   const outcome = await compactor.compact({ taskId: 't1', turn: 9, messages, mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH });
 
-  // The prompt is at least 20,000 tokens, and the reservation grows with the request.
-  assert.equal(outcome.summaryGenerationTokenBudget <= 12_000 - compactionWireGapReservationTokens(20_000), true);
+  assert.equal(outcome.summaryGenerationTokenBudget <= 12_000 - COMPACTION_WINDOW_MARGIN_TOKENS, true);
 });
 
 test('a summary request rejected as too long is not resent', async () => {

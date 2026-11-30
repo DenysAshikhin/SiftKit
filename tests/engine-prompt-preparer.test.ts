@@ -107,7 +107,7 @@ function withKind(prepared: PreparedTurnBudget, kind: PreparedTurnBudget['kind']
 }
 
 // Sized to overflow a 32,000-token window: the 17,657-token preflight exceeds the 17,000 prompt
-// limit, while the summary request still fits under the wire-gap reservation.
+// limit, while the summary request still fits inside the window.
 function makeCompactableTranscript(): TranscriptManager {
   return new TranscriptManager({
     systemPromptContent: 'SYSTEM',
@@ -180,7 +180,7 @@ test('prepareTurn compacts an overflowing transcript to system, summary, and an 
   assert.equal(Number(applied.summaryTokenCount) > 0, true);
   assert.equal(applied.summaryOutputTokenBudget, 5_000);
   // The window leaves the full 5,000-token output share and the rest for thinking, below the 15,000 reserve.
-  assert.equal(Number(applied.summaryReasoningTokenBudget), 6_435);
+  assert.equal(Number(applied.summaryReasoningTokenBudget), 7_971);
   assert.equal(
     applied.summaryGenerationTokenBudget,
     Number(applied.summaryReasoningTokenBudget) + Number(applied.summaryOutputTokenBudget),
@@ -324,7 +324,7 @@ test('prepareTurn returns context_overflow without calling the compactor when no
 test('prepareTurn compacts at most once per turn and then reports overflow', async () => {
   const transcript = new TranscriptManager({
     // The system prompt is never dropped, so the compacted prompt still overflows —
-    // while the summary request (system + completed history + instruction) still fits under the wire-gap reservation.
+    // while the summary request (system + completed history + instruction) still fits inside the window.
     systemPromptContent: 'S'.repeat(64_000),
     historyMessages: [{ role: 'assistant', content: 'H'.repeat(3_000) }],
     initialUserContent: 'question',
