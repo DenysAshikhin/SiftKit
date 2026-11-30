@@ -180,13 +180,22 @@ test('the vision read description names every supported extension from the MIME 
   assert.ok(description.includes('offset` and `limit` do not apply to images'));
 });
 
+test('run backgrounds only commands that take minutes or must keep running', () => {
+  const run = resolveRepoSearchPlannerToolDefinitions(['run']).find((tool) => tool.function.name === 'run');
+  const description = run?.function.description ?? '';
+
+  assert.match(description, /Pass background: true only for a command that takes minutes or must keep running for a later command/u);
+  assert.ok(description.includes('a foreground command is stopped at its timeoutMs (at most 600000)'));
+  assert.doesNotMatch(description, /must pass background/u);
+});
+
 test('run output-mode guidance is readable ASCII text', () => {
   const run = resolveRepoSearchPlannerToolDefinitions(['run'])
     .find((tool) => tool.function.name === 'run');
   const description = asObject(asObject(run?.function.parameters.properties).outputMode).description;
 
   if (typeof description !== 'string') throw new Error('run outputMode description must be a string');
-  assert.match(description, /after a digest of their whole output - use it for those/u);
+  assert.match(description, /after a digest of their output - use it for those/u);
   assert.doesNotMatch(description, /[^\x00-\x7F]/u);
 });
 

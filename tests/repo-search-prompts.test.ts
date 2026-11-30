@@ -322,7 +322,9 @@ test('buildAgentSystemPrompt tells the run tool it is PowerShell on Windows with
 test('buildAgentSystemPrompt says recognised test output leads with a digest, and never steers to trimming or filtering it', () => {
   const prompt = buildAgentSystemPrompt(buildTestContext(process.cwd(), false, true));
   assert.doesNotMatch(prompt, /PowerShell syntax \([^)]*(?:-Last|-Tail)/u, 'trimming idioms are not offered as the syntax to use');
-  assert.match(prompt, /starts with a digest of the whole output: each tool's verdict, then every failure with its file:line and message/u);
+  // A digest of output dropped mid-stream covers only what was kept, so the prompt never promises the whole output.
+  assert.match(prompt, /starts with a digest of the output: each tool's verdict, then every failure with its file:line and message/u);
+  assert.doesNotMatch(prompt, /whole output/u);
   assert.equal(prompt.includes(UNFILTERED_CHECK_OUTPUT_RULE), false, 'the unfiltered-output rule is stated once, in the run tool');
   assert.doesNotMatch(prompt, /Select-String '\^\(✖\|ℹ\)'/u, 'the interim result-line filter is gone');
 });

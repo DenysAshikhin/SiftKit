@@ -108,7 +108,7 @@ export const RunToolArgsSchema = z.object({
     .describe('Return at once with a job id and keep working; read the result with the job tool (default: false). Not with outputMode.')
     .optional(),
   outputMode: RunOutputModeSchema
-    .describe(`Output shaping. auto (default) keeps the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines of test/build/lint/typecheck commands, after a digest of their whole output - use it for those. full returns raw output; on such commands a first full request is served as auto, and only an immediate identical retry with full returns raw output.`)
+    .describe(`Output shaping. auto (default) keeps the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines of test/build/lint/typecheck commands, after a digest of their output - use it for those. full returns raw output; on such commands a first full request is served as auto, and only an immediate identical retry with full returns raw output.`)
     .optional(),
 }).strict().superRefine((args, context) => {
   if (args.background === true && args.outputMode !== undefined) {
