@@ -151,6 +151,8 @@ Echo separators between reads are a common agent pattern. The new test only cove
 
 ## 6. Smaller items
 
+**Status: all six done** (a613bb7f, 400d3ebb, 77ff3562, f319cd9d, 45aae934). `decide` is now a flat object of 431 characters, down from 1,266. The prefix check finds the first divergent message in one pass, and two branches that could never run are gone. `writeSizedReadFile` measures in a temp dir. `minToolCallsBeforeFinish` is deleted. The run tool backgrounds only commands that take minutes, and the prompts say "a digest of the output".
+
 | Item | Where | Note |
 |---|---|---|
 | `decide` schema cost | `packages/contracts/src/orchestrator.ts:342-350` | The three-branch union produces a top-level `oneOf` that repeats the UUID pattern three times, adding prompt tokens on every orchestrator turn. `git` already ships a top-level `oneOf`, so there's no new compatibility risk. |
