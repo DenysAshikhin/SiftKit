@@ -58,6 +58,8 @@ Add a test where the run starts large (about 76%) and is still refused before re
 
 ## 2. The compaction trim deletes the previous summary first (important)
 
+**Status: fixed (option B).** The trim now shrinks old tool outputs one at a time (oldest first, re-checking the fit after each) and never removes a message. The task, earlier summaries and decisions always reach the summarizer. Open question: what to keep after the summary (`latest_user` vs the task message).
+
 **Where:** `src/repo-search/engine/transcript-compactor.ts:609-624` (call site), `:676-733` (`degradeSummaryRequest`), `:748-766` (`summaryTrimGroups`), `:625-635` (new-epoch fallback)
 
 **Purpose:** the engine counts the same prompt higher than the local count does (run e4dee97b: "666 pages (only 665 available)"), so near-full summary requests were rejected. Trimming the request instead of failing is reasonable.

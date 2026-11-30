@@ -62,8 +62,11 @@ const RequestTrimmedEventSchema = z.object({
   turn: z.number().int().nullable(),
   beforePromptTokenCount: z.number().int(),
   afterPromptTokenCount: z.number().int(),
-  droppedMessageCount: z.number().int(),
+  elidedToolOutputCount: z.number().int(),
 }).passthrough();
+
+// A summary request's shrunk tool output: the message stays, only its content is replaced.
+const ELIDED_TOOL_OUTPUT = /^\[tool output omitted from the summary request: \d+ characters\]$/u;
 
 function makeCompactor(
   mockResponses: MockPlannerResponseInput[] | undefined,
@@ -340,9 +343,7 @@ test('the summary budget excludes the retained triggering turn', async () => {
   assert.equal(logged.some((event) => event.kind === 'turn_compaction_request_trimmed'), false);
 });
 
-// The hopeless case: the window is smaller than the smallest wire-gap reservation plus the
-// summary minimum, so even the bare system-plus-instruction request cannot fit. The trim drops
-// the whole completed history first, and the run still fails loudly.
+// The hopeless case: no prompt fits this window, so every tool output is shrunk first and the run still fails loudly.
 test('compact fails loudly when the system prompt alone cannot leave the summary minimum', async () => {
   const logged: Array<Record<string, JsonSerializable>> = [];
   const totalContextTokens = 1_500;
@@ -350,6 +351,8 @@ test('compact fails loudly when the system prompt alone cannot leave the summary
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
     { role: 'user', content: 'Q'.repeat(40_000) },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(4_000) },
   ];
 
   await assert.rejects(
@@ -358,9 +361,8 @@ test('compact fails loudly when the system prompt alone cannot leave the summary
   );
   // 1,500 - 1,280 - 512 is negative: no prompt of any size can leave the summary minimum.
   assert.equal(totalContextTokens - compactionWireGapReservationTokens(0) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS < 0, true);
-  // The completed user message is trimmed before the failure; only the overflow is logged after.
   const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
-  assert.equal(trim.droppedMessageCount, 1);
+  assert.equal(trim.elidedToolOutputCount, 1);
   const overflow = OverflowFailEventSchema.parse(
     logged.find((event) => event.kind === 'turn_compaction_prompt_overflow_fail'),
   );
@@ -368,13 +370,15 @@ test('compact fails loudly when the system prompt alone cannot leave the summary
   assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
 });
 
-// The engine re-renders the summary request through the model's chat template and allocates
-// its cache in 256-token pages, so it counts the same history up to the wire-gap reservation
-// higher than the local count. A transcript that lands in that gap no longer dies: the
-// compactor trims the oldest completed messages out of the request and summarizes what remains.
-test('a near-window transcript is summarized from a trimmed history instead of failing', async () => {
-  const logged: Array<Record<string, JsonSerializable>> = [];
-  const capturedRequests: Array<z.infer<typeof SummaryRequestSchema>> = [];
+type CapturedSummaryRequest = z.infer<typeof SummaryRequestSchema>;
+
+/** A compactor whose summary requests reach a local server that records them and answers SUMMARY BODY. */
+async function startCapturingCompactor(totalContextTokens: number, logged: Array<Record<string, JsonSerializable>>): Promise<{
+  compactor: TranscriptCompactor;
+  capturedRequests: CapturedSummaryRequest[];
+  server: http.Server;
+}> {
+  const capturedRequests: CapturedSummaryRequest[] = [];
   const server = http.createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8');
@@ -387,110 +391,91 @@ test('a near-window transcript is summarized from a trimmed history instead of f
   await new Promise<void>((resolve, reject) => {
     server.listen(0, '127.0.0.1', (error?: Error) => error ? reject(error) : resolve());
   });
-  const address = getAddressInfo(server);
   const config = mockOfflineSiftConfig();
+  const compactor = new TranscriptCompactor({
+    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
+    config,
+    baseUrl: `http://127.0.0.1:${getAddressInfo(server).port}`,
+    model: 'mock-model',
+    timeoutMs: 5_000,
+    totalContextTokens,
+    compactionReserveTokens: new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 }).compactionReserveTokens,
+    useEstimatedTokensOnly: true,
+    mockResponses: undefined,
+    tokenUsage: new TokenUsageTracker(config, true),
+    logger: { path: 'memory', write: (event) => { logged.push(event); } },
+    abortSignal: undefined,
+  });
+  return { compactor, capturedRequests, server };
+}
+
+async function closeServer(server: http.Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+}
+
+// The summary is the run's only memory, so a near-window request keeps every message and shrinks the oldest tool output.
+test('a near-window summary request keeps the earlier summary, the task and every decision, shrinking only old tool outputs', async () => {
+  const logged: Array<Record<string, JsonSerializable>> = [];
+  const { compactor, capturedRequests, server } = await startCapturingCompactor(32_000, logged);
   try {
-    const compactor = new TranscriptCompactor({
-      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
-      config,
-      baseUrl: `http://127.0.0.1:${address.port}`,
-      model: 'mock-model',
-      timeoutMs: 5_000,
-      totalContextTokens: 32_000,
-      compactionReserveTokens: new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }).compactionReserveTokens,
-      useEstimatedTokensOnly: true,
-      mockResponses: undefined,
-      tokenUsage: new TokenUsageTracker(config, true),
-      logger: { path: 'memory', write: (event) => { logged.push(event); } },
-      abortSignal: undefined,
-    });
-    // 4 characters per token: the full history leaves 3,377 tokens of the window — below the
-    // wire-gap reservation, so the oldest 24k-token message must be trimmed out of the request.
-    const oldestMessage = 'H'.repeat(24_000 * 4);
-    const newestMessage = 'K'.repeat(4_000 * 4);
+    // 4 characters per token: about 29k tokens leave less than the wire-gap reservation of the 32k window.
+    const recentOutput = 'B'.repeat(4_000 * 4);
     const messages: ChatMessage[] = [
       { role: 'system', content: 'SYSTEM PROMPT' },
-      { role: 'assistant', content: oldestMessage },
-      { role: 'assistant', content: newestMessage },
-      { role: 'user', content: 'latest user intent' },
+      { role: 'assistant', content: `${COMPACTION_SUMMARY_MARKER}\nEARLIER SUMMARY` },
+      { role: 'user', content: 'TASK: add notes.txt' },
+      { role: 'assistant', content: 'DECISION ONE', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{"path":"a.ts"}' } }] },
+      { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(25_000 * 4) },
+      { role: 'assistant', content: 'DECISION TWO', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'read', arguments: '{"path":"b.ts"}' } }] },
+      { role: 'tool', tool_call_id: 'c2', content: recentOutput },
+      { role: 'user', content: 'Need one corroborating read before finishing.' },
     ];
 
     const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
 
     assert.equal(outcome.summaryText, 'SUMMARY BODY');
-    assert.deepEqual(outcome.messages.map((message) => message.role), ['system', 'assistant', 'user']);
-    assert.equal(outcome.messages[0].content, 'SYSTEM PROMPT');
-    assert.equal(outcome.messages[1].content, `${COMPACTION_SUMMARY_MARKER}\nSUMMARY BODY`);
-    assert.equal(outcome.messages[2].content, 'latest user intent');
-
     const captured = capturedRequests[0];
     assert.ok(captured);
-    // The sent request keeps the system prompt, the newest completed message and the user,
-    // and drops the oldest message that overflowed the reservation.
-    assert.deepEqual(captured.messages.map((message) => message.role), ['system', 'assistant', 'user', 'user']);
-    assert.equal(captured.messages[0].content, 'SYSTEM PROMPT');
-    assert.ok(captured.messages.some((message) => message.content === newestMessage));
-    assert.ok(captured.messages.some((message) => message.content === 'latest user intent'));
-    assert.equal(captured.messages.some((message) => message.content === oldestMessage), false);
+    // Every message reaches the summarizer, in order, followed by the summary instruction.
+    assert.deepEqual(captured.messages.map((message) => message.role),
+      ['system', 'assistant', 'user', 'assistant', 'tool', 'assistant', 'tool', 'user', 'user']);
+    assert.deepEqual(captured.messages.slice(0, 4).map((message) => message.content),
+      ['SYSTEM PROMPT', `${COMPACTION_SUMMARY_MARKER}\nEARLIER SUMMARY`, 'TASK: add notes.txt', 'DECISION ONE']);
+    assert.equal(captured.messages[5]?.content, 'DECISION TWO');
+    assert.equal(captured.messages[7]?.content, 'Need one corroborating read before finishing.');
+    assert.equal(JSON.stringify(captured.messages[3]).includes('"c1"'), true, 'the oldest tool call keeps its call');
+    // Only the oldest tool output is shrunk; the recent one reaches the summarizer verbatim.
+    assert.match(captured.messages[4]?.content ?? '', ELIDED_TOOL_OUTPUT);
+    assert.equal(captured.messages[6]?.content, recentOutput);
 
     const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
     assert.equal(trim.turn, 93);
-    assert.equal(trim.droppedMessageCount, 1);
+    assert.equal(trim.elidedToolOutputCount, 1);
     assert.equal(trim.beforePromptTokenCount > trim.afterPromptTokenCount, true);
-    // The trimmed request leaves its own wire-gap reservation and the summary minimum.
     assert.equal(trim.afterPromptTokenCount <= 32_000 - compactionWireGapReservationTokens(trim.afterPromptTokenCount) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
     assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
     assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
   } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
-    });
+    await closeServer(server);
   }
 });
 
-// The run e4dee97b shape: a local count of about 165,900 in the 170,240-token window (665
-// pages) ran up to +8,805 over on the wire, so the full-history request is doomed. The
-// request-scaled reservation keeps it from being sent: the oldest message is trimmed out.
-test('a near-window 170k transcript is trimmed before the doomed send', async () => {
+// Run e4dee97b: a ~165,900 local count in a 170,240 window ran +8,805 over on the wire; the oldest output is shrunk first.
+test('a near-window 170k summary request shrinks its oldest tool output before the doomed send', async () => {
   const logged: Array<Record<string, JsonSerializable>> = [];
-  const capturedRequests: Array<z.infer<typeof SummaryRequestSchema>> = [];
-  const server = http.createServer((request, response) => {
-    let body = '';
-    request.setEncoding('utf8');
-    request.on('data', (chunk: string) => { body += chunk; });
-    request.on('end', () => {
-      capturedRequests.push(SummaryRequestSchema.parse(parseJsonValueText(body)));
-      sendChatCompletionSse(response, { choices: [{ message: { content: 'SUMMARY BODY' } }] });
-    });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.listen(0, '127.0.0.1', (error?: Error) => error ? reject(error) : resolve());
-  });
-  const address = getAddressInfo(server);
-  const config = mockOfflineSiftConfig();
+  const totalContextTokens = 170_240;
+  const { compactor, capturedRequests, server } = await startCapturingCompactor(totalContextTokens, logged);
   try {
-    const totalContextTokens = 170_240;
-    const compactor = new TranscriptCompactor({
-      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
-      config,
-      baseUrl: `http://127.0.0.1:${address.port}`,
-      model: 'mock-model',
-      timeoutMs: 5_000,
-      totalContextTokens,
-      compactionReserveTokens: new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 45 }).compactionReserveTokens,
-      useEstimatedTokensOnly: true,
-      mockResponses: undefined,
-      tokenUsage: new TokenUsageTracker(config, true),
-      logger: { path: 'memory', write: (event) => { logged.push(event); } },
-      abortSignal: undefined,
-    });
-    // 4 characters per token: a 165,900-class local count against the 170,240-token window.
-    const oldestMessage = 'H'.repeat(160_000 * 4);
-    const newestMessage = 'H'.repeat(5_000 * 4);
+    const recentOutput = 'B'.repeat(5_000 * 4);
     const messages: ChatMessage[] = [
       { role: 'system', content: 'SYSTEM PROMPT' },
-      { role: 'assistant', content: oldestMessage },
-      { role: 'assistant', content: newestMessage },
+      { role: 'user', content: 'TASK: fix the build' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(160_000 * 4) },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'c2', content: recentOutput },
       { role: 'user', content: 'latest user intent' },
     ];
 
@@ -499,91 +484,22 @@ test('a near-window 170k transcript is trimmed before the doomed send', async ()
     assert.equal(outcome.summaryText, 'SUMMARY BODY');
     const captured = capturedRequests[0];
     assert.ok(captured);
-    // The doomed send never left: the oldest message is out of the request, the newest stays.
-    assert.equal(captured.messages.some((message) => message.content === oldestMessage), false);
-    assert.ok(captured.messages.some((message) => message.content === newestMessage));
-    assert.ok(captured.messages.some((message) => message.content === 'latest user intent'));
+    assert.equal(captured.messages[1]?.content, 'TASK: fix the build');
+    assert.match(captured.messages[3]?.content ?? '', ELIDED_TOOL_OUTPUT);
+    assert.equal(captured.messages[5]?.content, recentOutput);
 
     const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
-    assert.equal(trim.turn, 93);
-    assert.equal(trim.droppedMessageCount, 1);
+    assert.equal(trim.elidedToolOutputCount, 1);
     // The full request was a 170k-class local count, doomed by the measured +8,805 inflation.
-    assert.equal(trim.beforePromptTokenCount >= 160_000, true);
     assert.equal(trim.beforePromptTokenCount + 8_805 > totalContextTokens, true);
-    // The trimmed request leaves its own wire-gap reservation and the summary minimum.
     assert.equal(trim.afterPromptTokenCount <= totalContextTokens - compactionWireGapReservationTokens(trim.afterPromptTokenCount) - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
     assert.equal(logged.some((event) => event.kind === 'turn_compaction_prompt_overflow_fail'), false);
-    assert.equal(logged.some((event) => event.kind === 'turn_compaction_summary_retry'), false);
   } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
-    });
+    await closeServer(server);
   }
 });
 
-// A tool call and the results answering it drop together: trimming must never leave a result
-// whose call was dropped, or the summary request is not a transcript a provider accepts.
-test('the summary request trim drops a tool call together with its results', async () => {
-  const logged: Array<Record<string, JsonSerializable>> = [];
-  const capturedRequests: Array<z.infer<typeof SummaryRequestSchema>> = [];
-  const server = http.createServer((request, response) => {
-    let body = '';
-    request.setEncoding('utf8');
-    request.on('data', (chunk: string) => { body += chunk; });
-    request.on('end', () => {
-      capturedRequests.push(SummaryRequestSchema.parse(parseJsonValueText(body)));
-      sendChatCompletionSse(response, { choices: [{ message: { content: 'SUMMARY BODY' } }] });
-    });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.listen(0, '127.0.0.1', (error?: Error) => error ? reject(error) : resolve());
-  });
-  const address = getAddressInfo(server);
-  const config = mockOfflineSiftConfig();
-  try {
-    const compactor = new TranscriptCompactor({
-      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
-      config,
-      baseUrl: `http://127.0.0.1:${address.port}`,
-      model: 'mock-model',
-      timeoutMs: 5_000,
-      totalContextTokens: 32_000,
-      compactionReserveTokens: new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }).compactionReserveTokens,
-      useEstimatedTokensOnly: true,
-      mockResponses: undefined,
-      tokenUsage: new TokenUsageTracker(config, true),
-      logger: { path: 'memory', write: (event) => { logged.push(event); } },
-      abortSignal: undefined,
-    });
-    // The oldest group is a tool call plus its 26k-token result; together they overflow the
-    // request's wire-gap reservation, and neither may be split from the other.
-    const messages: ChatMessage[] = [
-      { role: 'system', content: 'SYSTEM PROMPT' },
-      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'git', arguments: '{}' } }] },
-      { role: 'tool', tool_call_id: 'c1', content: 'A'.repeat(26_000 * 4) },
-      { role: 'assistant', content: 'K'.repeat(4_000 * 4) },
-      { role: 'user', content: 'latest user intent' },
-    ];
-
-    const outcome = await compactor.compact({ taskId: 't1', turn: 93, messages, mockResponseIndex: 0, retention: { kind: 'latest_user' }, cacheOrigin: NEW_EPOCH });
-
-    assert.equal(outcome.summaryText, 'SUMMARY BODY');
-    const captured = capturedRequests[0];
-    assert.ok(captured);
-    // The trimmed request starts system -> assistant: no orphaned tool result at the top.
-    assert.deepEqual(captured.messages.map((message) => message.role), ['system', 'assistant', 'user', 'user']);
-    assert.equal(captured.messages.some((message) => message.content === 'A'.repeat(26_000 * 4)), false);
-
-    const trim = RequestTrimmedEventSchema.parse(logged.find((event) => event.kind === 'turn_compaction_request_trimmed'));
-    assert.equal(trim.droppedMessageCount, 2);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
-    });
-  }
-});
-
-test('a window below the reservation plus summary minimum fails loudly even after the image history is trimmed', async () => {
+test('a window below the reservation plus summary minimum fails loudly with an image in its history', async () => {
   const logged: Array<Record<string, JsonSerializable>> = [];
   const config = mockOfflineSiftConfig();
   const compactor = new TranscriptCompactor({
