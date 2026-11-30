@@ -252,7 +252,7 @@ test('chat passthrough tokenizes only the appended messages and reserves their d
   assert.equal(server.launcher.encodeRequests.length, 2);
 });
 
-test('an agent-loop tail counts tool calls and only the reasoning the template keeps', async () => {
+test('an agent-loop tail counts tool calls and every reasoning block the engine preserves', async () => {
   await using server = await startCountingServer();
   const question = [{ role: 'user', content: 'q'.repeat(4_000) }];
   await server.forwardedChat({ messages: question });
@@ -269,7 +269,7 @@ test('an agent-loop tail counts tool calls and only the reasoning the template k
   await server.forwardedChat({ messages: toolTurn });
   const nextQuestion: JsonObject[] = [
     ...toolTurn,
-    { role: 'assistant', content: 'answered', reasoning_content: 'dropped once a user follows' },
+    { role: 'assistant', content: 'answered', reasoning_content: 'kept after a user follows' },
     { role: 'user', content: 'next question' },
   ];
 
@@ -281,7 +281,8 @@ test('an agent-loop tail counts tool calls and only the reasoning the template k
   assert.ok(toolTail.includes('file body'), toolTail);
   const questionTail = encodeText(server.launcher, 2);
   assert.ok(questionTail.includes('answered') && questionTail.includes('next question'), questionTail);
-  assert.ok(!questionTail.includes('dropped once a user follows'), questionTail);
+  // TabbyAPI sets preserve_thinking whenever a message carries reasoning, so the template renders it.
+  assert.ok(questionTail.includes('kept after a user follows'), questionTail);
 });
 
 test('chat passthrough recounts the whole prompt when earlier history changes', async () => {

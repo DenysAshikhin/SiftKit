@@ -49,22 +49,30 @@ function partsText(value: string | readonly CountablePart[] | null | undefined):
     : (value ?? []).map((part) => (typeof part.text === 'string' ? part.text : '')).join('');
 }
 
-/** A message's text without template markup; reasoning only where the template keeps it. */
-function plainMessageText(message: CountableChatMessage, keepsReasoning: boolean): string {
+/** A message's text without template markup. */
+function plainMessageText(message: CountableChatMessage): string {
   const toolCalls = (message.tool_calls ?? []).map(({ function: call }) => (
     `${call.name}${typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments)}`
   ));
-  const reasoning = keepsReasoning ? partsText(message.reasoning_content) : '';
-  return `${[message.role, reasoning, partsText(message.content), ...toolCalls].join('\n')}\n`;
+  return `${[message.role, partsText(message.reasoning_content), partsText(message.content), ...toolCalls].join('\n')}\n`;
 }
 
-/** Chat templates drop reasoning from assistant turns that precede the last user message. */
+/** TabbyAPI preserves reasoning whenever a message carries it, so every sent reasoning block counts. */
 function promptSegments(messages: readonly CountableChatMessage[]): PromptSegment[] {
-  const lastUserIndex = messages.map((message) => message.role).lastIndexOf('user');
-  return messages.map((message, index) => ({
-    identity: JSON.stringify(message),
-    text: plainMessageText(message, message.role === 'assistant' && index > lastUserIndex),
-  }));
+  return messages.map((message) => ({ identity: JSON.stringify(message), text: plainMessageText(message) }));
+}
+
+/** A chat prompt's per-message segments, plain text and image allowance, without counting it. */
+export function chatPromptShape(
+  messages: readonly CountableChatMessage[],
+  tools: readonly JsonObject[],
+): ChatPromptShape & { segments: PromptSegment[] } {
+  const segments = promptSegments(messages);
+  return {
+    segments,
+    plainText: `${segments.map((segment) => segment.text).join('')}${tools.length > 0 ? JSON.stringify(tools) : ''}`,
+    imageTokens: countImages(messages) * SIFT_IMAGE_TOKEN_ESTIMATE,
+  };
 }
 
 /** Counts a chat prompt as the engine renders it: an exact message-body base plus a plain-text tail. */
@@ -78,9 +86,7 @@ export async function countChatPromptTokens(counter: PromptTokenCounter, request
 }): Promise<ChatPromptCount> {
   const { messages, tools, templateKwargs } = request;
   const hasTools = tools.length > 0;
-  const segments = promptSegments(messages);
-  const plainText = `${segments.map((segment) => segment.text).join('')}${hasTools ? JSON.stringify(tools) : ''}`;
-  const imageTokens = countImages(messages) * SIFT_IMAGE_TOKEN_ESTIMATE;
+  const { segments, plainText, imageTokens } = chatPromptShape(messages, tools);
   const counted = await counter.count({
     target: request.target,
     contextKey: JSON.stringify([request.model, hasTools ? tools : null, templateKwargs]),

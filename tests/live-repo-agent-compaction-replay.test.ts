@@ -26,7 +26,6 @@ import {
 } from '../src/repo-search/planner-protocol.ts';
 import type { ChatMessage } from '../src/repo-search/planner-chat-message.ts';
 import { preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
-import { renderWirePrompt } from '../src/repo-search/wire-prompt.ts';
 import { ProgressReporter } from '../src/repo-search/engine/progress-reporter.ts';
 import { PromptPreparer } from '../src/repo-search/engine/prompt-preparer.ts';
 import { RepoSearchRuntimeProfile } from '../src/repo-search/engine/runtime-profile.ts';
@@ -233,11 +232,9 @@ test('approximate historical replay compacts the failed repo-agent turn and resu
   const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 100 });
   const replayPreflight = await preflightPlannerPromptBudget({
     config,
-    prompt: renderWirePrompt({
-      messages: transcript.getMessages(),
-      tools: plannerTools,
-      includeReasoningContent: thinking.reasoningContentEnabled,
-    }),
+    messages: transcript.getMessages(),
+    tools: plannerTools,
+    thinking,
     maxPromptTokens: budget.maxPromptTokens,
   });
   assert.ok(

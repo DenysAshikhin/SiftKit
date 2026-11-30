@@ -15,9 +15,11 @@ import {
   type InferenceTokenCountResult,
 } from '../providers/inference.ts';
 import { PromptTokenCounter } from '../providers/prompt-token-counter.ts';
-import { tryRecordAccurateCharTokenObservation } from '../state/observed-budget.ts';
-import type { WirePrompt } from './wire-prompt.ts';
-import { SIFT_IMAGE_TOKEN_ESTIMATE } from '../config/constants.ts';
+import { chatPromptShape, countChatPromptTokens } from '../providers/chat-prompt-tokens.ts';
+import { buildChatTemplateKwargs, resolveThinkingPolicy } from '../llm-protocol/inference-request-builder.ts';
+import type { InferenceChatMessage, InferenceToolDefinition } from '../llm-protocol/types.ts';
+import { serializeProtocolMessages, type PlannerThinkingFlags } from './planner-protocol.ts';
+import type { ChatMessage } from './planner-chat-message.ts';
 
 /**
  * Where a token count came from: the engine that tokenized it, or the local
@@ -64,38 +66,69 @@ export async function countTokensWithFallback(config: SiftConfig | undefined, te
   return (await countTokensWithFallbackDetailed(config, text)).tokenCount;
 }
 
-/** Most a wire block tokenized on its own can differ from its tokens inside the prompt: one seam. */
-export const WIRE_SEGMENT_DRIFT_TOKENS = 2;
+type PlannerPrompt = {
+  messages: readonly ChatMessage[];
+  tools: readonly InferenceToolDefinition[];
+  thinking: PlannerThinkingFlags;
+};
 
-/** Counts a wire prompt, reusing the counter's earlier counts; an unreachable engine yields the estimate. */
-async function countWirePromptTokens(
+type SerializedPrompt = {
+  messages: readonly InferenceChatMessage[];
+  tools: readonly InferenceToolDefinition[];
+  thinking: PlannerThinkingFlags;
+};
+
+type SerializedPromptCount = TokenCountWithFallbackResult & { plainText: string; imageTokens: number };
+
+function serializePrompt(prompt: PlannerPrompt): SerializedPrompt {
+  return {
+    messages: serializeProtocolMessages(prompt.messages, prompt.thinking.reasoningContentEnabled),
+    tools: prompt.tools,
+    thinking: prompt.thinking,
+  };
+}
+
+/** The prompt's plain text and image allowance, without counting it. */
+function plannerPromptShape(prompt: SerializedPrompt): { plainText: string; imageTokens: number } {
+  return chatPromptShape(prompt.messages, prompt.tools);
+}
+
+/** The prompt's plain-text length, for progress events that fire before it is counted. */
+export function plannerPromptChars(prompt: PlannerPrompt): number {
+  return plannerPromptShape(serializePrompt(prompt)).plainText.length;
+}
+
+/** Counts sent messages and tools through the chat template; no config or a failed count yields the estimate. */
+async function countSerializedPrompt(
   config: SiftConfig | undefined,
-  prompt: WirePrompt,
+  prompt: SerializedPrompt,
   counter: PromptTokenCounter,
   limitTokens: number,
-): Promise<TokenCountWithFallbackResult> {
+): Promise<SerializedPromptCount> {
   if (!config) {
-    return countTokensWithFallbackDetailed(undefined, prompt.text);
+    const { plainText, imageTokens } = plannerPromptShape(prompt);
+    return { tokenCount: estimateTokenCount(undefined, plainText), source: 'estimate', inferenceTokenCount: null, plainText, imageTokens };
   }
-  const counted = await counter.count({
+  const preset = getActiveModelPreset(config);
+  const counted = await countChatPromptTokens(counter, {
     target: { baseUrl: getConfiguredEngineBaseUrl(config) },
-    contextKey: `model:${getActiveModelPreset(config).Model ?? 'unset'}`,
-    segments: prompt.segments.map((segment) => ({ identity: segment, text: segment })),
-    exactBody: { text: prompt.text },
+    model: preset.Model ?? 'unset',
+    messages: prompt.messages,
+    tools: prompt.tools,
+    templateKwargs: buildChatTemplateKwargs(resolveThinkingPolicy(preset, prompt.thinking.thinkingEnabled ? 'on' : 'off')),
     limitTokens,
-    segmentDriftTokens: WIRE_SEGMENT_DRIFT_TOKENS,
   });
+  const { plainText, imageTokens } = counted;
   if (!counted.ok) {
-    return { tokenCount: estimateTokenCount(config, prompt.text), source: 'estimate', inferenceTokenCount: counted.tokenization };
+    return { tokenCount: estimateTokenCount(config, plainText), source: 'estimate', inferenceTokenCount: counted.tokenization, plainText, imageTokens };
   }
-  if (counted.driftTokens === 0 && counted.tokenization !== null) {
-    tryRecordAccurateCharTokenObservation({
-      chars: prompt.text.length,
-      tokens: counted.tokenCount,
-      updatedAtUtc: new Date().toISOString(),
-    });
-  }
-  return { tokenCount: counted.tokenCount, source: getActiveInferenceBackend(config), inferenceTokenCount: counted.tokenization };
+  return {
+    tokenCount: counted.tokenCount,
+    source: getActiveInferenceBackend(config),
+    inferenceTokenCount: counted.tokenization,
+    plainText,
+    imageTokens,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -104,9 +137,9 @@ async function countWirePromptTokens(
 
 export type PreflightResult = {
   ok: boolean;
-  /** Tokens the rendered wire prompt occupies, including tool schemas and the image allowance. */
+  /** Tokens the templated prompt occupies, including tool schemas and the image allowance. */
   promptTokenCount: number;
-  /** Character length of the rendered wire prompt, for progress reporting. */
+  /** Character length of the prompt's plain text, for progress reporting. */
   promptChars: number;
   maxPromptBudget: number;
   overflowTokens: number;
@@ -120,42 +153,36 @@ export type PreflightResult = {
   tokenizeErrorMessage: string | null;
 };
 
-/** What a rendered prompt measures, before any budget policy is applied to it. */
+/** What a prompt measures, before any budget policy is applied to it. */
 export type PromptTokenMeasurement = Omit<
   PreflightResult,
   'ok' | 'maxPromptBudget' | 'overflowTokens'
 >;
 
 /**
- * Counts the tokens a rendered wire prompt occupies. Callers that fit generation into
+ * Counts the tokens the sent messages and tools occupy. Callers that fit generation into
  * the physical remainder of the window (compaction, terminal synthesis) need only this;
  * they decide nothing about prompt policy.
  */
-export async function countPlannerPromptTokens(options: {
+export async function countPlannerPromptTokens(options: PlannerPrompt & {
   config?: SiftConfig;
-  prompt: WirePrompt;
   /** Reuses counts across a growing conversation; absent counts this prompt on its own. */
   promptTokenCounter?: PromptTokenCounter;
   /** A reused count whose drift could reach this many prompt tokens is recounted exactly. */
   maxPromptTokens?: number;
 }): Promise<PromptTokenMeasurement> {
-  const promptText = options.prompt.text;
-
-  // Image tokens cannot be derived from a data URI without decoding the image, and the
-  // rendered wire prompt carries no text for them, so each attachment gets a flat allowance.
-  const imageTokenCount = options.prompt.imageCount * SIFT_IMAGE_TOKEN_ESTIMATE;
-
-  const tokenCount = await countWirePromptTokens(
+  const tokenCount = await countSerializedPrompt(
     options.config,
-    options.prompt,
+    serializePrompt(options),
     options.promptTokenCounter ?? new PromptTokenCounter(),
-    (options.maxPromptTokens ?? Number.POSITIVE_INFINITY) - imageTokenCount,
+    options.maxPromptTokens ?? Number.POSITIVE_INFINITY,
   );
 
   const inferenceTokenCount = tokenCount.inferenceTokenCount;
   return {
-    promptTokenCount: tokenCount.tokenCount + imageTokenCount,
-    promptChars: promptText.length,
+    // The drift allowance is left out: a count whose drift could reach the limit was recounted exactly.
+    promptTokenCount: tokenCount.tokenCount + tokenCount.imageTokens,
+    promptChars: tokenCount.plainText.length,
     tokenCountSource: tokenCount.source,
     tokenizationAttempted: inferenceTokenCount !== null,
     tokenizeElapsedMs: inferenceTokenCount?.elapsedMs ?? null,
@@ -175,19 +202,13 @@ export async function countPlannerPromptTokens(options: {
  * Measures the prompt and compares it against the one shared prompt limit. The limit
  * is resolved by the caller (TurnBudget); nothing here derives it from context or reserve.
  */
-export async function preflightPlannerPromptBudget(options: {
+export async function preflightPlannerPromptBudget(options: PlannerPrompt & {
   config?: SiftConfig;
-  prompt: WirePrompt;
   maxPromptTokens: number;
   promptTokenCounter?: PromptTokenCounter;
 }): Promise<PreflightResult> {
   const { maxPromptTokens } = options;
-  const measurement = await countPlannerPromptTokens({
-    config: options.config,
-    prompt: options.prompt,
-    promptTokenCounter: options.promptTokenCounter,
-    maxPromptTokens,
-  });
+  const measurement = await countPlannerPromptTokens(options);
   const overflowTokens = Math.max(measurement.promptTokenCount - maxPromptTokens, 0);
   return {
     ...measurement,

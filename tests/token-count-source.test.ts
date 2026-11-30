@@ -5,7 +5,7 @@ import {
   countTokensWithFallbackDetailed,
   preflightPlannerPromptBudget,
 } from '../src/repo-search/prompt-budget.ts';
-import { renderWirePrompt } from '../src/repo-search/wire-prompt.ts';
+import type { PlannerThinkingFlags } from '../src/repo-search/planner-protocol.ts';
 import type { InferenceBackendId } from '../src/config/types.ts';
 import type { SiftConfig } from '../src/config/index.ts';
 import { withTestEnvAndServer } from './_test-helpers.ts';
@@ -13,6 +13,7 @@ import { asRuntimeSiftConfig } from './helpers/mock-config.ts';
 
 const PROMPT = 'count the planner prompt tokens';
 const STUB_TOKEN_COUNT = 4242;
+const THINKING: PlannerThinkingFlags = { thinkingEnabled: false, reasoningContentEnabled: false, preserveThinking: false };
 
 function activateEngine(config: SiftConfig, engine: InferenceBackendId): SiftConfig {
   const preset = config.Server.ModelPresets.Presets[0];
@@ -35,11 +36,9 @@ for (const engine of ['exl3'] as const) {
 
       const preflight = await preflightPlannerPromptBudget({
         config,
-        prompt: renderWirePrompt({
-          messages: [{ role: 'user', content: PROMPT }],
-          tools: [],
-          includeReasoningContent: false,
-        }),
+        messages: [{ role: 'user', content: PROMPT }],
+        tools: [],
+        thinking: THINKING,
         maxPromptTokens: 124_000,
       });
       assert.equal(preflight.promptTokenCount, STUB_TOKEN_COUNT);
@@ -60,11 +59,9 @@ test('an unreachable server tokenizer falls back to the local estimate, not the 
 
     const preflight = await preflightPlannerPromptBudget({
       config,
-      prompt: renderWirePrompt({
-        messages: [{ role: 'user', content: PROMPT }],
-        tools: [],
-        includeReasoningContent: false,
-      }),
+      messages: [{ role: 'user', content: PROMPT }],
+      tools: [],
+      thinking: THINKING,
       maxPromptTokens: 124_000,
     });
     assert.equal(preflight.tokenCountSource, 'estimate');
@@ -77,22 +74,20 @@ test('a token count taken without a config reports the estimate source', async (
   assert.equal(counted.inferenceTokenCount, null);
 });
 
-test('a tokenizer that refuses the wire prompt falls back to the estimate source', async () => {
+test('a tokenizer that refuses the message body falls back to the estimate source', async () => {
   await withTestEnvAndServer(async ({ stub }) => {
     const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
 
     const preflight = await preflightPlannerPromptBudget({
       config,
-      prompt: renderWirePrompt({
-        messages: [{ role: 'user', content: PROMPT }],
-        tools: [{ type: 'function', function: { name: 'grep', description: 'search', parameters: { type: 'object' } } }],
-        includeReasoningContent: false,
-      }),
+      messages: [{ role: 'user', content: PROMPT }],
+      tools: [{ type: 'function', function: { name: 'grep', description: 'search', parameters: { type: 'object' } } }],
+      thinking: THINKING,
       maxPromptTokens: 124_000,
     });
     assert.equal(preflight.tokenCountSource, 'estimate');
   }, {
-    // The server only counts the bare prose, never the rendered wire prompt, so preflight must estimate.
+    // The server only counts the bare prose, never the message body, so preflight must estimate.
     tokenizeTokenCount: (content) => (content === PROMPT ? STUB_TOKEN_COUNT : null),
   });
 });

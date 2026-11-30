@@ -106,7 +106,7 @@ function withKind(prepared: PreparedTurnBudget, kind: PreparedTurnBudget['kind']
   return prepared;
 }
 
-// Sized to overflow a 32,000-token window: the 17,657-token preflight exceeds the 17,000 prompt
+// Sized to overflow a 32,000-token window: the 17,636-token preflight exceeds the 17,000 prompt
 // limit, while the summary request still fits inside the window.
 function makeCompactableTranscript(): TranscriptManager {
   return new TranscriptManager({
@@ -180,7 +180,7 @@ test('prepareTurn compacts an overflowing transcript to system, summary, and an 
   assert.equal(Number(applied.summaryTokenCount) > 0, true);
   assert.equal(applied.summaryOutputTokenBudget, 5_000);
   // The window leaves the full 5,000-token output share and the rest for thinking, below the 15,000 reserve.
-  assert.equal(Number(applied.summaryReasoningTokenBudget), 7_971);
+  assert.equal(Number(applied.summaryReasoningTokenBudget), 7_998);
   assert.equal(
     applied.summaryGenerationTokenBudget,
     Number(applied.summaryReasoningTokenBudget) + Number(applied.summaryOutputTokenBudget),

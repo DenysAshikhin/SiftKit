@@ -1,17 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  WIRE_SEGMENT_DRIFT_TOKENS,
-  preflightPlannerPromptBudget,
-} from '../src/repo-search/prompt-budget.ts';
+import { preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
 import { PromptTokenCounter } from '../src/providers/prompt-token-counter.ts';
 import type { InferenceBackendId } from '../src/config/types.ts';
 import type { SiftConfig } from '../src/config/index.ts';
-import { renderWirePrompt, type WirePrompt } from '../src/repo-search/wire-prompt.ts';
+import { isJsonObject, type JsonObject } from '../src/lib/json-types.ts';
 import type { ChatMessage } from '../src/repo-search/planner-chat-message.ts';
+import type { PlannerThinkingFlags } from '../src/repo-search/planner-protocol.ts';
 import type { InferenceToolDefinition } from '../src/llm-protocol/types.ts';
-import { withTestEnvAndServer } from './_test-helpers.ts';
+import { withTestEnvAndServer, type Dict } from './_test-helpers.ts';
 import { asRuntimeSiftConfig } from './helpers/mock-config.ts';
 
 function activateEngine(config: SiftConfig, engine: InferenceBackendId): SiftConfig {
@@ -24,17 +22,17 @@ function activateEngine(config: SiftConfig, engine: InferenceBackendId): SiftCon
   return config;
 }
 
-// The stub counts tokens as content.length so whole-prompt and tail requests are
-// distinguishable by both the recorded content and the returned count.
-function trackingTokenizer(seen: string[]): (content: string) => number {
-  return (content) => {
-    seen.push(content);
-    return content.length;
-  };
+// A message-body request counts as its JSON size and a plain-text tail as its length, so both are distinguishable.
+function bodyTokenCount(content: string, parsed: Dict): number {
+  return Array.isArray(parsed.text) ? JSON.stringify(parsed).length : content.length;
 }
 
-function wire(messages: ChatMessage[], tools: InferenceToolDefinition[] = []): WirePrompt {
-  return renderWirePrompt({ messages, tools, includeReasoningContent: false });
+function templateKwargs(body: Dict | undefined): JsonObject {
+  const kwargs = body?.chat_template_kwargs;
+  if (!isJsonObject(kwargs)) {
+    throw new Error('The encode body carries no chat_template_kwargs.');
+  }
+  return kwargs;
 }
 
 const GREP_TOOL = {
@@ -42,102 +40,106 @@ const GREP_TOOL = {
   function: { name: 'grep', description: 'search the repository', parameters: { type: 'object' } },
 } satisfies InferenceToolDefinition;
 
+const THINKING_ON: PlannerThinkingFlags = { thinkingEnabled: true, reasoningContentEnabled: false, preserveThinking: false };
+const THINKING_OFF: PlannerThinkingFlags = { thinkingEnabled: false, reasoningContentEnabled: false, preserveThinking: false };
+
 const TURN_ONE: ChatMessage[] = [{ role: 'user', content: 'turn one' }];
 const TURN_TWO: ChatMessage[] = [...TURN_ONE, { role: 'assistant', content: 'turn two' }];
 
-test('preflight counts tool schemas as part of the prompt', async () => {
-  const seen: string[] = [];
+test('preflight counts the messages and tools through the chat template', async () => {
+  const bodies: Dict[] = [];
   await withTestEnvAndServer(async ({ stub }) => {
     const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
 
-    const withoutTools = await preflightPlannerPromptBudget({ config, prompt: wire(TURN_ONE), maxPromptTokens: 8_000 });
-    const withTools = await preflightPlannerPromptBudget({ config, prompt: wire(TURN_ONE, [GREP_TOOL]), maxPromptTokens: 8_000 });
+    const counted = await preflightPlannerPromptBudget({
+      config, messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000,
+    });
+    await preflightPlannerPromptBudget({ config, messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_OFF, maxPromptTokens: 8_000 });
 
-    assert.ok(withTools.promptTokenCount > withoutTools.promptTokenCount);
-    assert.equal(withTools.promptChars > withoutTools.promptChars, true);
-  }, { tokenizeTokenCount: trackingTokenizer(seen) });
-});
-
-test('preflight tokenizes only the appended message blocks across turns', async () => {
-  const seen: string[] = [];
-  await withTestEnvAndServer(async ({ stub }) => {
-    const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
-    const promptTokenCounter = new PromptTokenCounter();
-    const first = wire(TURN_ONE);
-    const second = wire(TURN_TWO);
-
-    await preflightPlannerPromptBudget({ config, prompt: first, maxPromptTokens: 8_000, promptTokenCounter });
-    const counted = await preflightPlannerPromptBudget({ config, prompt: second, maxPromptTokens: 8_000, promptTokenCounter });
-
-    assert.deepEqual(seen, [first.text, second.segments[1]]);
-    assert.equal(counted.promptTokenCount, second.text.length);
-  }, { tokenizeTokenCount: trackingTokenizer(seen) });
-});
-
-test('a reused count whose drift could reach the prompt limit is recounted exactly', async () => {
-  const seen: string[] = [];
-  await withTestEnvAndServer(async ({ stub }) => {
-    const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
-    const promptTokenCounter = new PromptTokenCounter();
-    const first = wire(TURN_ONE);
-    const second = wire(TURN_TWO);
-    const maxPromptTokens = second.text.length + WIRE_SEGMENT_DRIFT_TOKENS;
-
-    await preflightPlannerPromptBudget({ config, prompt: first, maxPromptTokens, promptTokenCounter });
-    const counted = await preflightPlannerPromptBudget({ config, prompt: second, maxPromptTokens, promptTokenCounter });
-
-    assert.deepEqual(seen, [first.text, second.segments[1], second.text]);
+    const [thinkingBody, plainBody] = bodies;
+    assert.deepEqual(thinkingBody?.text, [{ role: 'user', content: 'turn one' }]);
+    assert.deepEqual(templateKwargs(thinkingBody).tools, [GREP_TOOL]);
+    assert.equal(templateKwargs(thinkingBody).enable_thinking, true);
+    assert.equal(templateKwargs(plainBody).enable_thinking, false);
+    assert.equal(counted.promptTokenCount, JSON.stringify(thinkingBody).length);
+    assert.equal(counted.tokenCountSource, 'exl3');
     assert.equal(counted.ok, true);
-  }, { tokenizeTokenCount: trackingTokenizer(seen) });
+  }, {
+    tokenizeTokenCount: (content, parsed) => {
+      bodies.push(parsed);
+      return bodyTokenCount(content, parsed);
+    },
+  });
 });
 
-test('a reused count clear of the prompt limit by its drift is kept', async () => {
-  const seen: string[] = [];
+test('a repeated preflight tokenizes only the appended message as plain text', async () => {
+  const bodies: Dict[] = [];
   await withTestEnvAndServer(async ({ stub }) => {
     const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
     const promptTokenCounter = new PromptTokenCounter();
-    const maxPromptTokens = wire(TURN_TWO).text.length + WIRE_SEGMENT_DRIFT_TOKENS + 1;
+    const preflight = (messages: ChatMessage[]) => preflightPlannerPromptBudget({
+      config, messages, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000, promptTokenCounter,
+    });
 
-    await preflightPlannerPromptBudget({ config, prompt: wire(TURN_ONE), maxPromptTokens, promptTokenCounter });
-    await preflightPlannerPromptBudget({ config, prompt: wire(TURN_TWO), maxPromptTokens, promptTokenCounter });
+    const first = await preflight(TURN_ONE);
+    const second = await preflight(TURN_TWO);
 
-    assert.equal(seen.length, 2);
-  }, { tokenizeTokenCount: trackingTokenizer(seen) });
-});
-
-test('preflight without a counter counts each prompt whole', async () => {
-  const seen: string[] = [];
-  await withTestEnvAndServer(async ({ stub }) => {
-    const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
-
-    await preflightPlannerPromptBudget({ config, prompt: wire(TURN_ONE), maxPromptTokens: 124_000 });
-    await preflightPlannerPromptBudget({ config, prompt: wire(TURN_TWO), maxPromptTokens: 124_000 });
-
-    assert.deepEqual(seen, [wire(TURN_ONE).text, wire(TURN_TWO).text]);
-  }, { tokenizeTokenCount: trackingTokenizer(seen) });
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1]?.text, 'assistant\n\nturn two\n');
+    // The drift allowance is not part of the prompt size.
+    assert.equal(second.promptTokenCount, first.promptTokenCount + 'assistant\n\nturn two\n'.length);
+    assert.equal(second.promptChars > first.promptChars, true);
+  }, {
+    tokenizeTokenCount: (content, parsed) => {
+      bodies.push(parsed);
+      return bodyTokenCount(content, parsed);
+    },
+  });
 });
 
 test('an unreachable tokenizer falls back to the estimate and keeps the last good count', async () => {
-  const seen: string[] = [];
+  const bodies: Dict[] = [];
   let available = true;
   await withTestEnvAndServer(async ({ stub }) => {
     const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
     const promptTokenCounter = new PromptTokenCounter();
-    const third = wire([...TURN_TWO, { role: 'user', content: 'turn three' }]);
+    const preflight = (messages: ChatMessage[]) => preflightPlannerPromptBudget({
+      config, messages, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000, promptTokenCounter,
+    });
 
-    await preflightPlannerPromptBudget({ config, prompt: wire(TURN_ONE), maxPromptTokens: 8_000, promptTokenCounter });
+    await preflight(TURN_ONE);
     available = false;
-    const estimated = await preflightPlannerPromptBudget({ config, prompt: wire(TURN_TWO), maxPromptTokens: 8_000, promptTokenCounter });
+    const estimated = await preflight(TURN_TWO);
     available = true;
-    await preflightPlannerPromptBudget({ config, prompt: third, maxPromptTokens: 8_000, promptTokenCounter });
+    await preflight([...TURN_TWO, { role: 'user', content: 'turn three' }]);
 
     assert.equal(estimated.tokenCountSource, 'estimate');
     assert.equal(estimated.tokenizationAttempted, true);
-    assert.equal(seen.at(-1), third.segments.slice(1).join(''));
+    assert.equal(estimated.promptTokenCount > 0, true);
+    assert.equal(bodies.at(-1)?.text, 'assistant\n\nturn two\nuser\n\nturn three\n');
   }, {
-    tokenizeTokenCount: (content) => {
-      seen.push(content);
-      return available ? content.length : null;
+    tokenizeTokenCount: (content, parsed) => {
+      bodies.push(parsed);
+      return available ? bodyTokenCount(content, parsed) : null;
+    },
+  });
+});
+
+test('preflight without a config estimates without calling the engine', async () => {
+  const bodies: Dict[] = [];
+  await withTestEnvAndServer(async () => {
+    const estimated = await preflightPlannerPromptBudget({
+      messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000,
+    });
+
+    assert.equal(estimated.tokenCountSource, 'estimate');
+    assert.equal(estimated.tokenizationAttempted, false);
+    assert.equal(estimated.promptChars, `user\n\nturn one\n${JSON.stringify([GREP_TOOL])}`.length);
+    assert.equal(bodies.length, 0);
+  }, {
+    tokenizeTokenCount: (content, parsed) => {
+      bodies.push(parsed);
+      return bodyTokenCount(content, parsed);
     },
   });
 });

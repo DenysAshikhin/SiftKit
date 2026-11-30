@@ -8,7 +8,6 @@ import {
 } from '../planner-protocol.ts';
 import type { ChatMessage } from '../planner-chat-message.ts';
 import { countPlannerPromptTokens } from '../prompt-budget.ts';
-import { renderWirePrompt } from '../wire-prompt.ts';
 import type { JsonLogger } from '../types.ts';
 import { ProgressReporter } from './progress-reporter.ts';
 import { TokenUsageTracker } from './token-usage.ts';
@@ -65,11 +64,9 @@ export class TerminalSynthesizer {
     // remainder of the window; no prompt limit applies to a terminal answer.
     const measurement = await countPlannerPromptTokens({
       config: this.options.useEstimatedTokensOnly ? undefined : this.options.config,
-      prompt: renderWirePrompt({
-        messages: terminalMessages,
-        tools: input.executing.tools,
-        includeReasoningContent: input.executing.flags.reasoningContentEnabled,
-      }),
+      messages: terminalMessages,
+      tools: input.executing.tools,
+      thinking: input.executing.flags,
     });
     const synthesisPromptTokenCount = measurement.promptTokenCount;
     // Nothing is compacted after a terminal answer, so it may spend the compaction reserve.

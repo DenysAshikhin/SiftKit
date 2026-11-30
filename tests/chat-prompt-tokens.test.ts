@@ -136,18 +136,19 @@ test('images are left out of the exact body and counted as the flat allowance', 
   assert.equal(counted.tokenCount, countFakeTokens(renderFakeChatTemplate([{ role: 'user', content: [text] }]), 1));
 });
 
-test('reasoning counts only on assistant turns after the last user message', async () => {
+test('every sent reasoning block counts, before or after the last user message', async () => {
   await using engine = await FakeEngine.start();
   const messages: InferenceChatMessage[] = [
     { role: 'user', content: 'First.' },
-    { role: 'assistant', content: 'Early.', reasoning_content: 'dropped thought' },
+    { role: 'assistant', content: 'Early.', reasoning_content: 'early thought' },
     { role: 'user', content: 'Second.' },
-    { role: 'assistant', content: 'Late.', reasoning_content: [{ type: 'text', text: 'kept thought' }] },
+    { role: 'assistant', content: 'Late.', reasoning_content: [{ type: 'text', text: 'late thought' }] },
   ];
 
+  // TabbyAPI preserves reasoning whenever a message carries it, so no template setting drops it.
   const counted = await count(engine, new PromptTokenCounter(), messages, []);
 
-  assert.equal(counted.plainText, 'user\n\nFirst.\nassistant\n\nEarly.\nuser\n\nSecond.\nassistant\nkept thought\nLate.\n');
+  assert.equal(counted.plainText, 'user\n\nFirst.\nassistant\nearly thought\nEarly.\nuser\n\nSecond.\nassistant\nlate thought\nLate.\n');
 });
 
 test('a failed tokenization reports not-ok with the prompt plain text', async () => {

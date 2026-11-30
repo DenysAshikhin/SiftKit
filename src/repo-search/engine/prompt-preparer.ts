@@ -10,8 +10,7 @@ import {
 import type { ChatMessage } from '../planner-chat-message.ts';
 import type { InferenceToolDefinition } from '../../llm-protocol/types.ts';
 import { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
-import { preflightPlannerPromptBudget, type PreflightResult } from '../prompt-budget.ts';
-import { renderWirePrompt, type WirePrompt } from '../wire-prompt.ts';
+import { plannerPromptChars, preflightPlannerPromptBudget, type PreflightResult } from '../prompt-budget.ts';
 import type { JsonLogger } from '../types.ts';
 import { ProgressReporter } from './progress-reporter.ts';
 import { TranscriptManager } from './transcript-manager.ts';
@@ -93,12 +92,16 @@ export class PromptPreparer {
 
   private readonly promptTokenCounter = new PromptTokenCounter();
 
-  /** Rendered once per preflight: its char length feeds the progress events that fire before the count. */
-  private renderWirePromptForTurn(): WirePrompt {
-    return renderWirePrompt({
-      messages: this.options.transcript.getMessages(),
-      tools: this.options.plannerTools,
-      includeReasoningContent: this.options.thinking.reasoningContentEnabled,
+  private turnPrompt() {
+    return { messages: this.options.transcript.getMessages(), tools: this.options.plannerTools, thinking: this.options.thinking };
+  }
+
+  private preflightTurn(config: SiftConfig | undefined): Promise<PreflightResult> {
+    return preflightPlannerPromptBudget({
+      ...this.turnPrompt(),
+      config,
+      maxPromptTokens: this.options.budget.maxPromptTokens,
+      promptTokenCounter: this.promptTokenCounter,
     });
   }
 
@@ -139,8 +142,7 @@ export class PromptPreparer {
       turn,
       messageCount: transcript.length,
     });
-    let prompt = this.renderWirePromptForTurn();
-    let promptChars = prompt.text.length;
+    const promptChars = plannerPromptChars(this.turnPrompt());
     promptRenderSpan?.end({ promptChars });
     const preflightSpan = this.options.timingRecorder?.start('repo.prompt.preflight', {
       taskId,
@@ -152,12 +154,7 @@ export class PromptPreparer {
     if (preflightConfig) {
       progress.tokenizeStart(turn, promptChars);
     }
-    let preflight = await preflightPlannerPromptBudget({
-      config: preflightConfig,
-      prompt,
-      maxPromptTokens: budget.maxPromptTokens,
-      promptTokenCounter: this.promptTokenCounter,
-    });
+    let preflight = await this.preflightTurn(preflightConfig);
     preflightSpan?.end({
       promptTokenCount: preflight.promptTokenCount,
       overflowTokens: preflight.overflowTokens,
@@ -244,17 +241,10 @@ export class PromptPreparer {
         turn,
         droppedMessageCount: compacted.droppedMessageCount,
       });
-      prompt = this.renderWirePromptForTurn();
-      promptChars = prompt.text.length;
       if (preflightConfig) {
-        progress.tokenizeStart(turn, promptChars);
+        progress.tokenizeStart(turn, plannerPromptChars(this.turnPrompt()));
       }
-      const afterCompaction = await preflightPlannerPromptBudget({
-        config: preflightConfig,
-        prompt,
-        maxPromptTokens: budget.maxPromptTokens,
-        promptTokenCounter: this.promptTokenCounter,
-      });
+      const afterCompaction = await this.preflightTurn(preflightConfig);
       if (afterCompaction.tokenizationAttempted) {
         progress.tokenizeDone(turn, afterCompaction.promptChars, afterCompaction);
       }

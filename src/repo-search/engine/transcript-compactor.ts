@@ -9,7 +9,6 @@ import {
 import { findPlannerContextViolation, type ChatMessage } from '../planner-chat-message.ts';
 import { buildCompactionSummaryInstruction } from '../prompts.ts';
 import { countPlannerPromptTokens, countTokensWithFallback } from '../prompt-budget.ts';
-import { renderWirePrompt } from '../wire-prompt.ts';
 import type { JsonLogger } from '../types.ts';
 import type { InferenceActivityObserver } from '../../lib/progress-writer.ts';
 import { TokenUsageTracker } from './token-usage.ts';
@@ -254,11 +253,9 @@ export class TranscriptCompactor implements TranscriptCompaction {
     const generationTokenCeiling = Math.max(0, Math.floor(this.options.compactionReserveTokens));
     const measurement = await countPlannerPromptTokens({
       config: this.tokenCountConfig,
-      prompt: renderWirePrompt({
-        messages: summaryRequestMessages,
-        tools: state.tools,
-        includeReasoningContent: state.flags.reasoningContentEnabled,
-      }),
+      messages: summaryRequestMessages,
+      tools: state.tools,
+      thinking: state.flags,
     });
     const promptTokenCount = measurement.promptTokenCount;
     const remainingTokens = this.options.totalContextTokens - promptTokenCount - COMPACTION_WINDOW_MARGIN_TOKENS;

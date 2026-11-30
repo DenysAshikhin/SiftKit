@@ -60,8 +60,10 @@ async function runOneTurnAgainstServer(options: { plannerTools?: readonly Infere
     req.on('end', () => {
       if (req.method === 'POST' && req.url === '/v1/token/encode') {
         const parsed = asObject(parseJsonValueText(body || '{}'));
+        // A message body is measured whole, so its chat_template_kwargs tools count too.
+        const counted = typeof parsed.text === 'string' ? parsed.text : JSON.stringify(parsed);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(tabbyTokenEncodeResponse(Math.max(1, Math.ceil(String(parsed.text || '').length / 4)))));
+        res.end(JSON.stringify(tabbyTokenEncodeResponse(Math.max(1, Math.ceil(counted.length / 4)))));
         return;
       }
       if (req.method === 'POST' && req.url === '/v1/chat/completions') {

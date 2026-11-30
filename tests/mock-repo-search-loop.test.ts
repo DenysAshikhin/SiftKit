@@ -14,18 +14,17 @@ import {
   buildScorecard,
   type TaskResult,
 } from '../src/repo-search/engine.ts';
-import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
+import { resolveRepoSearchPlannerToolDefinitions, type PlannerThinkingFlags } from '../src/repo-search/planner-protocol.ts';
 import type { ChatMessage } from '../src/repo-search/planner-chat-message.ts';
-import { renderWirePrompt } from '../src/repo-search/wire-prompt.ts';
 import { buildRepoToolRequestedCommand } from '../src/repo-search/engine/repo-tools.ts';
 import { TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
 import { POST_LIMIT_ANSWER_SLACK_TURNS, resolvePlannerThinkingFlags } from '../src/repo-search/engine/task-loop-support.ts';
 import { RepoSearchRuntimeProfile } from '../src/repo-search/engine/runtime-profile.ts';
 import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts';
-import { preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
+import { plannerPromptChars, preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
 import type { ModelRuntimePreset, SiftConfig } from '../src/config/types.ts';
 import { mockSiftConfig } from './helpers/mock-config.ts';
-import { estimateTokenCount, getTokenEstimateCharactersPerToken } from '../src/lib/token-estimate.ts';
+import { estimateTokenCountFromCharacters, getTokenEstimateCharactersPerToken } from '../src/lib/token-estimate.ts';
 import { buildTaskInitialUserPrompt, buildTaskSystemPrompt } from '../src/repo-search/prompts.ts';
 import { toProtocolTools } from '../src/providers/inference.ts';
 import type { RepoSearchProgressEvent } from '../src/repo-search/types.ts';
@@ -884,16 +883,16 @@ test('runTaskLoop records line-read stats for the lines a fitted read actually r
   );
 });
 
+const NO_THINKING: PlannerThinkingFlags = { thinkingEnabled: false, reasoningContentEnabled: false, preserveThinking: false };
+
 test('preflightPlannerPromptBudget reports overflow against context budget', async () => {
   const preflight = await preflightPlannerPromptBudget({
-    prompt: renderWirePrompt({
-      messages: [
-        { role: 'system', content: 'system' },
-        { role: 'user', content: 'x '.repeat(10000) },
-      ],
-      tools: [],
-      includeReasoningContent: false,
-    }),
+    messages: [
+      { role: 'system', content: 'system' },
+      { role: 'user', content: 'x '.repeat(10000) },
+    ],
+    tools: [],
+    thinking: NO_THINKING,
     maxPromptTokens: 3000,
   });
 
@@ -904,23 +903,20 @@ test('preflightPlannerPromptBudget reports overflow against context budget', asy
 });
 
 test('preflightPlannerPromptBudget accepts a prompt at the limit and overflows one token past it', async () => {
-  const prompt = renderWirePrompt({
-    messages: [
-      { role: 'system', content: 'system' },
-      { role: 'user', content: 'x '.repeat(500) },
-    ],
-    tools: [],
-    includeReasoningContent: false,
-  });
-  const measured = await preflightPlannerPromptBudget({ prompt, maxPromptTokens: 1_000_000 });
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'system' },
+    { role: 'user', content: 'x '.repeat(500) },
+  ];
+  const prompt = { messages, tools: [], thinking: NO_THINKING };
+  const measured = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: 1_000_000 });
   const promptTokenCount = measured.promptTokenCount;
 
-  const atLimit = await preflightPlannerPromptBudget({ prompt, maxPromptTokens: promptTokenCount });
+  const atLimit = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: promptTokenCount });
   assert.equal(atLimit.ok, true);
   assert.equal(atLimit.maxPromptBudget, promptTokenCount);
   assert.equal(atLimit.overflowTokens, 0);
 
-  const oneOver = await preflightPlannerPromptBudget({ prompt, maxPromptTokens: promptTokenCount - 1 });
+  const oneOver = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: promptTokenCount - 1 });
   assert.equal(oneOver.ok, false);
   assert.equal(oneOver.maxPromptBudget, promptTokenCount - 1);
   assert.equal(oneOver.overflowTokens, 1);
@@ -932,22 +928,22 @@ test('preflightPlannerPromptBudget counts tool schemas against context budget', 
     { role: 'user', content: 'short request' },
   ];
   const withoutTools = await preflightPlannerPromptBudget({
-    prompt: renderWirePrompt({ messages, tools: [], includeReasoningContent: false }),
+    messages,
+    tools: [],
+    thinking: NO_THINKING,
     maxPromptTokens: 200,
   });
   const withTools = await preflightPlannerPromptBudget({
-    prompt: renderWirePrompt({
-      messages,
-      tools: [{
-        type: 'function',
-        function: {
-          name: 'grep',
-          description: 'provider tools and response schema '.repeat(900),
-          parameters: { type: 'object' },
-        },
-      }],
-      includeReasoningContent: false,
-    }),
+    messages,
+    tools: [{
+      type: 'function',
+      function: {
+        name: 'grep',
+        description: 'provider tools and response schema '.repeat(900),
+        parameters: { type: 'object' },
+      },
+    }],
+    thinking: NO_THINKING,
     maxPromptTokens: 200,
   });
 
@@ -2454,30 +2450,30 @@ function turnOnePromptTokens(events: JsonObject[]): number {
   return Number(budget.promptTokenCount);
 }
 
-/** The wire prompt the loop preflights on turn 1 for runHistoryLoop's transcript. */
-function renderTurnOnePrompt(taskKind: LoopTaskKind, historyChars: number): string {
-  return renderWirePrompt({
+/** The plain-text length of the prompt the loop preflights on turn 1 for runHistoryLoop's transcript. */
+function turnOnePromptChars(taskKind: LoopTaskKind, historyChars: number): number {
+  return plannerPromptChars({
     messages: [
       { role: 'system', content: buildTaskSystemPrompt(MOCK_LOOP_DEFAULTS.systemContext, BLIND_ZONE_TOOLS) },
       ...blindZoneHistory(historyChars),
       { role: 'user', content: taskKind === 'chat' ? BLIND_ZONE_QUESTION : buildTaskInitialUserPrompt(BLIND_ZONE_QUESTION) },
     ],
     tools: toProtocolTools(BLIND_ZONE_TOOLS),
-    includeReasoningContent: resolvePlannerThinkingFlags(MOCK_LOOP_DEFAULTS.config).reasoningContentEnabled,
-  }).text;
+    thinking: resolvePlannerThinkingFlags(MOCK_LOOP_DEFAULTS.config),
+  });
 }
 
 /**
  * Sizes the history so turn 1 lands exactly on the prompt limit: healthy preflight, zero
  * tool-result capacity. Mock mode preflights with the config-less estimator, so the
- * rendered prompt is counted the same way here and the padding is exact by construction.
+ * prompt is counted the same way here and the padding is exact by construction.
  */
 function historyCharsForPromptLimit(taskKind: LoopTaskKind, totalContextTokens: number): number {
   const budget = new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens, maxTurns: 6 });
-  const fixedChars = renderTurnOnePrompt(taskKind, 0).length;
+  const fixedChars = turnOnePromptChars(taskKind, 0);
   const historyChars = budget.maxPromptTokens * getTokenEstimateCharactersPerToken(undefined) - fixedChars;
   assert.ok(historyChars > 0, `the fixed prompt (${fixedChars} chars) must sit below the limit`);
-  assert.equal(estimateTokenCount(undefined, renderTurnOnePrompt(taskKind, historyChars)), budget.maxPromptTokens);
+  assert.equal(estimateTokenCountFromCharacters(undefined, turnOnePromptChars(taskKind, historyChars)), budget.maxPromptTokens);
   return historyChars;
 }
 
