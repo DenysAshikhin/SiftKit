@@ -22,6 +22,7 @@ import {
   writePromptCacheEpochReset,
 } from '../repo-search/engine/transcript-compactor.ts';
 import { TokenUsageTracker } from '../repo-search/engine/token-usage.ts';
+import { PromptTokenCounter } from '../providers/prompt-token-counter.ts';
 import { DEFAULT_TIMEOUT_MS, resolvePlannerThinkingFlags } from '../repo-search/engine/task-loop-support.ts';
 import { RepoSearchOutputFormatter } from '../repo-search/output-format.ts';
 import { InferenceRequestBuilder } from '../llm-protocol/inference-request-builder.ts';
@@ -386,6 +387,7 @@ export async function condenseChatSession(
       model,
       presetId: admittedModel.id,
     },
+    promptTokenCounter: new PromptTokenCounter(),
   });
   // No system message: chat's system prompt is composed per request, and the compactor
   // summarizes everything below the system slot anyway. There is no turn either — this

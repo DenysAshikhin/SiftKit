@@ -8,6 +8,7 @@ import {
 } from '../planner-protocol.ts';
 import type { ChatMessage } from '../planner-chat-message.ts';
 import { countPlannerPromptTokens } from '../prompt-budget.ts';
+import type { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
 import type { JsonLogger } from '../types.ts';
 import { ProgressReporter } from './progress-reporter.ts';
 import { TokenUsageTracker } from './token-usage.ts';
@@ -29,6 +30,7 @@ export class TerminalSynthesizer {
     progress: ProgressReporter;
     tokenUsage: TokenUsageTracker;
     throughputAudit: ThroughputAuditOperation;
+    promptTokenCounter: PromptTokenCounter;
   };
 
   constructor(options: {
@@ -43,6 +45,7 @@ export class TerminalSynthesizer {
     progress: ProgressReporter;
     tokenUsage: TokenUsageTracker;
     throughputAudit: ThroughputAuditOperation;
+    promptTokenCounter: PromptTokenCounter;
   }) {
     this.options = options;
   }
@@ -67,12 +70,13 @@ export class TerminalSynthesizer {
       messages: terminalMessages,
       tools: input.executing.tools,
       thinking: input.executing.flags,
+      promptTokenCounter: this.options.promptTokenCounter,
     });
     const synthesisPromptTokenCount = measurement.promptTokenCount;
     // Nothing is compacted after a terminal answer, so it may spend the compaction reserve.
     const synthesisMaxTokens = resolveFinalGenerationTokenLimit({
       totalContextTokens: this.options.totalContextTokens,
-      promptTokenCount: synthesisPromptTokenCount,
+      promptTokenCount: measurement.promptTokenCeiling,
     });
     this.options.logger?.write({
       kind: 'task_terminal_synthesis_requested',

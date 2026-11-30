@@ -9,7 +9,7 @@ import {
 } from '../planner-protocol.ts';
 import type { ChatMessage } from '../planner-chat-message.ts';
 import type { InferenceToolDefinition } from '../../llm-protocol/types.ts';
-import { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
+import type { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
 import { plannerPromptChars, preflightPlannerPromptBudget, type PreflightResult } from '../prompt-budget.ts';
 import type { JsonLogger } from '../types.ts';
 import { ProgressReporter } from './progress-reporter.ts';
@@ -67,6 +67,7 @@ export class PromptPreparer {
       progress: ProgressReporter;
       logger: JsonLogger | null;
       timingRecorder: TemporaryTimingRecorder | null;
+      promptTokenCounter: PromptTokenCounter;
     };
 
   constructor(
@@ -85,12 +86,11 @@ export class PromptPreparer {
       progress: ProgressReporter;
       logger: JsonLogger | null;
       timingRecorder: TemporaryTimingRecorder | null;
+      promptTokenCounter: PromptTokenCounter;
     },
   ) {
     this.options = options;
   }
-
-  private readonly promptTokenCounter = new PromptTokenCounter();
 
   private turnPrompt() {
     return { messages: this.options.transcript.getMessages(), tools: this.options.plannerTools, thinking: this.options.thinking };
@@ -101,7 +101,7 @@ export class PromptPreparer {
       ...this.turnPrompt(),
       config,
       maxPromptTokens: this.options.budget.maxPromptTokens,
-      promptTokenCounter: this.promptTokenCounter,
+      promptTokenCounter: this.options.promptTokenCounter,
     });
   }
 

@@ -9,6 +9,7 @@ import {
 import { findPlannerContextViolation, type ChatMessage } from '../planner-chat-message.ts';
 import { buildCompactionSummaryInstruction } from '../prompts.ts';
 import { countPlannerPromptTokens, countTokensWithFallback } from '../prompt-budget.ts';
+import type { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
 import type { JsonLogger } from '../types.ts';
 import type { InferenceActivityObserver } from '../../lib/progress-writer.ts';
 import { TokenUsageTracker } from './token-usage.ts';
@@ -135,6 +136,7 @@ export class TranscriptCompactor implements TranscriptCompaction {
     abortSignal: AbortSignal | undefined;
     activityObserver?: InferenceActivityObserver;
     throughputAudit: ThroughputAuditOperation;
+    promptTokenCounter: PromptTokenCounter;
   };
 
   constructor(options: {
@@ -151,6 +153,7 @@ export class TranscriptCompactor implements TranscriptCompaction {
     abortSignal: AbortSignal | undefined;
     activityObserver?: InferenceActivityObserver;
     throughputAudit: ThroughputAuditOperation;
+    promptTokenCounter: PromptTokenCounter;
   }) {
     this.options = options;
   }
@@ -256,9 +259,12 @@ export class TranscriptCompactor implements TranscriptCompaction {
       messages: summaryRequestMessages,
       tools: state.tools,
       thinking: state.flags,
+      promptTokenCounter: this.options.promptTokenCounter,
+      // A drifting count that could leave less than the summary minimum is recounted exactly.
+      maxPromptTokens: this.options.totalContextTokens - COMPACTION_WINDOW_MARGIN_TOKENS - COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS,
     });
     const promptTokenCount = measurement.promptTokenCount;
-    const remainingTokens = this.options.totalContextTokens - promptTokenCount - COMPACTION_WINDOW_MARGIN_TOKENS;
+    const remainingTokens = this.options.totalContextTokens - measurement.promptTokenCeiling - COMPACTION_WINDOW_MARGIN_TOKENS;
     const requestedTokens = splitCompactionGenerationTokens(generationTokenCeiling);
     const outputTokens = Math.min(requestedTokens.outputTokens, Math.max(remainingTokens, 0));
     const reasoningTokens = Math.min(

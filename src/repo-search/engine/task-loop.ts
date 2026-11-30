@@ -22,6 +22,7 @@ import type {
 import { NativePlannerResponseError, NativePlannerToolCallError } from '../../planner-protocol/native-actions.ts';
 import type { InferenceToolDefinition, NormalizedInferenceChatResponse } from '../../llm-protocol/types.ts';
 import { toProtocolTools } from '../../providers/inference.ts';
+import { PromptTokenCounter } from '../../providers/prompt-token-counter.ts';
 import { buildIgnorePolicy, type IgnorePolicy } from '../command-safety.ts';
 import {
   PLANNER_REASONING_BUDGET_MESSAGE,
@@ -197,6 +198,8 @@ export class TaskLoop {
   private readonly progress: ProgressReporter;
   private readonly transcript: TranscriptManager;
   private readonly promptPreparer: PromptPreparer;
+  /** One per run: the preparer, compactor and synthesizer reuse each other's counts. */
+  private readonly promptTokenCounter = new PromptTokenCounter();
   private readonly toolActions: ToolActionProcessor;
 
   private readonly commands: TaskCommand[] = [];
@@ -323,12 +326,14 @@ export class TaskLoop {
           abortSignal: options.abortSignal,
           activityObserver: this.progress,
           throughputAudit: options.throughputAudit,
+          promptTokenCounter: this.promptTokenCounter,
         }),
       backgroundJobs: options.backgroundJobs ?? null,
       queueDelivery: options.queueDelivery ?? null,
       progress: this.progress,
       logger: options.logger || null,
       timingRecorder: options.timingRecorder || null,
+      promptTokenCounter: this.promptTokenCounter,
     });
     this.toolActions = this.buildToolActionProcessor(task, options);
   }
@@ -977,6 +982,7 @@ export class TaskLoop {
       progress: this.progress,
       tokenUsage: this.tokenUsage,
       throughputAudit: this.options.throughputAudit,
+      promptTokenCounter: this.promptTokenCounter,
     });
     const executing = this.executingPlannerRequest;
     if (!executing) {

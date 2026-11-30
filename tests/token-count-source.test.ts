@@ -5,6 +5,7 @@ import {
   countTokensWithFallbackDetailed,
   preflightPlannerPromptBudget,
 } from '../src/repo-search/prompt-budget.ts';
+import { PromptTokenCounter } from '../src/providers/prompt-token-counter.ts';
 import type { PlannerThinkingFlags } from '../src/repo-search/planner-protocol.ts';
 import type { InferenceBackendId } from '../src/config/types.ts';
 import type { SiftConfig } from '../src/config/index.ts';
@@ -40,6 +41,7 @@ for (const engine of ['exl3'] as const) {
         tools: [],
         thinking: THINKING,
         maxPromptTokens: 124_000,
+        promptTokenCounter: new PromptTokenCounter(),
       });
       assert.equal(preflight.promptTokenCount, STUB_TOKEN_COUNT);
       assert.equal(preflight.tokenCountSource, engine);
@@ -63,6 +65,7 @@ test('an unreachable server tokenizer falls back to the local estimate, not the 
       tools: [],
       thinking: THINKING,
       maxPromptTokens: 124_000,
+      promptTokenCounter: new PromptTokenCounter(),
     });
     assert.equal(preflight.tokenCountSource, 'estimate');
   });
@@ -84,6 +87,7 @@ test('a tokenizer that refuses the message body falls back to the estimate sourc
       tools: [{ type: 'function', function: { name: 'grep', description: 'search', parameters: { type: 'object' } } }],
       thinking: THINKING,
       maxPromptTokens: 124_000,
+      promptTokenCounter: new PromptTokenCounter(),
     });
     assert.equal(preflight.tokenCountSource, 'estimate');
   }, {

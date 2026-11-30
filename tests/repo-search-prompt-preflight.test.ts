@@ -52,9 +52,9 @@ test('preflight counts the messages and tools through the chat template', async 
     const config = activateEngine(asRuntimeSiftConfig(stub.state.config), 'exl3');
 
     const counted = await preflightPlannerPromptBudget({
-      config, messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000,
+      config, messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000, promptTokenCounter: new PromptTokenCounter(),
     });
-    await preflightPlannerPromptBudget({ config, messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_OFF, maxPromptTokens: 8_000 });
+    await preflightPlannerPromptBudget({ config, messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_OFF, maxPromptTokens: 8_000, promptTokenCounter: new PromptTokenCounter() });
 
     const [thinkingBody, plainBody] = bodies;
     assert.deepEqual(thinkingBody?.text, [{ role: 'user', content: 'turn one' }]);
@@ -129,7 +129,7 @@ test('preflight without a config estimates without calling the engine', async ()
   const bodies: Dict[] = [];
   await withTestEnvAndServer(async () => {
     const estimated = await preflightPlannerPromptBudget({
-      messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000,
+      messages: TURN_ONE, tools: [GREP_TOOL], thinking: THINKING_ON, maxPromptTokens: 8_000, promptTokenCounter: new PromptTokenCounter(),
     });
 
     assert.equal(estimated.tokenCountSource, 'estimate');

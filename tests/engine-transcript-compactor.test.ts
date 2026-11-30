@@ -8,11 +8,12 @@ import {
   COMPACTION_SUMMARY_MARKER,
   CONTINUE_WORK_MESSAGE,
   TranscriptCompactor,
+  type CompactionOutcome,
 } from '../src/repo-search/engine/transcript-compactor.ts';
 import { TaskResultSchema } from '../src/repo-search/engine/task-loop-support.ts';
 import { TokenUsageTracker } from '../src/repo-search/engine/token-usage.ts';
 import { COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, COMPACTION_WINDOW_MARGIN_TOKENS, TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
-import type { JsonSerializable } from '../src/lib/json-types.ts';
+import { isJsonObject, type JsonSerializable } from '../src/lib/json-types.ts';
 import type { JsonLogger } from '../src/repo-search/types.ts';
 import { parseJsonValueText } from '../src/lib/json.ts';
 import {
@@ -22,14 +23,20 @@ import {
   serializeProtocolMessages,
 } from '../src/repo-search/planner-protocol.ts';
 import { findPlannerContextViolation, type ChatMessage } from '../src/repo-search/planner-chat-message.ts';
-import { buildMockScorecard, TEST_THROUGHPUT_AUDIT_OPERATION } from './_test-helpers.ts';
-import { mockOfflineSiftConfig } from './helpers/mock-config.ts';
+import { buildMockScorecard, TEST_THROUGHPUT_AUDIT_OPERATION, withTestEnvAndServer, type Dict } from './_test-helpers.ts';
+import { asRuntimeSiftConfig, mockOfflineSiftConfig } from './helpers/mock-config.ts';
 import { DEAD_BASE_URL } from './helpers/dead-endpoints.ts';
 import { getAddressInfo } from './helpers/dashboard-http.ts';
 import { buildTabbyUsage, errorFrame, sendChatCompletionSse } from './helpers/streaming-client.ts';
 import type { MockPlannerResponseInput } from '../src/planner-protocol/mock-response.ts';
 import { toProtocolTools } from '../src/providers/inference.ts';
 import { PROMPT_COMPACTION_RESERVE_TOKENS } from '../src/lib/context-token-budget.ts';
+import { PromptTokenCounter } from '../src/providers/prompt-token-counter.ts';
+import { CHAT_MESSAGE_DRIFT_TOKENS } from '../src/providers/chat-prompt-tokens.ts';
+import { preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
+import { buildCompactionSummaryInstruction } from '../src/repo-search/prompts.ts';
+import { getConfiguredEngineBaseUrl } from '../src/config/index.ts';
+import { renderFakeChatTemplate } from './helpers/in-process-tabby.ts';
 
 const PLANNER_TOOLS = toProtocolTools(resolveRepoSearchPlannerToolDefinitions(['read']));
 const NEW_EPOCH = {
@@ -89,6 +96,7 @@ function makeCompactor(
     tokenUsage: new TokenUsageTracker(config, true),
     logger,
     abortSignal: undefined,
+    promptTokenCounter: new PromptTokenCounter(),
   });
 }
 
@@ -202,6 +210,7 @@ test('chat compaction sends only completed history to the real summary request',
       tokenUsage: new TokenUsageTracker(config, true),
       logger: null,
       abortSignal: undefined,
+      promptTokenCounter: new PromptTokenCounter(),
     });
 
     await compactor.compact({
@@ -268,6 +277,7 @@ test('a summary attempt rejected as empty still counts toward the run throughput
       tokenUsage,
       logger: null,
       abortSignal: undefined,
+      promptTokenCounter: new PromptTokenCounter(),
     });
     const result = await compactor.compact({
       taskId: 't1',
@@ -407,6 +417,7 @@ async function startCapturingCompactor(totalContextTokens: number, logged: Array
     tokenUsage: new TokenUsageTracker(config, true),
     logger: { path: 'memory', write: (event) => { logged.push(event); } },
     abortSignal: undefined,
+    promptTokenCounter: new PromptTokenCounter(),
   });
   return { compactor, capturedRequests, server };
 }
@@ -480,6 +491,7 @@ test('a window below the reservation plus summary minimum fails loudly with an i
     tokenUsage: new TokenUsageTracker(config, true),
     logger: { path: 'memory', write: (event) => { logged.push(event); } },
     abortSignal: undefined,
+    promptTokenCounter: new PromptTokenCounter(),
   });
   const messages: ChatMessage[] = [
     { role: 'system', content: 'SYSTEM PROMPT' },
@@ -524,6 +536,7 @@ test('a caller with no turn is reported as such instead of borrowing turn zero',
     tokenUsage: new TokenUsageTracker(config, true),
     logger: { path: 'memory', write: (event) => { logged.push(event); } },
     abortSignal: undefined,
+    promptTokenCounter: new PromptTokenCounter(),
   });
 
   const outcome = await compactor.compact({
@@ -749,6 +762,7 @@ test('a history whose kept reasoning overfills the window is summarized without 
     totalContextTokens: 32_000, compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, useEstimatedTokensOnly: true,
     mockResponses: [{ content: 'SUMMARY BODY' }], tokenUsage: new TokenUsageTracker(config, true),
     logger: { path: 'memory', write(event: Record<string, JsonSerializable>) { logged.push(event); } }, abortSignal: undefined,
+    promptTokenCounter: new PromptTokenCounter(),
   });
   // The planner's cache prefix holds the reasoning, so the stripped request must not claim that prefix.
   const executing = captureExecutingPlannerRequest(serializeProtocolMessages(messages, true), THINKING_FLAGS, PLANNER_TOOLS, 0);
@@ -818,6 +832,7 @@ test('a diverging planner-origin summary history compacts from a new epoch', asy
     totalContextTokens: 32_000, compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, useEstimatedTokensOnly: true,
     mockResponses: [{ content: 'SUMMARY BODY' }], tokenUsage: new TokenUsageTracker(config, true),
     logger: { path: 'memory', write(event: Record<string, JsonSerializable>) { logged.push(event); } }, abortSignal: undefined,
+    promptTokenCounter: new PromptTokenCounter(),
   });
   const executing = captureExecutingPlannerRequest(serializeProtocolMessages(executingPrefix, false), flags, PLANNER_TOOLS, 0);
 
@@ -844,6 +859,77 @@ test('the summary budget leaves the page margin below the physical window', asyn
   assert.equal(outcome.summaryGenerationTokenBudget <= 12_000 - COMPACTION_WINDOW_MARGIN_TOKENS, true);
 });
 
+const INSTRUCTION_TAIL = `user\n\n${buildCompactionSummaryInstruction()}\n`;
+
+const EncodedMessagesSchema = z.array(z.object({ role: z.string(), content: z.string().nullable().optional() }).passthrough());
+
+// One token per character of the fake template, so an exact count stays within the drift of the plain-text count.
+function bodyTokenCount(content: string, parsed: Dict): number {
+  if (!Array.isArray(parsed.text)) return content.length;
+  const tools = isJsonObject(parsed.chat_template_kwargs) ? parsed.chat_template_kwargs.tools : undefined;
+  return renderFakeChatTemplate(EncodedMessagesSchema.parse(parsed.text), tools).length;
+}
+
+type RunCounterCompaction = { bodies: Dict[]; encodesBefore: number; totalContextTokens: number; outcome: CompactionOutcome };
+
+/** Preflights the run's turn on one counter, then compacts it on the same counter in a window sized from that count. */
+async function compactOnRunCounter(windowAfterCount: (countedTokens: number) => number): Promise<RunCounterCompaction> {
+  const bodies: Dict[] = [];
+  const results: RunCounterCompaction[] = [];
+  await withTestEnvAndServer(async ({ stub }) => {
+    const config = asRuntimeSiftConfig(stub.state.config);
+    const promptTokenCounter = new PromptTokenCounter();
+    const preflight = await preflightPlannerPromptBudget({
+      config, messages: transcript().slice(0, 4), tools: PLANNER_TOOLS, thinking: NEW_EPOCH.flags,
+      maxPromptTokens: 1_000_000, promptTokenCounter,
+    });
+    const encodesBefore = bodies.length;
+    const totalContextTokens = windowAfterCount(preflight.promptTokenCount + INSTRUCTION_TAIL.length);
+    const compactor = new TranscriptCompactor({
+      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, config, baseUrl: getConfiguredEngineBaseUrl(config), model: 'mock-model',
+      timeoutMs: 5_000, totalContextTokens, compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, useEstimatedTokensOnly: false,
+      mockResponses: [{ content: 'SUMMARY BODY' }], tokenUsage: new TokenUsageTracker(config, true), logger: null,
+      abortSignal: undefined, promptTokenCounter,
+    });
+    const outcome = await compactor.compact({
+      taskId: 't1', turn: 4, messages: transcript().slice(0, 4), mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH,
+    });
+    results.push({ bodies, encodesBefore, totalContextTokens, outcome });
+  }, {
+    tokenizeTokenCount: (content, parsed) => {
+      bodies.push(parsed);
+      return bodyTokenCount(content, parsed);
+    },
+  });
+  const [result] = results;
+  if (!result) throw new Error('The compaction never ran.');
+  return result;
+}
+
+test('the first summary fit reuses the run count, tokenizes only the instruction and fits against count plus drift', async () => {
+  // The drifted count and the page margin leave exactly 10,000 tokens, under the 15,000 reserve.
+  const { bodies, encodesBefore, outcome } = await compactOnRunCounter(
+    (countedTokens) => countedTokens + CHAT_MESSAGE_DRIFT_TOKENS + COMPACTION_WINDOW_MARGIN_TOKENS + 10_000,
+  );
+
+  assert.deepEqual(bodies[encodesBefore], { text: INSTRUCTION_TAIL, add_bos_token: false });
+  assert.equal(outcome.summaryGenerationTokenBudget, 10_000);
+});
+
+test('a drifting summary count that could cross the summary minimum is recounted exactly', async () => {
+  // The drifted count lands exactly on the line below which the summary minimum no longer fits.
+  const { bodies, encodesBefore, totalContextTokens, outcome } = await compactOnRunCounter(
+    (countedTokens) => countedTokens + CHAT_MESSAGE_DRIFT_TOKENS + COMPACTION_WINDOW_MARGIN_TOKENS + COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS,
+  );
+
+  assert.deepEqual(bodies[encodesBefore], { text: INSTRUCTION_TAIL, add_bos_token: false });
+  const recount = bodies[encodesBefore + 1];
+  assert.ok(recount && Array.isArray(recount.text));
+  assert.deepEqual(recount.text.map((message) => (isJsonObject(message) ? message.role : null)), ['system', 'user', 'assistant', 'tool', 'user']);
+  assert.equal(outcome.summaryGenerationTokenBudget, totalContextTokens - bodyTokenCount('', recount) - COMPACTION_WINDOW_MARGIN_TOKENS);
+  assert.equal(outcome.summaryOutputTokenBudget >= COMPACTION_SUMMARY_MIN_OUTPUT_TOKENS, true);
+});
+
 test('a summary request rejected as too long is not resent', async () => {
   let requests = 0;
   const server = http.createServer((request, response) => {
@@ -864,6 +950,7 @@ test('a summary request rejected as too long is not resent', async () => {
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, config, baseUrl: `http://127.0.0.1:${getAddressInfo(server).port}`,
       model: 'mock-model', timeoutMs: 5_000, totalContextTokens: 32_000, compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS,
       useEstimatedTokensOnly: true, mockResponses: undefined, tokenUsage: new TokenUsageTracker(config, true), logger: null, abortSignal: undefined,
+      promptTokenCounter: new PromptTokenCounter(),
     });
     await assert.rejects(
       compactor.compact({ taskId: 't1', turn: 93, messages: transcript(), mockResponseIndex: 0, retention: { kind: 'continue_work' }, cacheOrigin: NEW_EPOCH }),

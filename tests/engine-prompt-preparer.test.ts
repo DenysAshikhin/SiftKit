@@ -23,6 +23,7 @@ import { RepoSearchRuntimeProfile } from '../src/repo-search/engine/runtime-prof
 import type { RepoSearchTaskKind } from '../src/repo-search/task-kind.ts';
 import type { MockPlannerResponseInput } from '../src/planner-protocol/mock-response.ts';
 import { toProtocolTools } from '../src/providers/inference.ts';
+import { PromptTokenCounter } from '../src/providers/prompt-token-counter.ts';
 import { PROMPT_COMPACTION_RESERVE_TOKENS } from '../src/lib/context-token-budget.ts';
 import { TEST_THROUGHPUT_AUDIT_OPERATION } from './_test-helpers.ts';
 
@@ -41,6 +42,7 @@ function makePreparer(
 ): PromptPreparer {
   const config = mockOfflineSiftConfig();
   const plannerTools = toProtocolTools(resolveRepoSearchPlannerToolDefinitions());
+  const promptTokenCounter = new PromptTokenCounter();
   const logger = {
     path: 'memory',
     write(event: Record<string, JsonSerializable>): void {
@@ -69,6 +71,7 @@ function makePreparer(
       tokenUsage: new TokenUsageTracker(config, true),
       logger,
       abortSignal: undefined,
+      promptTokenCounter,
     }),
     progress: new ProgressReporter({
       progressWriter: new SilentProgressWriter<RepoSearchProgressEvent>(),
@@ -80,6 +83,7 @@ function makePreparer(
     timingRecorder: null,
     backgroundJobs,
     queueDelivery,
+    promptTokenCounter,
   });
 }
 

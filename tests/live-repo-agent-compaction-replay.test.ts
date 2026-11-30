@@ -26,6 +26,7 @@ import {
 } from '../src/repo-search/planner-protocol.ts';
 import type { ChatMessage } from '../src/repo-search/planner-chat-message.ts';
 import { preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
+import { PromptTokenCounter } from '../src/providers/prompt-token-counter.ts';
 import { ProgressReporter } from '../src/repo-search/engine/progress-reporter.ts';
 import { PromptPreparer } from '../src/repo-search/engine/prompt-preparer.ts';
 import { RepoSearchRuntimeProfile } from '../src/repo-search/engine/runtime-profile.ts';
@@ -236,6 +237,7 @@ test('approximate historical replay compacts the failed repo-agent turn and resu
     tools: plannerTools,
     thinking,
     maxPromptTokens: budget.maxPromptTokens,
+    promptTokenCounter: new PromptTokenCounter(),
   });
   assert.ok(
     Math.abs(replayPreflight.promptTokenCount - source.sourcePromptTokenCount)
@@ -250,6 +252,7 @@ test('approximate historical replay compacts the failed repo-agent turn and resu
       events.push(event);
     },
   };
+  const promptTokenCounter = new PromptTokenCounter();
   const preparer = new PromptPreparer({
     taskId: 'live-repo-agent-compaction-replay',
     config,
@@ -272,6 +275,7 @@ test('approximate historical replay compacts the failed repo-agent turn and resu
       tokenUsage: new TokenUsageTracker(config, false),
       logger,
       abortSignal: undefined,
+      promptTokenCounter,
     }),
     progress: new ProgressReporter({
       progressWriter: new SilentProgressWriter<RepoSearchProgressEvent>(),
@@ -283,6 +287,7 @@ test('approximate historical replay compacts the failed repo-agent turn and resu
     timingRecorder: null,
     backgroundJobs: null,
     queueDelivery: null,
+    promptTokenCounter,
   });
 
   const prepared = await preparer.prepareTurn(REPLAY_TURN, 0, {

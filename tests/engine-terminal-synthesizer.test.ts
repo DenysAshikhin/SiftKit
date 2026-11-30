@@ -11,7 +11,6 @@ import { JsonObjectSchema, type JsonObject, type JsonSerializable } from '../src
 import { parseJsonValueText } from '../src/lib/json.ts';
 import { SilentProgressWriter } from '../src/lib/progress-writer.ts';
 import { CollectingProgressWriter } from './helpers/collecting-progress-writer.ts';
-import { mockOfflineSiftConfig } from './helpers/mock-config.ts';
 import {
   captureExecutingPlannerRequest,
   serializeProtocolMessages,
@@ -21,6 +20,13 @@ import type { ChatMessage } from '../src/repo-search/planner-chat-message.ts';
 import { TEST_THROUGHPUT_AUDIT_OPERATION } from './_test-helpers.ts';
 import { buildTabbyUsage, sendChatCompletionSse } from './helpers/streaming-client.ts';
 import { buildAnswerRepairInstruction, buildTerminalSynthesisInstruction } from '../src/repo-search/prompts.ts';
+import { PromptTokenCounter } from '../src/providers/prompt-token-counter.ts';
+import { CHAT_MESSAGE_DRIFT_TOKENS } from '../src/providers/chat-prompt-tokens.ts';
+import { preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
+import { mockOfflineSiftConfig, mockSiftConfig } from './helpers/mock-config.ts';
+import { countFakeTokens, FakeTabbyLauncher } from './helpers/in-process-tabby.ts';
+import { acquireChildPortLease } from './helpers/test-endpoints.ts';
+import { resolveFinalGenerationTokenLimit } from '../src/lib/context-token-budget.ts';
 
 function makeSynthesizer(tokenUsage: TokenUsageTracker): TerminalSynthesizer {
   return new TerminalSynthesizer({
@@ -40,6 +46,7 @@ function makeSynthesizer(tokenUsage: TokenUsageTracker): TerminalSynthesizer {
       taskStartedAt: Date.now(),
     }),
     tokenUsage,
+    promptTokenCounter: new PromptTokenCounter(),
   });
 }
 
@@ -64,6 +71,7 @@ function makeCollectingSynthesizer(
       taskStartedAt: Date.now(),
     }),
     tokenUsage,
+    promptTokenCounter: new PromptTokenCounter(),
   });
 }
 
@@ -97,6 +105,7 @@ function makeStreamingSynthesizer(options: {
       taskStartedAt: Date.now(),
     }),
     tokenUsage: options.tokenUsage,
+    promptTokenCounter: new PromptTokenCounter(),
   });
 }
 
@@ -434,4 +443,41 @@ test('a terminal synthesis retry keeps the turn prompt at one request', async ()
   assert.ok(first?.kind === 'usage' && last?.kind === 'usage');
   assert.ok(first.record.promptTokens > 0);
   assert.equal(last.record.promptTokens, first.record.promptTokens);
+});
+
+test('synthesis on the run counter tokenizes only its instruction, logs the measured count and sizes against count plus drift', async () => {
+  const lease = await acquireChildPortLease('engine-terminal-synthesizer');
+  const launcher = new FakeTabbyLauncher({ port: lease.port, tokenizeCharsPerToken: 1 });
+  launcher.launch({ command: 'fake-tabby', args: [], workingDirectory: '.', environment: {} });
+  try {
+    while (!launcher.serving) await new Promise((resolve) => setImmediate(resolve));
+    const config = mockSiftConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: launcher.baseUrl }] } } });
+    const promptTokenCounter = new PromptTokenCounter();
+    const input = synthesisInput();
+    const preflight = await preflightPlannerPromptBudget({
+      config, messages: SYNTHESIS_MESSAGES, tools: input.executing.tools, thinking: SYNTHESIS_FLAGS, maxPromptTokens: 1_000_000, promptTokenCounter,
+    });
+    const encodesBefore = launcher.encodeRequests.length;
+    const loggerEvents: Array<Record<string, JsonSerializable>> = [];
+    const synthesizer = new TerminalSynthesizer({
+      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, baseUrl: launcher.baseUrl, model: 'mock-model', timeoutMs: 1_000, config,
+      useEstimatedTokensOnly: false, totalContextTokens: 32_000, streamFinishAsAnswer: false,
+      logger: { path: 'memory', write(event): void { loggerEvents.push(event); } },
+      progress: new ProgressReporter({ progressWriter: new SilentProgressWriter<RepoSearchProgressEvent>(), taskId: 't1', maxTurns: 45, taskStartedAt: Date.now() }),
+      tokenUsage: new TokenUsageTracker(undefined), promptTokenCounter,
+    });
+
+    await synthesizer.synthesize({ ...input, mockResponses: [{ content: 'synthesized answer' }] });
+
+    const instructionTail = `user\n\n${input.instruction}\n`;
+    assert.deepEqual(launcher.encodeRequests[encodesBefore]?.body, { text: instructionTail, add_bos_token: false });
+    const requested = loggerEvents.find((event) => event.kind === 'task_terminal_synthesis_requested');
+    // The log reports the measured count; only the generation limit pads it by the drift.
+    const measured = preflight.promptTokenCount + countFakeTokens(instructionTail, 1);
+    assert.equal(requested?.promptTokenCount, measured);
+    assert.equal(requested?.maxOutputTokens, resolveFinalGenerationTokenLimit({ totalContextTokens: 32_000, promptTokenCount: measured + CHAT_MESSAGE_DRIFT_TOKENS }));
+  } finally {
+    await launcher.stopAll();
+    await lease.release();
+  }
 });

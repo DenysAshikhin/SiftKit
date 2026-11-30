@@ -22,6 +22,7 @@ import { POST_LIMIT_ANSWER_SLACK_TURNS, resolvePlannerThinkingFlags } from '../s
 import { RepoSearchRuntimeProfile } from '../src/repo-search/engine/runtime-profile.ts';
 import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts';
 import { plannerPromptChars, preflightPlannerPromptBudget } from '../src/repo-search/prompt-budget.ts';
+import { PromptTokenCounter } from '../src/providers/prompt-token-counter.ts';
 import type { ModelRuntimePreset, SiftConfig } from '../src/config/types.ts';
 import { mockSiftConfig } from './helpers/mock-config.ts';
 import { estimateTokenCountFromCharacters, getTokenEstimateCharactersPerToken } from '../src/lib/token-estimate.ts';
@@ -894,6 +895,7 @@ test('preflightPlannerPromptBudget reports overflow against context budget', asy
     tools: [],
     thinking: NO_THINKING,
     maxPromptTokens: 3000,
+    promptTokenCounter: new PromptTokenCounter(),
   });
 
   assert.equal(preflight.ok, false);
@@ -908,15 +910,15 @@ test('preflightPlannerPromptBudget accepts a prompt at the limit and overflows o
     { role: 'user', content: 'x '.repeat(500) },
   ];
   const prompt = { messages, tools: [], thinking: NO_THINKING };
-  const measured = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: 1_000_000 });
+  const measured = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: 1_000_000, promptTokenCounter: new PromptTokenCounter() });
   const promptTokenCount = measured.promptTokenCount;
 
-  const atLimit = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: promptTokenCount });
+  const atLimit = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: promptTokenCount, promptTokenCounter: new PromptTokenCounter() });
   assert.equal(atLimit.ok, true);
   assert.equal(atLimit.maxPromptBudget, promptTokenCount);
   assert.equal(atLimit.overflowTokens, 0);
 
-  const oneOver = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: promptTokenCount - 1 });
+  const oneOver = await preflightPlannerPromptBudget({ ...prompt, maxPromptTokens: promptTokenCount - 1, promptTokenCounter: new PromptTokenCounter() });
   assert.equal(oneOver.ok, false);
   assert.equal(oneOver.maxPromptBudget, promptTokenCount - 1);
   assert.equal(oneOver.overflowTokens, 1);
@@ -932,6 +934,7 @@ test('preflightPlannerPromptBudget counts tool schemas against context budget', 
     tools: [],
     thinking: NO_THINKING,
     maxPromptTokens: 200,
+    promptTokenCounter: new PromptTokenCounter(),
   });
   const withTools = await preflightPlannerPromptBudget({
     messages,
@@ -945,6 +948,7 @@ test('preflightPlannerPromptBudget counts tool schemas against context budget', 
     }],
     thinking: NO_THINKING,
     maxPromptTokens: 200,
+    promptTokenCounter: new PromptTokenCounter(),
   });
 
   assert.equal(withoutTools.ok, true);
