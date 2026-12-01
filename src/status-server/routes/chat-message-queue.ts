@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { ChatQueueEnqueueRequestSchema, ChatQueueEditRequestSchema, ChatQueuedMessageIdSchema, ChatMessageQueueResponseSchema, ChatQueueMessageResponseSchema, ChatQueueForceRequestSchema, ChatQueueForceResponseSchema } from '@siftkit/contracts';
+import { CHAT_QUEUE_MAX_CONTENT_CHARS, ChatQueueEnqueueRequestSchema, ChatQueueEditRequestSchema, ChatQueuedMessageIdSchema, ChatMessageQueueResponseSchema, ChatQueueMessageResponseSchema, ChatQueueForceRequestSchema, ChatQueueForceResponseSchema } from '@siftkit/contracts';
 import { toError } from '../../lib/errors.ts';
 import { getChatSessionPath, readChatSessionFromPath } from '../../state/chat-sessions.ts';
 import { getRuntimeRoot } from '../paths.ts';
@@ -9,6 +9,7 @@ import type { RouteEndpoint, RouteMatch } from '../route-table.ts';
 import type { ServerContext } from '../server-types.ts';
 import { SseResponseWriter } from '../sse-response-writer.ts';
 import type { ChatQueueSubscriber } from '../chat-message-queue.ts';
+import { expandSkillContent } from '../chat-skill-invocation.ts';
 import { validateQueuedChatImages } from './chat.ts';
 import { z } from '../../lib/zod.ts';
 
@@ -70,7 +71,11 @@ export class ChatMessageQueueEndpoint implements RouteEndpoint {
         }
         try { validateQueuedChatImages(ctx, session, parsed.data.options.operationKind, parsed.data.images); }
         catch (error) { sendJson(res, 400, { error: toError(error).message }); return; }
-        kind = owner.store.enqueue(sessionId, parsed.data).kind;
+        const { skill, ...request } = parsed.data;
+        const content = expandSkillContent(skill, request.content);
+        if (typeof content !== 'string') { sendJson(res, 400, content); return; }
+        if (skill !== undefined && content.length > CHAT_QUEUE_MAX_CONTENT_CHARS) { sendJson(res, 400, { error: `Message with skill /${skill} exceeds the ${CHAT_QUEUE_MAX_CONTENT_CHARS}-character queue limit.` }); return; }
+        kind = owner.store.enqueue(sessionId, { ...request, content }).kind;
         afterOperationId = parsed.data.afterOperationId;
       } else {
         const parsed = ChatQueueEditRequestSchema.safeParse(body);

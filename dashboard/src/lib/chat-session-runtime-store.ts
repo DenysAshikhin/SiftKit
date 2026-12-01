@@ -27,7 +27,7 @@ export type ChatSessionActivity =
   // A remote session may be working on an orchestrator run, which has no journal operation of its own.
   | { kind: 'remote'; operationKind: ChatSessionActivityKind };
 
-export type SubmittedChatInput = { content: string; images: PendingImage[] };
+export type SubmittedChatInput = { content: string; images: PendingImage[]; skill: string | null };
 
 export type SessionIndicator = 'streaming' | 'tool' | 'failed' | 'completed';
 
@@ -52,6 +52,8 @@ export type ChatSessionRuntime = {
   /** The backend-measured context the running turn generates against; null before its frame. */
   liveTokenBase: ChatStreamPromptEvent | null;
   draft: string;
+  /** The composer's skill chip, sent as `skill` with the next submit. */
+  skillName: string | null;
   pendingImages: PendingImage[];
   submittedInput: SubmittedChatInput | null;
   submissionPhase: ChatSubmissionPhase | null;
@@ -79,7 +81,7 @@ export type ChatSessionRuntimeTransition =
   | { kind: 'recovery'; sessionId: string; reports: ChatRecoveryReport[] }
   | { kind: 'snapshot'; sessionId: string; snapshot: ChatOperationSnapshot }
   | { kind: 'queue'; sessionId: string; queue: ChatMessageQueueState }
-  | { kind: 'queued-submit'; sessionId: string; content: string; images: PendingImage[] }
+  | { kind: 'queued-submit'; sessionId: string; content: string; images: PendingImage[]; skill: string | null }
   | { kind: 'begin'; sessionId: string; operationKind: ChatSessionOperationKind; operationId: string; submissionId?: ChatSubmissionId }
   | { kind: 'attach'; sessionId: string; operationKind: ChatSessionOperationKind; operationId: string }
   | { kind: 'detach'; sessionId: string }
@@ -88,7 +90,7 @@ export type ChatSessionRuntimeTransition =
   // The journal has no operation; an orchestrator run is not a journal operation, so it stays busy.
   | { kind: 'journal-idle'; sessionId: string }
   | { kind: 'approval-clear'; sessionId: string }
-  | { kind: 'submit'; sessionId: string; content: string; images: PendingImage[]; submissionId?: ChatSubmissionId }
+  | { kind: 'submit'; sessionId: string; content: string; images: PendingImage[]; skill: string | null; submissionId?: ChatSubmissionId }
   /** The run settled; the stored session is refreshed through REST, so the live view retires. */
   | { kind: 'terminal'; sessionId: string; terminal: ChatProjectionTerminalRecord }
   | { kind: 'failure'; sessionId: string; message: string; issue?: ChatRecoveryIssue }
@@ -97,6 +99,7 @@ export type ChatSessionRuntimeTransition =
   | { kind: 'control-error'; sessionId: string; message: ChatSessionRuntime['error'] }
   | { kind: 'context-usage'; sessionId: string; contextUsage: ContextUsage }
   | { kind: 'draft'; sessionId: string; draft: string }
+  | { kind: 'skill'; sessionId: string; skillName: string | null }
   | { kind: 'images'; sessionId: string; images: PendingImage[] }
   | { kind: 'append-images'; sessionId: string; images: PendingImage[] }
   | { kind: 'plan-inputs'; sessionId: string; planRepoRootInput: string; planMaxTurnsInput: string }
@@ -114,6 +117,7 @@ function createSessionState(sessionId: string, planRepoRootInput: string): Sessi
       contextUsage: null,
       liveTokenBase: null,
       draft: '',
+      skillName: null,
       pendingImages: [],
       submittedInput: null,
       submissionPhase: null,
@@ -215,6 +219,7 @@ function applyTransition(state: SessionState, transition: ChatSessionRuntimeTran
           ...runtime,
           error: null,
           draft: runtime.draft.trim() === transition.content ? '' : runtime.draft,
+          skillName: runtime.skillName === transition.skill ? null : runtime.skillName,
           pendingImages: runtime.pendingImages.filter((image) => !transition.images.includes(image)),
         },
         live,
@@ -271,8 +276,9 @@ function applyTransition(state: SessionState, transition: ChatSessionRuntimeTran
           ...runtime,
           error: null,
           draft: '',
+          skillName: runtime.skillName === transition.skill ? null : runtime.skillName,
           pendingImages: [],
-          submittedInput: { content: transition.content, images: transition.images },
+          submittedInput: { content: transition.content, images: transition.images, skill: transition.skill },
           submissionPhase: transition.submissionId ? 'sending' : null,
           ownedSubmissionId: transition.submissionId ?? null,
           awaitingResponse: true,
@@ -317,6 +323,7 @@ function applyTransition(state: SessionState, transition: ChatSessionRuntimeTran
           activity: { kind: 'idle' },
           error: transition.message,
           draft: runtime.draft || runtime.submittedInput?.content || '',
+          skillName: runtime.skillName ?? runtime.submittedInput?.skill ?? null,
           pendingImages: [...(runtime.submittedInput?.images ?? []), ...runtime.pendingImages],
           submissionPhase: null,
           ownedSubmissionId: null,
@@ -329,6 +336,8 @@ function applyTransition(state: SessionState, transition: ChatSessionRuntimeTran
       return { runtime: { ...runtime, contextUsage: transition.contextUsage }, live };
     case 'draft':
       return { runtime: { ...runtime, draft: transition.draft }, live };
+    case 'skill':
+      return { runtime: { ...runtime, skillName: transition.skillName }, live };
     case 'images':
       return { runtime: { ...runtime, pendingImages: transition.images }, live };
     case 'append-images':

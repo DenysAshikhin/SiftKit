@@ -1,6 +1,6 @@
 import { basename, extname } from 'node:path';
 
-import type { OrchestratorStartRequest } from '@siftkit/contracts';
+import { splitSkillInvocation, type OrchestratorStartRequest } from '@siftkit/contracts';
 
 import type { SiftConfig } from '../config/types.ts';
 import { linkChatSessionToOrchestratorRun, saveChatSessionMetadata, sessionShowingOrchestratorRun } from '../state/chat-sessions.ts';
@@ -12,7 +12,10 @@ import type { ServerContext } from '../status-server/server-types.ts';
 const SESSION_TITLE_MAX_LENGTH = 72;
 
 function sessionTitle(request: OrchestratorStartRequest): string {
-  const task = request.task?.split('\n')[0]?.trim() ?? '';
+  const invocation = splitSkillInvocation(request.task ?? '');
+  const typed = invocation.text.split('\n')[0]?.trim() ?? '';
+  // A skill with no typed text is named by the skill itself.
+  const task = typed === '' && invocation.skill !== null ? `/${invocation.skill.name}` : typed;
   if (task !== '') return task.length > SESSION_TITLE_MAX_LENGTH ? `${task.slice(0, SESSION_TITLE_MAX_LENGTH - 1)}…` : task;
   const plan = request.planPath === null ? '' : basename(request.planPath, extname(request.planPath)).trim();
   return plan === '' ? 'Orchestrator run' : plan;

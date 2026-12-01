@@ -24,13 +24,14 @@ import {
 import { ToolCallCard } from '../components/ToolCallCard.tsx';
 import { ToolActivityRow } from '../components/ToolActivityRow.tsx';
 import { PendingImageStrip } from '../components/PendingImageStrip.tsx';
+import { SkillPalette, type SkillPaletteHandle } from '../components/SkillPalette.tsx';
 import { ChatPendingQueue, type ChatPendingQueueActions } from '../components/ChatPendingQueue.tsx';
 import { MessageImages } from '../components/MessageImages.tsx';
 import { ChatStatsBar, type ChatSessionStats } from '../components/ChatStatsBar.tsx';
 import { RepoAgentApprovalCard, RepoAgentApprovalRow } from '../components/RepoAgentApprovalCard.tsx';
 import type { RepoAgentDecision } from '../api.ts';
 import {
-  DEFAULT_ORCHESTRATOR_BUDGET, OrchestratorBudgetSchema, REPO_AGENT_DEFAULT_MAX_TURNS, countMemoryNotes, isOrchestratorTerminalPhase, type ApprovalMode, type ChatQuestionReply, type OrchestratorParentActivity,
+  DEFAULT_ORCHESTRATOR_BUDGET, OrchestratorBudgetSchema, REPO_AGENT_DEFAULT_MAX_TURNS, countMemoryNotes, isOrchestratorTerminalPhase, splitSkillInvocation, type ApprovalMode, type ChatQuestionReply, type OrchestratorParentActivity,
 } from '@siftkit/contracts';
 import { ChatQuestionCard } from '../components/ChatQuestionCard.tsx';
 import { RepoAgentApprovalModeControl } from '../components/RepoAgentApprovalModeControl.tsx';
@@ -94,6 +95,7 @@ export type ChatTabProps = ChatPendingQueueActions & {
   onChangePlanRepoRoot(value: string): void;
   onChangePlanMaxTurns(value: string): void;
   onChangeDraft(value: string): void;
+  onChangeSkill(skillName: string | null): void;
   onCreateSession(): Promise<void>;
   onDeleteSession(): Promise<void>;
   onUpdateSessionPreset(presetId: string): Promise<void>;
@@ -189,6 +191,7 @@ export function ChatTab({
   onChangePlanRepoRoot,
   onChangePlanMaxTurns,
   onChangeDraft,
+  onChangeSkill,
   onCreateSession,
   onDeleteSession,
   onUpdateSessionPreset,
@@ -230,6 +233,9 @@ export function ChatTab({
   const chatError = runtime?.error ?? (recoveryBlocked ? 'Conversation recovery needs repair before you can continue. Saved messages remain available.' : null);
   const warnings = runtime?.warnings ?? [];
   const draft = runtime?.draft ?? '';
+  const skillName = runtime?.skillName ?? null;
+  const [caret, setCaret] = React.useState<number | null>(null);
+  const skillPalette = React.useRef<SkillPaletteHandle>(null);
   const pendingImages = runtime?.pendingImages ?? [];
   const effectiveImagePixelCeiling = contextUsage?.effectiveImagePixelCeiling ?? null;
   const savedMessages = selectedSession ? selectedSession.messages : NO_MESSAGES;
@@ -273,11 +279,14 @@ export function ChatTab({
   React.useEffect(() => {
     if (orchestratorRevision !== null) void onRefreshSelectedSession();
   }, [orchestratorRevision]);
-  // The orchestrator needs a folder and accepts a task, a plan path, or both.
+  // A skill alone is a message; the repo modes require typed content.
+  const skillOnlySendable = skillName !== null && chatMode !== 'plan' && chatMode !== 'repo-search' && chatMode !== 'repo-agent';
+  const composerEmpty = !draft.trim() && pendingImages.length === 0 && !skillOnlySendable;
+  // The orchestrator needs a folder and accepts a task, a plan path, or both; a skill expands the task, so it needs one.
   const sendBlocked = sessionPreferencesSaving || (chatMode === 'orchestrator'
     ? repoRoot === '' || orchestratorLive || selectedChatPreset === null || !orchestratorBudget.success
-      || (!draft.trim() && !orchestratorPlanPath.trim())
-    : recoveryBlocked || invalidRepoAgentTurns || (!draft.trim() && pendingImages.length === 0));
+      || (!draft.trim() && !orchestratorPlanPath.trim()) || (skillName !== null && !draft.trim())
+    : recoveryBlocked || invalidRepoAgentTurns || composerEmpty);
 
   const [compactingSessionId, setCompactingSessionId] = React.useState<string | null>(null);
   const compacting = compactingSessionId === selectedSessionId;
@@ -294,6 +303,7 @@ export function ChatTab({
     pendingImageReadState.current.generation += 1;
     pendingImageReadState.current.tail = Promise.resolve();
     setPendingImageReadCount(0);
+    setCaret(null);
   }, [selectedSessionId]);
 
   function enqueuePendingImageRead(files: File[], maxPixels: number): void {
@@ -345,8 +355,10 @@ export function ChatTab({
       budget: orchestratorBudget.data,
       task: task || null,
       planPath: planPath || null,
+      ...(skillName === null ? {} : { skill: skillName }),
     }).then(() => {
       onChangeDraft('');
+      onChangeSkill(null);
     });
   }
 
@@ -546,7 +558,7 @@ export function ChatTab({
             {chatError ? (
               <div className="err-banner">
                 <span>{chatError}</span>
-                <button type="button" className="mini-btn" onClick={dispatchSend} disabled={recoveryBlocked || sessionControlsBusy || invalidRepoAgentTurns || (!draft.trim() && pendingImages.length === 0)}>Retry</button>
+                <button type="button" className="mini-btn" onClick={dispatchSend} disabled={recoveryBlocked || sessionControlsBusy || invalidRepoAgentTurns || composerEmpty}>Retry</button>
                 <a className="mini-btn" href={runLogsHref(null)}>Open logs</a>
               </div>
             ) : null}
@@ -628,6 +640,10 @@ export function ChatTab({
                 pendingCount={pendingImageReadCount}
                 onChange={onPendingImagesChange}
               />
+              <SkillPalette ref={skillPalette} draft={draft} caret={caret} skillName={skillName}
+                onPick={(name, nextDraft) => { onChangeSkill(name); onChangeDraft(nextDraft); setCaret(null); }}
+                onClear={() => onChangeSkill(null)}
+                onClose={() => setCaret(null)} />
               <div className="row">
                 <button
                   type="button"
@@ -642,7 +658,9 @@ export function ChatTab({
                   className="input"
                   placeholder={chatMode === 'plan' ? 'Describe the feature to plan…' : chatMode === 'repo-search' ? 'Enter a repo search query…' : chatMode === 'repo-agent' ? 'Describe the task for the repo agent…' : chatMode === 'orchestrator' ? 'Describe the work to orchestrate, or give a plan path…' : chatMode === 'summary' ? 'Enter a summary request…' : 'Message SiftKit…'}
                   value={draft}
-                  onChange={(event) => onChangeDraft(event.target.value)}
+                  onChange={(event) => { onChangeDraft(event.target.value); setCaret(event.target.selectionStart); }}
+                  onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+                  onKeyDown={(event) => { if (skillPalette.current?.handleKey(event.key)) event.preventDefault(); }}
                   onPaste={handleComposerPaste}
                   rows={2}
                 />
@@ -1043,9 +1061,16 @@ function renderMessageBody(
   if (message.role === 'assistant') {
     return <AssistantAnswerBody message={message} isLive={isLive} isDirectChatMode={isDirectChatMode} />;
   }
+  const { skill, text } = splitSkillInvocation(message.content);
   return (
     <>
-      <p className="user-message">{message.content}</p>
+      {skill ? (
+        <details className="skill-invocation">
+          <summary>skill · /{skill.name}</summary>
+          <pre className="mono">{skill.content}</pre>
+        </details>
+      ) : null}
+      <p className="user-message">{text}</p>
       {images}
     </>
   );

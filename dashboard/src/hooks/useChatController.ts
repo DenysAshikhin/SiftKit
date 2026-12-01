@@ -163,6 +163,11 @@ export function useChatController(deps: {
         chatSessionsHook.setSessionDraft(chatSessionsHook.selectedSessionId, value);
       }
     },
+    onChangeSkill: (skillName: string | null) => {
+      if (chatSessionsHook.selectedSessionId) {
+        chatSessionsHook.setSessionSkill(chatSessionsHook.selectedSessionId, skillName);
+      }
+    },
   };
 
   return { tabProps, selectedSessionId: chatSessionsHook.selectedSessionId };

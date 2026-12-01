@@ -33,7 +33,7 @@ test('operation token metadata survives disconnects and clears when an authorita
     .apply(snapshotFor('s1', { tokenTurns: [{ turn: 1, prompt: PROMPT_FRAME, usage: buildUsageFrame({ turn: 1, record: { thinkingTokens: 20 } }) }] }));
   const tokenTurns = store.getLive('s1').tokenTurns;
   assert.equal(tokenTurns.size, 1);
-  const queued = store.apply({ kind: 'queued-submit', sessionId: 's1', content: 'queued', images: [] })
+  const queued = store.apply({ kind: 'queued-submit', sessionId: 's1', content: 'queued', images: [], skill: null })
     .apply({ kind: 'draft', sessionId: 's1', draft: 'next' });
   assert.equal(queued.getLive('s1').tokenTurns, tokenTurns);
   assert.equal(queued.getLive('s2').tokenTurns.size, 0);
@@ -48,7 +48,7 @@ test('operation token metadata survives disconnects and clears when an authorita
 
 test('a committed view replaces the live transcript and completion preserves the next draft', () => {
   const store = new ChatSessionRuntimeStore().ensureSession('s1', '')
-    .apply({ kind: 'submit', sessionId: 's1', content: 'original', images: [] })
+    .apply({ kind: 'submit', sessionId: 's1', content: 'original', images: [], skill: null })
     .apply({ kind: 'draft', sessionId: 's1', draft: 'still typing' })
     .apply(snapshotFor('s1', { messages: [
       createLiveMessage('u1', 'user_text', 'user', 'original'),
@@ -353,7 +353,7 @@ test('submit moves the draft and images into a live user bubble', () => {
     .ensureSession('s1', '')
     .apply({ kind: 'draft', sessionId: 's1', draft: 'look at this' })
     .apply({ kind: 'append-images', sessionId: 's1', images: [IMAGE_A] })
-    .apply({ kind: 'submit', sessionId: 's1', content: 'look at this', images: [IMAGE_A] });
+    .apply({ kind: 'submit', sessionId: 's1', content: 'look at this', images: [IMAGE_A], skill: null });
 
   const runtime = next.get('s1');
   assert.equal(runtime.draft, '');
@@ -364,13 +364,13 @@ test('submit moves the draft and images into a live user bubble', () => {
   assert.equal(live.liveMessages[0]?.role, 'user');
   assert.equal(live.liveMessages[0]?.content, 'look at this');
   assert.deepEqual(live.liveMessages[0]?.images, [IMAGE_A.dataUrl]);
-  assert.deepEqual(runtime.submittedInput, { content: 'look at this', images: [IMAGE_A] });
+  assert.deepEqual(runtime.submittedInput, { content: 'look at this', images: [IMAGE_A], skill: null });
 });
 
 test('failure restores the submitted draft and images and drops the live bubble', () => {
   const next = new ChatSessionRuntimeStore()
     .ensureSession('s1', '')
-    .apply({ kind: 'submit', sessionId: 's1', content: 'look at this', images: [IMAGE_A, IMAGE_B] })
+    .apply({ kind: 'submit', sessionId: 's1', content: 'look at this', images: [IMAGE_A, IMAGE_B], skill: null })
     .apply({ kind: 'failure', sessionId: 's1', message: 'engine unavailable' });
 
   const runtime = next.get('s1');
@@ -379,6 +379,29 @@ test('failure restores the submitted draft and images and drops the live bubble'
   assert.deepEqual(next.getLive('s1').liveMessages, []);
   assert.equal(runtime.submittedInput, null);
   assert.equal(runtime.error, 'engine unavailable');
+});
+
+test('the skill chip rides with a submit, returns on failure, and a queued submit clears only the chip it sent', () => {
+  const chosen = new ChatSessionRuntimeStore().ensureSession('s1', '')
+    .apply({ kind: 'skill', sessionId: 's1', skillName: 'review' });
+  const submitted = chosen.apply({ kind: 'submit', sessionId: 's1', content: '', images: [], skill: 'review' });
+  assert.equal(submitted.get('s1').skillName, null);
+  assert.deepEqual(submitted.get('s1').submittedInput, { content: '', images: [], skill: 'review' });
+  assert.equal(submitted.apply({ kind: 'failure', sessionId: 's1', message: 'unknown skill' }).get('s1').skillName, 'review');
+  assert.equal(submitted.apply({ kind: 'skill', sessionId: 's1', skillName: 'deploy' })
+    .apply({ kind: 'failure', sessionId: 's1', message: 'unknown skill' }).get('s1').skillName, 'deploy', 'a newer chip wins');
+  // The chip changed between reading the inputs and submitting them: the sent skill is recorded and the newer chip stays.
+  const changed = chosen.apply({ kind: 'skill', sessionId: 's1', skillName: 'deploy' })
+    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [], skill: 'review' });
+  assert.equal(changed.get('s1').skillName, 'deploy');
+  assert.equal(changed.get('s1').submittedInput?.skill, 'review');
+  assert.equal(changed.apply({ kind: 'failure', sessionId: 's1', message: 'unknown skill' }).get('s1').skillName, 'deploy');
+  const cleared = chosen.apply({ kind: 'skill', sessionId: 's1', skillName: null })
+    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [], skill: 'review' })
+    .apply({ kind: 'failure', sessionId: 's1', message: 'unknown skill' });
+  assert.equal(cleared.get('s1').skillName, 'review', 'a failure restores the sent skill when no chip replaced it');
+  assert.equal(chosen.apply({ kind: 'queued-submit', sessionId: 's1', content: '', images: [], skill: 'review' }).get('s1').skillName, null);
+  assert.equal(chosen.apply({ kind: 'queued-submit', sessionId: 's1', content: '', images: [], skill: 'deploy' }).get('s1').skillName, 'review');
 });
 
 test('failure without a submitted input leaves the composer untouched', () => {
@@ -394,7 +417,7 @@ test('failure without a submitted input leaves the composer untouched', () => {
 test('submit marks the session as awaiting the first streamed response', () => {
   const next = new ChatSessionRuntimeStore()
     .ensureSession('s1', '')
-    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [] });
+    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [], skill: null });
 
   assert.equal(next.get('s1').awaitingResponse, true);
 });
@@ -402,7 +425,7 @@ test('submit marks the session as awaiting the first streamed response', () => {
 test('a committed view, a terminal and a failure all end the awaiting state', () => {
   const submitted = new ChatSessionRuntimeStore()
     .ensureSession('s1', '')
-    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [] });
+    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [], skill: null });
 
   assert.equal(submitted.apply(snapshotFor('s1')).get('s1').awaitingResponse, false);
   assert.equal(submitted.apply(terminalFor('s1')).get('s1').awaitingResponse, false);
@@ -412,7 +435,7 @@ test('a committed view, a terminal and a failure all end the awaiting state', ()
 test('terminal clears the submitted input along with the live messages', () => {
   const next = new ChatSessionRuntimeStore()
     .ensureSession('s1', '')
-    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [IMAGE_A] })
+    .apply({ kind: 'submit', sessionId: 's1', content: 'hi', images: [IMAGE_A], skill: null })
     .apply(terminalFor('s1'));
 
   assert.equal(next.get('s1').submittedInput, null);
@@ -426,7 +449,7 @@ test('approval state comes from the actionable committed approval and is cleared
     .apply(snapshotFor('s1', { approval: APPROVAL }));
   assert.deepEqual(pending.get('s1').pendingApproval, APPROVAL);
   assert.equal(pending.apply(snapshotFor('s1', { approval: { ...APPROVAL, actionable: false } })).get('s1').pendingApproval, null);
-  assert.equal(pending.apply({ kind: 'submit', sessionId: 's1', content: 'again', images: [] }).get('s1').pendingApproval, null);
+  assert.equal(pending.apply({ kind: 'submit', sessionId: 's1', content: 'again', images: [], skill: null }).get('s1').pendingApproval, null);
   assert.equal(pending.apply(terminalFor('s1')).get('s1').pendingApproval, null);
   assert.equal(pending.apply({ kind: 'failure', sessionId: 's1', message: 'boom' }).get('s1').pendingApproval, null);
   assert.equal(pending.apply({ kind: 'approval-clear', sessionId: 's1' }).get('s1').pendingApproval, null);
@@ -505,7 +528,7 @@ test('live thinking bubbles carry no self-derived token estimate', () => {
 test('attach adopts a running operation and clears the stale live transcript', () => {
   const store = new ChatSessionRuntimeStore()
     .ensureSession('s1', 'C:/repo')
-    .apply({ kind: 'submit', sessionId: 's1', content: 'old', images: [] })
+    .apply({ kind: 'submit', sessionId: 's1', content: 'old', images: [], skill: null })
     .apply(snapshotFor('s1', { warnings: ['stale warning'] }))
     .apply({ kind: 'control-error', sessionId: 's1', message: 'stale failure' })
     .apply({
@@ -552,7 +575,7 @@ test('detach idles an attached session without a payload, drops the live user bu
       operationKind: 'condense',
       operationId: '4f9c1f9a-0000-4000-8000-000000000000',
     })
-    .apply({ kind: 'submit', sessionId: 's1', content: 'x', images: [] })
+    .apply({ kind: 'submit', sessionId: 's1', content: 'x', images: [], skill: null })
     .apply({ kind: 'draft', sessionId: 's1', draft: 'typed' })
     .apply({ kind: 'detach', sessionId: 's1' });
   const runtime = store.get('s1');

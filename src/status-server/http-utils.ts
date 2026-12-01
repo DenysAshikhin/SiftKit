@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { toError } from '../lib/errors.ts';
 import { JsonRecordReader } from '../lib/json-record-reader.ts';
 import { parseJsonValueText } from '../lib/json.ts';
 import type { JsonObject, JsonSerializable } from '../lib/json-types.ts';
@@ -218,6 +219,16 @@ export function parseJsonBody(bodyText: string): JsonObject {
 export function sendJson(res: ServerResponse, statusCode: number, payload: JsonSerializable): void {
   res.writeHead(statusCode, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(payload));
+}
+
+/** Reads the JSON object body, or answers 400/413 and returns null. */
+export async function readJsonBody(req: IncomingMessage, res: ServerResponse): Promise<JsonObject | null> {
+  try {
+    return parseJsonBody(await readBody(req));
+  } catch (error) {
+    sendBodyReadError(res, toError(error), { error: 'Expected valid JSON object.' });
+    return null;
+  }
 }
 
 /**

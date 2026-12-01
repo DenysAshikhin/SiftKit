@@ -13,11 +13,12 @@ import {
 } from '@siftkit/contracts';
 
 import { toError } from '../../lib/errors.ts';
-import type { JsonObject, JsonSerializable } from '../../lib/json-types.ts';
+import type { JsonSerializable } from '../../lib/json-types.ts';
 import { z } from '../../lib/zod.ts';
 import { OrchestratorRun } from '../../orchestrator/run.ts';
+import { expandSkillContent } from '../chat-skill-invocation.ts';
 import { recordServerError } from '../error-response.ts';
-import { parseJsonBody, readBody, sendBodyReadError, sendJson } from '../http-utils.ts';
+import { readJsonBody, sendJson } from '../http-utils.ts';
 import { rejectNestedAgentSelfCall } from '../nested-agent-call-guard.ts';
 import type { RouteEndpoint, RouteMatch } from '../route-table.ts';
 import type { ServerContext } from '../server-types.ts';
@@ -29,15 +30,6 @@ const OrchestratorEventsRequestSchema = z.object({
 }).strict();
 
 const OrchestratorStatusQuerySchema = z.string().uuid();
-
-async function readJsonBody(req: IncomingMessage, res: ServerResponse): Promise<JsonObject | null> {
-  try {
-    return parseJsonBody(await readBody(req));
-  } catch (error) {
-    sendBodyReadError(res, toError(error), { error: 'Expected valid JSON object.' });
-    return null;
-  }
-}
 
 function knownRun(ctx: ServerContext, res: ServerResponse, runId: string): OrchestratorRunState | null {
   try {
@@ -58,8 +50,18 @@ export class OrchestratorStartEndpoint implements RouteEndpoint {
       sendJson(res, 400, { error: `Invalid orchestrator request: ${parsed.error.issues.map((issue) => issue.message).join('; ')}` });
       return;
     }
+    const { skill, ...request } = parsed.data;
+    if (skill !== undefined && request.task === null) {
+      sendJson(res, 400, { error: 'A skill needs a task.' });
+      return;
+    }
     try {
-      sendJson(res, 202, await OrchestratorRun.start(ctx, parsed.data));
+      const task = request.task === null ? null : expandSkillContent(skill, request.task);
+      if (task !== null && typeof task !== 'string') {
+        sendJson(res, 400, task);
+        return;
+      }
+      sendJson(res, 202, await OrchestratorRun.start(ctx, { ...request, task }));
     } catch (error) {
       sendJson(res, 400, { error: toError(error).message });
     }

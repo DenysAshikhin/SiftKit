@@ -44,8 +44,7 @@ import type {
 } from '../types.ts';
 import type { SettingsTabProps } from '../tabs/SettingsTab.tsx';
 import type { ToastLevel } from './useToasts.ts';
-
-type DashboardTabKey = 'runs' | 'metrics' | 'benchmark' | 'chat' | 'assistant' | 'settings';
+import type { TabKey } from '../tab-keys.ts';
 
 export function createUniquePresetId(existingPresets: ReadonlyArray<{ id: string }>, label: string): string {
   const baseId = createPresetIdFromLabel(label);
@@ -73,7 +72,7 @@ export type SettingsController = {
     onDiscard(): void;
     onCancel(): void;
   };
-  onRequestTabChange(nextTab: DashboardTabKey): void;
+  onRequestTabChange(nextTab: TabKey): void;
   restartDashboardBackendCore(): Promise<boolean>;
 };
 
@@ -83,7 +82,7 @@ export function useSettingsController(deps: {
   tab: string;
   webSearchUsage: WebSearchUsage | null;
   webSearchQuota: ProviderQuota[] | null;
-  onSwitchTab: (tab: DashboardTabKey) => void;
+  onSwitchTab: (tab: TabKey) => void;
 }): SettingsController {
   const [dashboardConfig, setDashboardConfig] = useState<DashboardConfig | null>(null);
   const [savedDashboardConfig, setSavedDashboardConfig] = useState<DashboardConfig | null>(null);
@@ -603,7 +602,7 @@ export function useSettingsController(deps: {
     void continueSettingsAction(continuation);
   }
 
-  function onRequestTabChange(nextTab: DashboardTabKey): void {
+  function onRequestTabChange(nextTab: TabKey): void {
     if (deps.tab === 'settings' && nextTab !== 'settings') {
       requestSettingsAction({ kind: 'switch-tab', nextTab });
       return;

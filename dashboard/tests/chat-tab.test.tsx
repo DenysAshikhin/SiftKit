@@ -13,8 +13,9 @@ import { ChatSessionRuntimeStore, type ChatSessionRuntimeTransition } from '../s
 import { toRuntimeTransitions } from '../src/lib/chat-stream-transitions.ts';
 import { groupMessagesIntoTurns } from '../src/lib/chatTurns.ts';
 import { GatedChatBackend } from '../../tests/helpers/gated-chat-backend.ts';
-import { ChatMessageQueueResponseSchema } from '@siftkit/contracts';
+import { ChatMessageQueueResponseSchema, ChatMessageStreamRequestSchema, renderSkillInvocation, type ChatMessageStreamRequest } from '@siftkit/contracts';
 import { ChatTab } from '../src/tabs/ChatTab.tsx';
+import { useChatController } from '../src/hooks/useChatController.ts';
 import { MarkdownContent } from '../src/components/MarkdownContent.tsx';
 import { summarizeChatSession } from '../src/hooks/useChatSessions.ts';
 import { consumeChatStream } from '../src/api.ts';
@@ -165,7 +166,7 @@ for (const queued of [false, true]) {
     const sessionId = created.session.id;
     const url = `${server.baseUrl}/dashboard/chat/sessions/${sessionId}`;
     const hub = new ChatRuntimeHub(new ChatSessionRuntimeStore().ensureSession(sessionId, '')
-      .apply({ kind: 'submit', sessionId, content: 'inspect', images: [] }));
+      .apply({ kind: 'submit', sessionId, content: 'inspect', images: [], skill: null }));
     let session = created.session;
     const props = (runtimeHub = hub) => buildProps({ selectedSessionId: sessionId, selectedSession: session, sessions: [summarizeChatSession(session)], runtimeHub });
     const view = renderComponent(<ChatTab {...props()} />);
@@ -187,7 +188,7 @@ for (const queued of [false, true]) {
             assert.equal(response.statusCode, 200);
             const tokenTurns = hub.getStore().getLive(sessionId).tokenTurns;
             act(() => hub.apply({ kind: 'queue', sessionId, queue: ChatMessageQueueResponseSchema.parse(response.body).queue },
-              { kind: 'queued-submit', sessionId, content: `queued ${index}`, images: [] }));
+              { kind: 'queued-submit', sessionId, content: `queued ${index}`, images: [], skill: null }));
             assert.equal(hub.getStore().getLive(sessionId).tokenTurns, tokenTurns);
           }
         }
@@ -680,6 +681,23 @@ test('orchestrator mode can start with only a typed folder', () => {
       runtimeHub: new ChatRuntimeHub(buildDefaultStore(ORCHESTRATOR_SESSION.id)
         .apply({ kind: 'plan-inputs', sessionId: ORCHESTRATOR_SESSION.id, planRepoRootInput: 'C:/typed', planMaxTurnsInput: '' })) })} />);
     assert.equal(screen.getByRole('button', { name: 'Run orchestrator' }).hasAttribute('disabled'), false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('orchestrator mode cannot start a skill without a typed task, even with a plan path', () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => { throw new Error(`Unexpected fetch ${String(input)}`); };
+  const hub = new ChatRuntimeHub(buildDefaultStore(ORCHESTRATOR_SESSION.id)
+    .apply({ kind: 'draft', sessionId: ORCHESTRATOR_SESSION.id, draft: '' })
+    .apply({ kind: 'skill', sessionId: ORCHESTRATOR_SESSION.id, skillName: 'review' }));
+  try {
+    renderComponent(<ChatTab {...orchestratorProps({ selectedSession: { ...ORCHESTRATOR_SESSION, orchestratorRunId: null },
+      selectedSessionId: ORCHESTRATOR_SESSION.id, runtimeHub: hub })} />);
+    fireEvent.change(screen.getByLabelText('Orchestrator plan path'), { target: { value: 'docs/plan.md' } });
+    const run = () => screen.getByRole('button', { name: 'Run orchestrator' });
+    assert.equal(run().hasAttribute('disabled'), true, 'the server rejects a skill without a task');
+    act(() => hub.apply({ kind: 'draft', sessionId: ORCHESTRATOR_SESSION.id, draft: 'do it' }));
+    assert.equal(run().hasAttribute('disabled'), false);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -1351,7 +1369,7 @@ test('a submitted message renders as a pending bubble instead of staying in the 
     .ensureSession(SESSION_A.id, '')
     .apply({ kind: 'context-usage', sessionId: SESSION_A.id, contextUsage: CONTEXT_USAGE })
     .apply({ kind: 'begin', sessionId: SESSION_A.id, operationKind: 'message', operationId: OPERATION_ID })
-    .apply({ kind: 'submit', sessionId: SESSION_A.id, content: 'describe this', images: [{ dataUrl: IMAGE, note: null }] });
+    .apply({ kind: 'submit', sessionId: SESSION_A.id, content: 'describe this', images: [{ dataUrl: IMAGE, note: null }], skill: null });
   const markup = render({
     runtimeHub: new ChatRuntimeHub(store),
   });
@@ -1366,7 +1384,7 @@ test('the pending bubble survives a control error that arrives before the stream
   const store = new ChatSessionRuntimeStore()
     .ensureSession(SESSION_A.id, '')
     .apply({ kind: 'begin', sessionId: SESSION_A.id, operationKind: 'message', operationId: OPERATION_ID })
-    .apply({ kind: 'submit', sessionId: SESSION_A.id, content: 'describe this', images: [] })
+    .apply({ kind: 'submit', sessionId: SESSION_A.id, content: 'describe this', images: [], skill: null })
     .apply({ kind: 'control-error', sessionId: SESSION_A.id, message: 'repo root is dirty' });
   const markup = render({
     runtimeHub: new ChatRuntimeHub(store),
@@ -1380,7 +1398,7 @@ test('the pending bubble clears once the assistant starts streaming', () => {
   const pending = new ChatSessionRuntimeStore()
     .ensureSession(SESSION_A.id, '')
     .apply({ kind: 'begin', sessionId: SESSION_A.id, operationKind: 'message', operationId: OPERATION_ID })
-    .apply({ kind: 'submit', sessionId: SESSION_A.id, content: 'describe this', images: [] });
+    .apply({ kind: 'submit', sessionId: SESSION_A.id, content: 'describe this', images: [], skill: null });
   const store = applyLiveTranscript(pending, SESSION_A.id, [{ kind: 'answer', delta: { turn: 1, offset: 0, text: 'here it is' } }], { operationKind: 'message' });
   const markup = render({
     runtimeHub: new ChatRuntimeHub(store),
@@ -1654,7 +1672,7 @@ function buildThinkingStore(options: {
 }, steps: readonly LiveTranscriptStep[] = []): ChatSessionRuntimeStore {
   const store = new ChatSessionRuntimeStore()
     .ensureSession(SESSION_B.id, '')
-    .apply({ kind: 'submit', sessionId: SESSION_B.id, content: options.content, images: options.images })
+    .apply({ kind: 'submit', sessionId: SESSION_B.id, content: options.content, images: options.images, skill: null })
     .apply({
       kind: 'begin', sessionId: SESSION_B.id, operationKind: options.operationKind, operationId: OPERATION_ID,
     });
@@ -2184,4 +2202,73 @@ test('status updates lead the live turn, the current one last, and fold together
   assert.deepEqual([...folded?.querySelectorAll('li') ?? []].map((item) => item.textContent), ['Reading first.', 'Making sure it holds.']);
   const onlyUpdates = new window.DOMParser().parseFromString(render({ selectedSession: { ...SESSION_A, messages: [row('s1', 'assistant_status_update', 'Reading first.')] } }), 'text/html');
   assert.equal(onlyUpdates.querySelector('details.status-updates summary')?.textContent, 'Updates (1)', 'a run stopped before its answer keeps them too');
+});
+
+/** The real controller and tab, as the app mounts them. */
+function ControlledChatTab() {
+  const { tabProps } = useChatController({ enqueueToast: () => {}, refreshToken: 0, dashboardConfig: null,
+    requestDashboardDataRefresh: () => {}, refreshSelectedRunDetail: async () => {} });
+  return <ChatTab {...tabProps} />;
+}
+
+/** A stream that stays open until the client aborts it. */
+function heldStream(signal: AbortSignal | null | undefined, first?: string): Response {
+  return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+    if (first !== undefined) controller.enqueue(new TextEncoder().encode(first));
+    signal?.addEventListener('abort', () => controller.close(), { once: true });
+  } }), { headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+test('a skill picked from the composer is sent as the message skill and the chip clears on send', async () => {
+  const sessionUrl = `/dashboard/chat/sessions/${SESSION_B.id}`;
+  const sent: ChatMessageStreamRequest[] = [];
+  const originalFetch = globalThis.fetch;
+  const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status });
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === '/dashboard/chat/sessions') return json({ sessions: [summarizeChatSession(SESSION_B)] });
+    if (url === '/dashboard/chat/operations') return json({ operations: [] });
+    if (url === sessionUrl) return json({ session: SESSION_B, contextUsage: BASE_CONTEXT_USAGE });
+    if (url === `${sessionUrl}/repo-agent/active` || url === `${sessionUrl}/operation/stream`) return json({ error: 'none' }, 404);
+    if (url === `${sessionUrl}/queue/stream`) return heldStream(init?.signal, `event: queue\ndata: ${JSON.stringify({ sessionId: SESSION_B.id,
+      revision: 0, paused: false, force: null, messages: [], activeOperationId: null, activeOperationKind: null })}\n\n`);
+    if (url === '/dashboard/skills') return json({ root: 'C:/skills', skills: [{ name: 'review', description: 'Review the diff.', files: [], error: null }] });
+    if (url === `${sessionUrl}/messages/stream`) {
+      sent.push(ChatMessageStreamRequestSchema.parse(JSON.parse(String(init?.body))));
+      return heldStream(init?.signal);
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+  const view = renderComponent(<ControlledChatTab />);
+  try {
+    const input = await screen.findByPlaceholderText('Message SiftKit…');
+    fireEvent.change(input, { target: { value: '/re' } });
+    await screen.findByText('/review');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    assert.ok(screen.getByText('skill · /review'));
+    assert.ok(input instanceof window.HTMLTextAreaElement);
+    assert.equal(input.value, '', 'the picked /query leaves the draft');
+    const send = screen.getByRole('button', { name: 'Send' });
+    assert.equal(send.hasAttribute('disabled'), false, 'a skill alone is a sendable message');
+    await act(async () => { fireEvent.click(send); });
+    await waitFor(() => assert.equal(sent.length, 1));
+    assert.equal(sent[0]?.skill, 'review');
+    assert.equal(sent[0]?.content, '');
+    assert.equal(screen.queryByText('skill · /review'), null);
+  } finally {
+    view.unmount();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a user message that invokes a skill shows the skill collapsed above the typed text', () => {
+  const doc = { name: 'review', description: 'Review the diff.', body: '# Review\nCheck it.', files: [] };
+  const session = { ...SESSION_B, messages: [msg({ id: 'u1', role: 'user', kind: 'user_text', content: renderSkillInvocation(doc, 'hi') })] };
+  const view = renderComponent(<ChatTab {...buildProps({ selectedSessionId: SESSION_B.id, selectedSession: session })} />);
+  const block = view.container.querySelector('details.skill-invocation');
+  assert.ok(block);
+  assert.equal(block.hasAttribute('open'), false);
+  assert.equal(block.querySelector('summary')?.textContent, 'skill · /review');
+  assert.equal(block.querySelector('pre')?.textContent, '# Review\nCheck it.');
+  assert.equal(view.container.querySelector('p.user-message')?.textContent, 'hi');
 });

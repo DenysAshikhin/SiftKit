@@ -22,3 +22,4 @@ export * from './assistant-desktop.ts';
 export * from './vault-markdown.ts';
 export * from './vault-body.ts';
 export * from './vault.ts';
+export * from './skills.ts';

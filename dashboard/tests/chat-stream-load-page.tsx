@@ -26,7 +26,7 @@ const session = { ...SESSION_A, id: LOAD_SESSION_ID, messages: Array.from({ leng
   ? msg({ id: `h${String(index)}`, role: 'user', kind: 'user_text', content: `Question ${String(index)}: what changed?` })
   : msg({ id: `h${String(index)}`, kind: 'assistant_answer', content: HISTORY_ANSWER, sourceRunId: `run-${String(index)}` }))) };
 const hub = new ChatRuntimeHub(buildDefaultStore(session.id)
-  .apply({ kind: 'submit', sessionId: session.id, content: 'go', images: [], submissionId: LOAD_SUBMISSION_ID }));
+  .apply({ kind: 'submit', sessionId: session.id, content: 'go', images: [], skill: null, submissionId: LOAD_SUBMISSION_ID }));
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => { requestAnimationFrame(() => resolve()); });

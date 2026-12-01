@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ModelPresetReferenceSchema, ModelRuntimePresetSchema } from './config.ts';
 import { ImageDataUrlSchema, ImageMetadataSchema, sumImageTokens } from './image.ts';
 import { InferenceThroughputSchema, ThroughputRatesSchema } from './inference-throughput.ts';
+import { SkillNameSchema } from './skills.ts';
 
 /** How a run ended. These stay distinct: a stop is not a failure and a restart is not a completion. */
 export const ChatRunTerminalCauseSchema = z.enum([
@@ -456,6 +457,7 @@ const ChatStreamExecutionFields = {
 export const ChatMessageStreamRequestSchema = z.strictObject({
   ...ChatStreamSubmissionIdentitySchema.shape,
   content: z.string(),
+  skill: SkillNameSchema.optional(),
   images: z.array(ImageDataUrlSchema).optional(),
   assistantContent: z.string().optional(),
   maxTurns: z.number().int().positive().optional(),
@@ -466,6 +468,7 @@ export type ChatMessageStreamRequest = z.infer<typeof ChatMessageStreamRequestSc
 export const ChatRepoStreamRequestSchema = z.strictObject({
   ...ChatStreamSubmissionIdentitySchema.shape,
   content: z.string().trim().min(1),
+  skill: SkillNameSchema.optional(),
   images: z.array(ImageDataUrlSchema).optional(),
   repoRoot: z.string().trim().min(1).optional(),
   model: z.string().optional(),
@@ -477,6 +480,7 @@ export type ChatRepoStreamRequest = z.infer<typeof ChatRepoStreamRequestSchema>;
 
 export const ChatRepoAgentStreamRequestSchema = z.strictObject({
   content: z.string().trim().min(1),
+  skill: SkillNameSchema.optional(),
   images: z.array(ImageDataUrlSchema).optional(),
   repoRoot: z.string().trim().min(1).optional(),
   approval: ApprovalModeSchema,
@@ -532,9 +536,10 @@ export const ChatQueueEnqueueRequestSchema = z.strictObject({
   /** A busy submission may continue this normally completed operation if it just settled. */
   afterOperationId: ChatOperationIdSchema.optional(),
   content: z.string().max(CHAT_QUEUE_MAX_CONTENT_CHARS),
+  skill: SkillNameSchema.optional(),
   images: z.array(ImageDataUrlSchema).max(CHAT_QUEUE_MAX_IMAGES).default([]),
   options: ChatQueueSendOptionsSchema,
-}).refine((request) => request.content.trim().length > 0 || request.images.length > 0, {
+}).refine((request) => request.content.trim().length > 0 || request.images.length > 0 || request.skill !== undefined, {
   message: 'Expected content or images.',
 });
 export type ChatQueueEnqueueRequest = z.infer<typeof ChatQueueEnqueueRequestSchema>;

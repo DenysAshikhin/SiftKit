@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ReactNode } from 'react';
-import type { TabKey } from '../App.tsx';
+import type { TabKey } from '../tab-keys.ts';
 
 export type RailItem = { tab: TabKey; label: string; title: string; icon: ReactNode };
 
@@ -16,6 +16,7 @@ export const RAIL_ITEMS: readonly RailItem[] = [
     tab: 'assistant', label: 'Memory', title: 'Memory vault',
     icon: <><circle cx="10" cy="10" r="7" /><path d="M7 10h6M10 7v6" /></>,
   },
+  { tab: 'skills', label: 'Skills', title: 'Skills', icon: <path d="M7 4l-4 6 4 6M13 4l4 6-4 6M11 3l-2 14" /> },
   {
     tab: 'settings', label: 'Settings', title: 'Settings',
     icon: <><path d="M4 6h12M4 10h12M4 14h12" /><circle cx="8" cy="6" r="1.6" /><circle cx="13" cy="10" r="1.6" /><circle cx="6" cy="14" r="1.6" /></>,

@@ -201,7 +201,7 @@ test('two streams complete out of order without crossing session state', async (
 
 test('premature stream close is interrupted without restoring accepted work as a fresh draft', async () => {
   const drain = new StoreDrain();
-  drain.store = drain.store.apply({ kind: 'submit', sessionId: 'session-a', content: 'accepted work', images: [], submissionId: SUBMISSION_ID })
+  drain.store = drain.store.apply({ kind: 'submit', sessionId: 'session-a', content: 'accepted work', images: [], skill: null, submissionId: SUBMISSION_ID })
     .apply({ kind: 'draft', sessionId: 'session-a', draft: 'new draft' });
   await drain.drain(prematureStream(), 'session-a', true);
   assert.equal(drain.store.get('session-a').error, null);

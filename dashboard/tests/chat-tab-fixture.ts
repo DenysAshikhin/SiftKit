@@ -82,7 +82,7 @@ export function buildProps(overrides: Partial<ChatTabProps> = {}): ChatTabProps 
     webSearchEnabled: true,
     showSettings: false,
     onSelectSession: () => {}, onToggleSettings: () => {}, onChangePlanRepoRoot: () => {}, onChangePlanMaxTurns: () => {},
-    onChangeDraft: () => {}, onCreateSession: async () => {}, onDeleteSession: async () => {},
+    onChangeDraft: () => {}, onChangeSkill: () => {}, onCreateSession: async () => {}, onDeleteSession: async () => {},
     onUpdateSessionPreset: async () => {}, onToggleThinking: async () => {}, onToggleWebSearchEnabled: async () => {},
     onUpdateSessionModel: async () => {},
     onSavePlanRepoRoot: async () => {}, onRefreshSelectedSession: async () => {}, onDeleteMessage: async () => {}, onDeleteTurn: async () => {},

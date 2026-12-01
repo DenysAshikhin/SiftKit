@@ -12,6 +12,7 @@ import {
   ChatSessionSummarySchema,
   OrchestratorRunStateSchema,
   isOrchestratorTerminalPhase,
+  renderSkillInvocation,
 } from '@siftkit/contracts';
 import { OrchestratorRunStore } from '../../src/orchestrator/run-store.ts';
 import { parseJsonText } from '../../src/lib/json.ts';
@@ -124,6 +125,22 @@ test('a run started without a session gets exactly one session of its own, showi
     'a settled run leaves its session idle');
   assert.equal((await rail(harness))[0]?.orchestratorRunId, started.runId,
     'a settled run is still the run its session shows');
+});
+
+test('a task that invokes a skill titles its session with the typed text, or the skill name when there is none', async (t) => {
+  const harness = await startHarness('siftkit-orchestrator-session-skill-', t);
+  const skill = { name: 'review', description: 'Reviews the diff', body: 'Check the diff.', files: [] };
+
+  const typed = parseJsonText((await postStart(harness,
+    startRequest({ task: renderSkillInvocation(skill, 'Only staged files.\nMore detail.') }))).body, OrchestratorRunStateSchema);
+  const bare = parseJsonText((await postStart(harness,
+    startRequest({ task: renderSkillInvocation(skill, '') }))).body, OrchestratorRunStateSchema);
+
+  const titles = new Map((await rail(harness)).map((session) => [session.orchestratorRunId, session.title]));
+  assert.equal(titles.get(typed.runId), 'Only staged files.', 'the typed text titles the session, not the skill block');
+  assert.equal(titles.get(bare.runId), '/review', 'a skill with no typed text is titled by its name');
+  await waitForTerminalRun(harness, typed.runId);
+  await waitForTerminalRun(harness, bare.runId);
 });
 
 test('a run started from a session shows on that session, and a second run re-points it', async (t) => {

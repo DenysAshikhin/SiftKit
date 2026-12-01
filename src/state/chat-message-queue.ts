@@ -13,6 +13,7 @@ import {
   type ChatMessageQueueForceState,
   ImageDataUrlSchema,
   ChatQueueEditableMessageSchema,
+  splitSkillInvocation,
 } from '@siftkit/contracts';
 
 import { z } from '../lib/zod.ts';
@@ -100,6 +101,13 @@ function toMessage(row: z.infer<typeof QueueRowSchema>) {
   });
 }
 
+/** A skill message previews as `/name · typed`, never as its expanded block. */
+function previewOf(content: string): string {
+  const { skill, text } = splitSkillInvocation(content);
+  const shown = skill === null ? content : text === '' ? `/${skill.name}` : `/${skill.name} · ${text}`;
+  return shown.slice(0, CHAT_QUEUE_PREVIEW_CHARS);
+}
+
 function sameBody(message: ChatQueuedMessage, input: ChatQueueEnqueueInput): boolean {
   return message.content === input.content
     && JSON.stringify(message.images) === JSON.stringify(input.images)
@@ -126,7 +134,7 @@ export class ChatMessageQueueStore {
 
   state(sessionId: string) {
     const rows = z.array(ChatMessageQueueStateSchema.shape.messages.element.omit({ position: true }).extend({ preview: z.string() })).parse(this.database.prepare(`
-      SELECT id, substr(content, 1, ?) AS preview, length(content) AS contentChars,
+      SELECT id, CASE WHEN content LIKE '<skill name="%' THEN content ELSE substr(content, 1, ?) END AS preview, length(content) AS contentChars,
         json_array_length(images_json) AS imageCount, revision, state, created_at_utc AS createdAtUtc
       FROM chat_pending_messages WHERE session_id = ? AND (
         state = 'pending' OR sequence IN (
@@ -137,7 +145,7 @@ export class ChatMessageQueueStore {
     `).all(CHAT_QUEUE_PREVIEW_CHARS, sessionId, sessionId, CHAT_QUEUE_MAX_DELIVERED_PREVIEWS));
     return ChatMessageQueueStateSchema.parse({
       sessionId, ...this.metadata(sessionId),
-      messages: rows.map((message, position) => ({ ...message, position, preview: message.preview.slice(0, CHAT_QUEUE_PREVIEW_CHARS) })),
+      messages: rows.map((message, position) => ({ ...message, position, preview: previewOf(message.preview) })),
     });
   }
 

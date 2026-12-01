@@ -1,4 +1,4 @@
-import { buildChatMessageId } from '@siftkit/contracts';
+import { buildChatMessageId, splitSkillInvocation } from '@siftkit/contracts';
 import { getChatRunFailure } from '../chat.ts';
 import { ChatMessageQueueEndpoint,ChatMessageQueueForceEndpoint,ChatMessageQueueStreamEndpoint } from './chat-message-queue.ts';
 /**
@@ -352,7 +352,7 @@ async function runChatEngineTurn(options: {
   const selected = new ChatOperationPresetSelector(config.Presets).select(options.session, 'chat');
   const selectedImages = admitChatImagesForConfig(config, options.images);
   const memory = new ChatMemorySeam(options.ctx.assistant);
-  const memoryContext = await memory.buildMemoryContext(selected.preset, options.content);
+  const memoryContext = await memory.buildMemoryContext(selected.preset, splitSkillInvocation(options.content).text);
   throwIfAborted(abortSignal);
   // Injected memory is shown as its own transcript row; the system prompt drops an empty one.
   if (memoryContext.length > 0) options.recorder.recordDisplay({ kind: 'memory_context', content: memoryContext });
@@ -685,7 +685,7 @@ function ingestAssistantMemoryTurn(
     sessionTitle: session.title,
     capturedAtUtc,
     userMessageId: lastUser.id,
-    userText: lastUser.content,
+    userText: splitSkillInvocation(lastUser.content).text,
     assistantText: lastAssistant.content,
   });
 }

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SiftKit — Skills mockup</title>
+<style>
+  :root {
+    --bg: #0e141b; --panel: #121a23; --panel2: #0b1118;
+    --ink: #dfe9f3; --dim: #879bb0; --line: #223040;
+    --acc: #2fbfa0; --ok: #4fca8f; --bad: #ef7d7d; --run: #e6b566;
+    --row-hover: #141e29; --code-ink: #b9cbdd;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif; font-size: 0.85rem; line-height: 1.45; overflow: hidden; }
+  .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  .app { display: flex; height: 100vh; }
+
+  .rail { width: 66px; flex: none; display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 4px; border-right: 1px solid var(--line); background: var(--panel2); }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--acc); color: #06251e; font-weight: 800; display: grid; place-items: center; font-size: 0.95rem; margin-bottom: 12px; }
+  .rail button { width: 54px; border: none; background: none; color: var(--dim); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0 7px; border-radius: 9px; font: inherit; font-size: 0.6rem; letter-spacing: 0.03em; }
+  .rail button svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .rail button.on { background: #17222e; color: var(--acc); }
+  .rail button.new::after { content: "new"; font-size: 0.5rem; color: var(--run); }
+  .rail .spacer { flex: 1; }
+  .rail .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-bottom: 8px; }
+
+  .body { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .top { height: 44px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: 0.9rem; font-weight: 600; margin: 0; }
+  .top .crumb { color: var(--dim); }
+  .top .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .ghost-btn { font: inherit; font-size: 0.76rem; color: var(--dim); background: none; cursor: pointer; border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; }
+  .ghost-btn.acc { color: var(--acc); border-color: #23443c; }
+  .ghost-btn.bad { color: var(--bad); border-color: #5a2d33; }
+  .view { flex: 1; min-height: 0; display: none; }
+  .view.on { display: flex; }
+
+  /* ---- skills page ---- */
+  .list-pane { width: 320px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .drop { margin: 12px; border: 1.5px dashed #2c3f52; border-radius: 10px; padding: 16px 12px; text-align: center; color: var(--dim); font-size: 0.78rem; cursor: pointer; transition: all .15s; }
+  .drop b { color: var(--ink); font-weight: 600; display: block; margin-bottom: 3px; }
+  .drop.over { border-color: var(--acc); background: #0f1f1b; color: var(--acc); }
+  .folder { margin: 0 12px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); font-size: 0.72rem; color: var(--dim); display: grid; gap: 3px; }
+  .folder .path { color: var(--code-ink); }
+  .folder .live { color: var(--ok); }
+  .folder .live::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); margin-right: 5px; vertical-align: 1px; }
+  .search { margin: 0 12px 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; color: var(--ink); font: inherit; font-size: 0.78rem; }
+  .skills { overflow: auto; flex: 1; padding: 0 6px 12px; }
+  .skill { padding: 8px 10px; border-radius: 8px; cursor: pointer; display: grid; gap: 2px; border: 1px solid transparent; }
+  .skill:hover { background: var(--row-hover); }
+  .skill.sel { background: #17222e; border-color: #23443c; }
+  .skill .n { font-weight: 600; }
+  .skill .n .slash { color: var(--acc); }
+  .skill .d { color: var(--dim); font-size: 0.74rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .skill .m { color: #5f7488; font-size: 0.68rem; }
+  .skill.err .m { color: var(--bad); }
+
+  .editor { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+  .ed-head { padding: 12px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+  .ed-head h2 { margin: 0; font-size: 0.95rem; }
+  .ed-head .path { color: var(--dim); font-size: 0.72rem; }
+  .ed-head .right { margin-left: auto; display: flex; gap: 8px; }
+  .ed-body { flex: 1; overflow: auto; padding: 16px 18px; display: grid; gap: 14px; align-content: start; max-width: 980px; }
+  .field { display: grid; gap: 5px; }
+  .field label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+  .field input, .field textarea { background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; color: var(--ink); font: inherit; }
+  .field textarea { min-height: 300px; resize: vertical; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.78rem; line-height: 1.5; }
+  .hint { color: #5f7488; font-size: 0.7rem; }
+  .files { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .files div { display: flex; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 0.76rem; }
+  .files div:first-child { border-top: none; }
+  .files .sz { margin-left: auto; color: var(--dim); }
+  .dirty { color: var(--run); font-size: 0.72rem; }
+
+  /* ---- chat ---- */
+  .chat-lane { width: 240px; flex: none; border-right: 1px solid var(--line); padding: 10px; display: grid; gap: 6px; align-content: start; }
+  .chat-lane .run { padding: 7px 9px; border-radius: 7px; display: grid; }
+  .chat-lane .run.sel { background: #17222e; }
+  .chat-lane .run .m { font-size: 0.68rem; color: var(--dim); }
+  .chat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .chat-head { display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 0.76rem; }
+  .chat-head select { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
+  .msgs { flex: 1; overflow: auto; padding: 18px 16px; display: grid; gap: 14px; align-content: start; }
+  .msg { max-width: 760px; display: grid; gap: 5px; }
+  .msg.me { justify-self: end; }
+  .msg .who { font-size: 0.68rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.05em; }
+  .bubble { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+  .msg.me .bubble { background: #13231f; border-color: #23443c; }
+  .skill-att { border: 1px solid #2c4a62; background: #0f1a24; border-radius: 8px; font-size: 0.76rem; }
+  .skill-att summary { padding: 6px 10px; cursor: pointer; color: #9cd6ff; }
+  .skill-att pre { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); white-space: pre-wrap; color: var(--code-ink); font-size: 0.72rem; max-height: 180px; overflow: auto; }
+
+  .composer { flex: none; border-top: 1px solid var(--line); padding: 10px 16px; display: grid; gap: 7px; position: relative; }
+  .composer .row { display: flex; gap: 8px; align-items: flex-end; }
+  .composer textarea { flex: 1; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; color: var(--ink); font: inherit; font-size: 0.8rem; resize: none; }
+  .send { background: var(--acc); color: #06251e; border: none; border-radius: 8px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #2c4a62; background: #0f1a24; color: #9cd6ff; border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 0.74rem; }
+  .chip button { border: none; background: none; color: var(--dim); cursor: pointer; font-size: 0.85rem; padding: 0 4px; }
+  .palette { position: absolute; left: 16px; bottom: calc(100% - 6px); width: 520px; background: var(--panel); border: 1px solid #2c3f52; border-radius: 10px; box-shadow: 0 10px 30px #0008; overflow: hidden; display: none; }
+  .palette.on { display: block; }
+  .palette .hd { padding: 6px 12px; font-size: 0.68rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 1px solid var(--line); display: flex; }
+  .palette .hd span:last-child { margin-left: auto; text-transform: none; letter-spacing: 0; }
+  .palette .it { padding: 7px 12px; display: grid; grid-template-columns: 170px 1fr; gap: 10px; cursor: pointer; }
+  .palette .it.act { background: #17222e; }
+  .palette .it .n { color: var(--acc); font-weight: 600; }
+  .palette .it .d { color: var(--dim); font-size: 0.74rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .palette .empty { padding: 10px 12px; color: var(--dim); }
+  .palette .ft { padding: 5px 12px; font-size: 0.66rem; color: #5f7488; border-top: 1px solid var(--line); }
+
+  .note { position: fixed; right: 14px; bottom: 14px; width: 330px; background: #1a1608; border: 1px solid #5a4a2a; color: #e6d3a8; border-radius: 10px; padding: 10px 12px; font-size: 0.72rem; line-height: 1.5; }
+  .note b { color: var(--run); }
+  .note ul { margin: 4px 0 0; padding-left: 16px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail">
+    <div class="logo">S</div>
+    <button><svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h9"/></svg>Logs</button>
+    <button><svg viewBox="0 0 20 20"><path d="M3 16l4-6 3 3 4-8 3 5"/></svg>Metrics</button>
+    <button data-view="chat"><svg viewBox="0 0 20 20"><path d="M3 4h14v9H8l-4 4v-4H3z"/></svg>Chat</button>
+    <button><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M7 10h6M10 7v6"/></svg>Memory</button>
+    <button data-view="skills" class="on new"><svg viewBox="0 0 20 20"><path d="M7 4l-4 6 4 6M13 4l4 6-4 6M11 3l-2 14"/></svg>Skills</button>
+    <button><svg viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h12"/><circle cx="8" cy="6" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="6" cy="14" r="1.6"/></svg>Settings</button>
+    <div class="spacer"></div><div class="pulse"></div>
+  </nav>
+
+  <div class="body">
+    <!-- ================= SKILLS PAGE ================= -->
+    <div class="top" data-top="skills">
+      <h1>Skills</h1><span class="crumb">5 skills · invoked only with <span class="mono">/name</span> in chat</span>
+      <div class="right"><button class="ghost-btn">Open folder</button><button class="ghost-btn acc">+ New skill</button></div>
+    </div>
+    <div class="view on" id="v-skills">
+      <div class="list-pane">
+        <div class="drop" id="drop"><b>Drop skill files here</b>SKILL.md, a skill folder, or .zip — or click to browse</div>
+        <div class="folder">
+          <span class="path mono">~/.siftkit/skills/</span>
+          <span class="live">watching · picked up 2s ago</span>
+          <span>Drop a <span class="mono">&lt;name&gt;/SKILL.md</span> folder in here and it appears automatically.</span>
+        </div>
+        <input class="search" placeholder="Filter skills…">
+        <div class="skills" id="skills"></div>
+      </div>
+      <div class="editor">
+        <div class="ed-head">
+          <h2 id="ed-title">/review-diff</h2>
+          <span class="path mono" id="ed-path">~/.siftkit/skills/review-diff/SKILL.md</span>
+          <span class="dirty">● unsaved</span>
+          <div class="right">
+            <button class="ghost-btn">Revert</button>
+            <button class="ghost-btn bad">Delete</button>
+            <button class="ghost-btn acc">Save</button>
+          </div>
+        </div>
+        <div class="ed-body">
+          <div class="field"><label>Name (slash command)</label><input class="mono" id="ed-name" value="review-diff"><span class="hint">Lowercase, digits, dashes. Must match the folder name. Renaming moves the folder.</span></div>
+          <div class="field"><label>Description</label><input id="ed-desc" value="Review the staged git diff for bugs, missing tests and rule violations."><span class="hint">Shown in the <span class="mono">/</span> menu only. Never sent to the model unless the skill is invoked.</span></div>
+          <div class="field"><label>Body (markdown)</label><textarea id="ed-body"></textarea></div>
+          <div class="field"><label>Other files in this skill</label>
+            <div class="files">
+              <div><span class="mono">checklist.md</span><span class="sz">1.2 KB</span></div>
+              <div><span class="mono">examples/bad-diff.patch</span><span class="sz">3.4 KB</span></div>
+            </div>
+            <span class="hint">Drop more files onto this panel to add them to the skill.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= CHAT ================= -->
+    <div class="top" data-top="chat" hidden>
+      <h1>Chat</h1><span class="crumb">Refactor token counter</span>
+    </div>
+    <div class="view" id="v-chat">
+      <div class="chat-lane">
+        <button class="ghost-btn acc">+ New session</button>
+        <div class="run sel"><span>Refactor token counter</span><span class="m">idle · 12:04</span></div>
+        <div class="run"><span>EXL3 cache sizing</span><span class="m">idle · yesterday</span></div>
+      </div>
+      <div class="chat-main">
+        <div class="chat-head">Preset <select><option>Chat</option></select> Model <select><option>Use preset default · Qwen3.6 35B</option></select></div>
+        <div class="msgs">
+          <div class="msg me">
+            <div class="who">you</div>
+            <details class="skill-att"><summary>skill · /review-diff — attached to this message only</summary><pre id="att-body"></pre></details>
+            <div class="bubble">focus on the new chunked counter, ignore docs</div>
+          </div>
+          <div class="msg">
+            <div class="who">siftkit</div>
+            <div class="bubble">Reviewing the staged diff against the checklist. 3 findings:<br>1. <span class="mono">chunkTokens</span> drops the trailing partial chunk when the input ends on a boundary…</div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="palette" id="palette">
+            <div class="hd"><span>Skills</span><span id="pal-count"></span></div>
+            <div id="pal-items"></div>
+            <div class="ft">↑↓ select · Enter / Tab attach · Esc close</div>
+          </div>
+          <div class="chips" id="chips"></div>
+          <div class="row">
+            <textarea id="input" rows="2" placeholder="Message SiftKit… (type / for skills)"></textarea>
+            <button class="send">Send</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup notes</b>
+  <ul>
+    <li>One store: <span class="mono">~/.siftkit/skills/&lt;name&gt;/SKILL.md</span>. UI drops just write there; the watcher picks up both.</li>
+    <li>Chat: type <span class="mono">/</span> → pick skill → chip. On send, that skill's body rides on <i>that</i> message only.</li>
+    <li>No skill list or descriptions are ever in the system prompt.</li>
+    <li>Click rail <b>Chat</b> / <b>Skills</b> to switch. Try typing <span class="mono">/re</span>.</li>
+  </ul>
+</div>
+
+<script>
+const SKILLS = [
+  { name: 'review-diff', desc: 'Review the staged git diff for bugs, missing tests and rule violations.', meta: '3 files · edited 2h ago',
+    body: '# Review diff\n\nRun `git diff --staged`. For every hunk check:\n\n1. Correctness: off-by-one, missing awaits, unhandled errors.\n2. Tests: is the new branch covered?\n3. Repo rules: no `any`, no casts, no non-null `!`.\n\nUse checklist.md for the full list. Report findings ranked by severity with file:line anchors.' },
+  { name: 'write-handoff', desc: 'Write a session handoff doc into docs/superpowers/handoffs with state, open items and next commands.', meta: '1 file · added via UI', body: '# Handoff\n\n...' },
+  { name: 'exl3-bench', desc: 'Benchmark the loaded EXL3 preset and compare against the last stored run.', meta: '2 files · picked up from folder', body: '# Bench\n\n...' },
+  { name: 'explain-run', desc: 'Explain a repo-agent run log: turns, tool calls, where time went.', meta: '1 file · picked up from folder', body: '# Explain run\n\n...' },
+  { name: 'Bad Name', desc: '', meta: '⚠ invalid: name must be lowercase-dashes · not invokable', err: true, body: '' },
+];
+const $ = (s) => document.querySelector(s);
+
+function renderList() {
+  $('#skills').innerHTML = SKILLS.map((s, i) => `
+    <div class="skill ${i === 0 ? 'sel' : ''} ${s.err ? 'err' : ''}">
+      <span class="n"><span class="slash">/</span>${s.name}</span>
+      ${s.desc ? `<span class="d">${s.desc}</span>` : ''}
+      <span class="m">${s.meta}</span>
+    </div>`).join('');
+}
+renderList();
+$('#ed-body').value = '---\nname: review-diff\ndescription: Review the staged git diff for bugs, missing tests and rule violations.\n---\n\n' + SKILLS[0].body;
+$('#att-body').textContent = SKILLS[0].body;
+
+document.querySelectorAll('.rail button[data-view]').forEach((b) => b.onclick = () => {
+  const v = b.dataset.view;
+  document.querySelectorAll('.rail button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.view').forEach((x) => x.classList.toggle('on', x.id === 'v-' + v));
+  document.querySelectorAll('.top').forEach((x) => x.hidden = x.dataset.top !== v);
+});
+
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add('over'); drop.innerHTML = '<b>Release to import</b>Existing skill with the same name will ask before overwrite'; }));
+['dragleave', 'drop'].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.remove('over'); drop.innerHTML = '<b>Drop skill files here</b>SKILL.md, a skill folder, or .zip — or click to browse'; }));
+
+// slash palette
+const input = $('#input'), pal = $('#palette'), chips = $('#chips');
+let active = 0, matches = [];
+function slashQuery() { const m = input.value.slice(0, input.selectionStart).match(/(?:^|\s)\/([a-z0-9-]*)$/); return m ? m[1] : null; }
+function renderPalette() {
+  const q = slashQuery();
+  if (q === null) { pal.classList.remove('on'); return; }
+  matches = SKILLS.filter((s) => !s.err && s.name.includes(q));
+  active = Math.min(active, Math.max(matches.length - 1, 0));
+  $('#pal-count').textContent = `${matches.length} match${matches.length === 1 ? '' : 'es'}`;
+  $('#pal-items').innerHTML = matches.length ? matches.map((s, i) => `<div class="it ${i === active ? 'act' : ''}" data-i="${i}"><span class="n mono">/${s.name}</span><span class="d">${s.desc}</span></div>`).join('') : '<div class="empty">No skill matches — Enter sends as plain text</div>';
+  pal.classList.add('on');
+  pal.querySelectorAll('.it').forEach((el) => el.onmousedown = (e) => { e.preventDefault(); pick(+el.dataset.i); });
+}
+function pick(i) {
+  const s = matches[i]; if (!s) return;
+  input.value = input.value.slice(0, input.selectionStart).replace(/\/[a-z0-9-]*$/, '') + input.value.slice(input.selectionStart);
+  chips.innerHTML = `<span class="chip">skill · /${s.name}<button title="Remove">×</button></span>`;
+  chips.querySelector('button').onclick = () => chips.innerHTML = '';
+  pal.classList.remove('on'); input.focus();
+}
+input.addEventListener('input', () => { active = 0; renderPalette(); });
+input.addEventListener('keydown', (e) => {
+  if (!pal.classList.contains('on')) return;
+  if (e.key === 'ArrowDown') { active = (active + 1) % Math.max(matches.length, 1); renderPalette(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { active = (active - 1 + matches.length) % Math.max(matches.length, 1); renderPalette(); e.preventDefault(); }
+  if ((e.key === 'Enter' || e.key === 'Tab') && matches.length) { pick(active); e.preventDefault(); }
+  if (e.key === 'Escape') pal.classList.remove('on');
+});
+</script>
+</body>
+</html>

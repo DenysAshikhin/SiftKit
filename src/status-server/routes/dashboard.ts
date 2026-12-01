@@ -87,6 +87,7 @@ import {
 import { pickManagedFilePath } from '../file-picker.ts';
 import { inspectModelDirectory } from '../../inference-presets/model-profile-inspector.ts';
 import { RouteTable, type RouteEndpoint, type RouteMatch } from '../route-table.ts';
+import { SKILL_ROUTES } from './skills.ts';
 import type { ServerContext } from '../server-types.ts';
 import type { SiftConfig } from '../../config/index.ts';
 import type { JsonObject, OptionalJsonValue } from '../../lib/json-types.ts';
@@ -944,6 +945,7 @@ const DASHBOARD_ROUTES = new RouteTable([
   { method: 'DELETE', path: /^\/dashboard\/admin\/runtime-artifacts\/([^/]+)$/u, endpoint: new RuntimeArtifactDeleteEndpoint() },
   { method: 'POST', path: '/dashboard/system/pick-file', endpoint: new SystemPickFileEndpoint() },
   { method: 'POST', path: '/dashboard/model-profile', endpoint: new ModelProfileEndpoint() },
+  ...SKILL_ROUTES,
 ]);
 
 export async function handleDashboardRoute(

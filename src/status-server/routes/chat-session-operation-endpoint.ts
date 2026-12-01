@@ -31,6 +31,7 @@ import {
   type ChatMessageRequest,
 } from '../chat-route-request-normalizers.ts';
 import type { ChatSessionOperation } from '../chat-session-operation-registry.ts';
+import { applySkillToBody } from '../chat-skill-invocation.ts';
 import { parseJsonBody, readBody, sendBodyReadError, sendJson } from '../http-utils.ts';
 import { ChatRunRecorder } from '../chat-run-recorder.ts';
 import { QuestionGate } from '../../repo-search/engine/question-gate.ts';
@@ -167,7 +168,12 @@ export function parseChatMessageOperationRequest(
   res: ServerResponse,
   parsedBody: JsonObject,
 ): ChatMessageRequest | null {
-  const messageRequest = parseChatMessageRequest(parsedBody);
+  const applied = applySkillToBody(parsedBody);
+  if (!('body' in applied)) {
+    sendJson(res, 400, applied);
+    return null;
+  }
+  const messageRequest = parseChatMessageRequest(applied.body);
   if ('error' in messageRequest) {
     sendJson(res, 400, messageRequest);
     return null;
@@ -186,7 +192,12 @@ export function parseChatRepoOperationRequest(
   session: ChatSession,
   parsedBody: JsonObject,
 ): ResolvedChatRepoRequest | null {
-  const repoRequest = parseChatRepoRequest(parsedBody);
+  const applied = applySkillToBody(parsedBody);
+  if (!('body' in applied)) {
+    sendJson(res, 400, applied);
+    return null;
+  }
+  const repoRequest = parseChatRepoRequest(applied.body);
   if ('error' in repoRequest) {
     sendJson(res, 400, repoRequest);
     return null;

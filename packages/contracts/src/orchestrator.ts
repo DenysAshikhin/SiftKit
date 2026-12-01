@@ -8,6 +8,7 @@ import {
   RepoAgentDenyDecisionSchema,
   ToolActivityKindSchema,
 } from './chat.ts';
+import { SkillNameSchema } from './skills.ts';
 import { StatusUpdateFieldsSchema } from './status-update.ts';
 
 /** Fixed policy: fresh children per task and purpose; not a configurable setting. */
@@ -119,6 +120,7 @@ export const OrchestratorStartRequestSchema = z.object({
   budget: OrchestratorBudgetSchema,
   task: z.string().trim().min(1).nullable(),
   planPath: z.string().trim().min(1).nullable(),
+  skill: SkillNameSchema.optional(),
 }).strict().refine((request) => request.task !== null || request.planPath !== null, {
   message: 'An orchestrator run needs a task, a plan path, or both.',
 });

@@ -1,10 +1,11 @@
 import type { ModelProfile } from '@siftkit/contracts';
 import type { SettingsSectionId } from './settings-sections.ts';
+import type { TabKey } from './tab-keys.ts';
 import type { DashboardModelRuntimePreset } from './types.ts';
 
 export type DirtyContinuation =
   | { kind: 'switch-section'; nextSection: SettingsSectionId }
-  | { kind: 'switch-tab'; nextTab: 'runs' | 'metrics' | 'benchmark' | 'chat' | 'assistant' | 'settings' }
+  | { kind: 'switch-tab'; nextTab: TabKey }
   | { kind: 'reload-settings' }
   | { kind: 'restart-backend' };
 

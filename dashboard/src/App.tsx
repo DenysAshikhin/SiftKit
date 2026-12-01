@@ -10,6 +10,7 @@ import { useBenchmarkController } from './hooks/useBenchmarkController.ts';
 import { useSettingsController } from './hooks/useSettingsController.ts';
 import { useChatController } from './hooks/useChatController.ts';
 import { useVaultController } from './hooks/useVaultController.ts';
+import { useSkillsController } from './hooks/useSkillsController.ts';
 import { readSearchParams, writeSearchParams } from './lib/format.ts';
 import { RunsTab } from './tabs/RunsTab.tsx';
 import { MetricsTab } from './tabs/MetricsTab.tsx';
@@ -17,9 +18,9 @@ import { ChatTab } from './tabs/ChatTab.tsx';
 import { SettingsTab } from './tabs/SettingsTab.tsx';
 import { BenchmarkTab } from './tabs/BenchmarkTab.tsx';
 import { VaultTab } from './tabs/VaultTab.tsx';
+import { SkillsTab } from './tabs/SkillsTab.tsx';
+import { TAB_KEYS, type TabKey } from './tab-keys.ts';
 
-export const TAB_KEYS = ['runs', 'metrics', 'benchmark', 'chat', 'assistant', 'settings'] as const;
-export type TabKey = (typeof TAB_KEYS)[number];
 function isTabKey(value: string | null): value is TabKey {
   return value !== null && TAB_KEYS.some((key) => key === value);
 }
@@ -30,6 +31,7 @@ const SECTION_TITLES: Record<TabKey, string> = {
   benchmark: 'Benchmark',
   chat: 'Chat',
   assistant: 'Memory vault',
+  skills: 'Skills',
   settings: 'Settings',
 };
 
@@ -75,6 +77,7 @@ export function App() {
     refreshSelectedRunDetail: runs.refreshSelectedRunDetail,
   });
   const vault = useVaultController(tab === 'assistant');
+  const skills = useSkillsController(tab === 'skills');
 
   useEffect(() => {
     writeSearchParams({
@@ -162,6 +165,7 @@ export function App() {
           {tab === 'settings' && <SettingsTab {...settings.tabProps} />}
           {tab === 'chat' && <ChatTab {...chat.tabProps} />}
           {tab === 'assistant' && <VaultTab {...vault} />}
+          {tab === 'skills' && <SkillsTab {...skills} />}
         </div>
       </div>
     </div>

@@ -402,6 +402,10 @@ export function useChatSessions(deps: {
     runtimeHub.apply({ kind: 'draft', sessionId, draft });
   }
 
+  function setSessionSkill(sessionId: string, skillName: string | null): void {
+    runtimeHub.apply({ kind: 'skill', sessionId, skillName });
+  }
+
   function setSessionImages(sessionId: string, images: PendingImage[]): void {
     runtimeHub.apply({ kind: 'images', sessionId, images });
   }
@@ -623,6 +627,9 @@ export function useChatSessions(deps: {
 
   function readRuntimeInputs(sessionId: string): {
     draft: string;
+    skillName: string | null;
+    /** Spread into a request: the schemas take an absent skill, never a null one. */
+    skillField: { skill?: string };
     pendingImages: PendingImage[];
     planRepoRootInput: string;
     planMaxTurnsInput: string;
@@ -631,6 +638,8 @@ export function useChatSessions(deps: {
     const runtime = runtimeHub.getStore().get(sessionId);
     return {
       draft: runtime.draft.trim(),
+      skillName: runtime.skillName,
+      skillField: runtime.skillName === null ? {} : { skill: runtime.skillName },
       pendingImages: runtime.pendingImages,
       planRepoRootInput: runtime.planRepoRootInput,
       planMaxTurnsInput: runtime.planMaxTurnsInput,
@@ -638,8 +647,8 @@ export function useChatSessions(deps: {
     };
   }
 
-  function submitRuntimeInputs(sessionId: string, content: string, images: PendingImage[], submissionId: string): void {
-    runtimeHub.apply({ kind: 'submit', sessionId, content, images, submissionId });
+  function submitRuntimeInputs(sessionId: string, content: string, images: PendingImage[], skill: string | null, submissionId: string): void {
+    runtimeHub.apply({ kind: 'submit', sessionId, content, images, skill, submissionId });
   }
 
   function parseSessionMaxTurnsOverride(sessionId: string, input: string): ParsedMaxTurnsOverride | null {
@@ -659,7 +668,7 @@ export function useChatSessions(deps: {
       return;
     }
     const inputs = readRuntimeInputs(selectedSession.id);
-    if (!inputs.draft && inputs.pendingImages.length === 0) {
+    if (!inputs.draft && inputs.pendingImages.length === 0 && inputs.skillName === null) {
       return;
     }
     if (shouldQueue(selectedSession.id)) { await queueMessage('message'); return; }
@@ -686,11 +695,12 @@ export function useChatSessions(deps: {
     }
     const operationId = crypto.randomUUID();
     const submissionId = crypto.randomUUID();
-    submitRuntimeInputs(selectedSession.id, inputs.draft, inputs.pendingImages, submissionId);
+    submitRuntimeInputs(selectedSession.id, inputs.draft, inputs.pendingImages, inputs.skillName, submissionId);
     await runChatStream(selectedSession.id, {
       operationKind: 'message',
       payload: {
         content: inputs.draft,
+        ...inputs.skillField,
         images: inputs.pendingImages.map((image) => image.dataUrl),
         operationId,
         submissionId,
@@ -712,9 +722,9 @@ export function useChatSessions(deps: {
     }
     const operationId = crypto.randomUUID();
     const submissionId = crypto.randomUUID();
-    submitRuntimeInputs(session.id, inputs.draft, inputs.pendingImages, submissionId);
+    submitRuntimeInputs(session.id, inputs.draft, inputs.pendingImages, inputs.skillName, submissionId);
     await runChatStream(session.id, { operationKind: 'plan', payload: {
-      content: inputs.draft, images: inputs.pendingImages.map((image) => image.dataUrl),
+      content: inputs.draft, ...inputs.skillField, images: inputs.pendingImages.map((image) => image.dataUrl),
       repoRoot: resolveRepoRoot(inputs.planRepoRootInput, session.planRepoRoot), ...maxTurnsOverride,
       operationId, submissionId,
     } });
@@ -734,9 +744,9 @@ export function useChatSessions(deps: {
     }
     const operationId = crypto.randomUUID();
     const submissionId = crypto.randomUUID();
-    submitRuntimeInputs(session.id, inputs.draft, inputs.pendingImages, submissionId);
+    submitRuntimeInputs(session.id, inputs.draft, inputs.pendingImages, inputs.skillName, submissionId);
     await runChatStream(session.id, { operationKind: 'repo-search', payload: {
-      content: inputs.draft, images: inputs.pendingImages.map((image) => image.dataUrl),
+      content: inputs.draft, ...inputs.skillField, images: inputs.pendingImages.map((image) => image.dataUrl),
       repoRoot: resolveRepoRoot(inputs.planRepoRootInput, session.planRepoRoot), ...maxTurnsOverride,
       operationId, submissionId,
     } });
@@ -756,9 +766,9 @@ export function useChatSessions(deps: {
     }
     const operationId = crypto.randomUUID();
     const submissionId = crypto.randomUUID();
-    submitRuntimeInputs(session.id, inputs.draft, inputs.pendingImages, submissionId);
+    submitRuntimeInputs(session.id, inputs.draft, inputs.pendingImages, inputs.skillName, submissionId);
     await runChatStream(session.id, { operationKind: 'repo-agent', payload: {
-      content: inputs.draft, images: inputs.pendingImages.map((image) => image.dataUrl),
+      content: inputs.draft, ...inputs.skillField, images: inputs.pendingImages.map((image) => image.dataUrl),
       repoRoot: resolveRepoRoot(inputs.planRepoRootInput, session.planRepoRoot), approval: inputs.repoAgentApprovalMode,
       ...maxTurnsOverride, operationId, submissionId,
     } });
@@ -798,19 +808,20 @@ export function useChatSessions(deps: {
     if (!maxTurns) return;
     const body = {
       content: inputs.draft,
+      ...inputs.skillField,
       images: inputs.pendingImages.map((image) => image.dataUrl),
       options: { operationKind, repoRoot: resolveRepoRoot(inputs.planRepoRootInput, session.planRepoRoot), approval: inputs.repoAgentApprovalMode, ...maxTurns },
     };
     const runtime = runtimeHub.getStore().get(session.id);
     const afterOperationId = runtime.activity.kind === 'local' ? runtime.activity.operationId : runtime.queue?.activeOperationId ?? undefined;
     const previous = queueSubmissions.current.get(session.id);
-    const request = previous && JSON.stringify({ content: previous.content, images: previous.images, options: previous.options }) === JSON.stringify(body)
+    const request = previous && JSON.stringify({ content: previous.content, skill: previous.skill, images: previous.images, options: previous.options }) === JSON.stringify(body)
       ? previous : { id: crypto.randomUUID(), ...body, ...(afterOperationId ? { afterOperationId } : {}) };
     queueSubmissions.current.set(session.id, request);
     queueMutations.current.add(session.id);
     try {
       const { queue } = await enqueueChatMessage(session.id, request);
-      runtimeHub.apply({ kind: 'queue', sessionId: session.id, queue }, { kind: 'queued-submit', sessionId: session.id, content: inputs.draft, images: inputs.pendingImages });
+      runtimeHub.apply({ kind: 'queue', sessionId: session.id, queue }, { kind: 'queued-submit', sessionId: session.id, content: inputs.draft, images: inputs.pendingImages, skill: inputs.skillName });
       queueSubmissions.current.delete(session.id);
     } catch (error) {
       runtimeHub.apply({ kind: 'control-error', sessionId: session.id, message: toError(error).message });
@@ -912,6 +923,7 @@ export function useChatSessions(deps: {
     applySessionResponse,
     failSessionOperation,
     setSessionDraft,
+    setSessionSkill,
     setSessionImages,
     appendSessionImages,
     setSessionPlanInputs,
