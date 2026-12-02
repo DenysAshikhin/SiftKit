@@ -12,6 +12,7 @@ import { ChatJournalStore } from '../../src/state/chat-journal.ts';
 import { CHAT_OWNER_LEASE_MS } from '../../src/state/chat-runtime-owner.ts';
 import { extractContentText } from '../../src/llm-protocol/image-attachments.ts';
 import { PlannerChatMessagesSchema, findPlannerContextViolation } from '../../src/repo-search/planner-chat-message.ts';
+import { CONTINUE_WORK_MESSAGE } from '../../src/repo-search/engine/transcript-compactor.ts';
 import { ChatRecoveryProcess, ChatRecoveryProcessConfigSchema, ChatRecoveryBarrierSchema, RECOVERY_CHILD_ENV, runChatRecoveryProcess } from '../helpers/chat-recovery-process.ts';
 import { GatedChatBackend } from '../helpers/gated-chat-backend.ts';
 import { requestJson, requestSse } from '../helpers/dashboard-http.ts';
@@ -230,7 +231,9 @@ if (childConfig !== undefined) {
     const texts = captured.messages.map(message => messageText(message.content));
     assert.equal(texts.filter(text => text.includes('CRASH_CONTINUE_99')).length, 1);
     assert.equal(texts.filter(text => text.includes('CRASH_PRIOR_17')).length, 1);
-    if (scenario.operationKind !== 'condense') assert.equal(texts.filter(text => text.includes('CRASH_ORIGINAL_42')).length, 1);
+    // An engine-loop compaction summarizes the task and resumes with `continue_work`; every other run keeps it verbatim.
+    if (retainedImageReplacement) assert.deepEqual([texts.filter(text => text.includes('CRASH_ORIGINAL_42')).length, texts.filter(text => text === CONTINUE_WORK_MESSAGE).length], [0, 1]);
+    else if (scenario.operationKind !== 'condense') assert.equal(texts.filter(text => text.includes('CRASH_ORIGINAL_42')).length, 1);
     if (scenario.barrier === 'queue') assert.equal(texts.filter(text => text.includes('CRASH_STEERING_41')).length, 1);
     if (scenario.barrier === 'deletion' || scenario.barrier === 'replacement') assert.equal(JSON.stringify(captured.messages).includes(image), false);
     if (retainedImageReplacement) assert.equal(recovered.session.messages.some(message => message.images?.includes(image) === true), false);

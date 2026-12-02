@@ -2,12 +2,13 @@ import http from 'node:http';
 import { tabbyTokenEncodeResponse } from './tabby-token-encode.ts';
 import { z } from 'zod';
 import { closeHttpServer, getAddressInfo } from './dashboard-http.ts';
-import type { JsonObject } from '../../src/lib/json-types.ts';
+import { JsonObjectSchema, type JsonObject } from '../../src/lib/json-types.ts';
 import { InferenceChatMessageSchema } from '../../src/llm-protocol/types.ts';
 import { buildTabbyUsage } from './streaming-client.ts';
 
 const RequestSchema = z.object({ messages: z.array(InferenceChatMessageSchema) }).loose();
-const TokenRequestSchema = z.object({ text: z.string() });
+/** Plain text, or the chat messages the shared prompt counter sends for the template to render. */
+const TokenRequestSchema = z.object({ text: z.union([z.string(), z.array(JsonObjectSchema)]), add_bos_token: z.boolean().optional() });
 type GatedChatBackendOptions = { readonly overflowTokenText?: string };
 
 /** The test releases each provider chunk only after observing the previous chunk in the client. */
@@ -35,8 +36,11 @@ export class GatedChatBackend {
       if (request.url !== '/v1/chat/completions') {
         response.setHeader('content-type', 'application/json');
         if (request.url === '/v1/token/encode') {
-          const text = TokenRequestSchema.parse(JSON.parse(body)).text;
-          const overflow = this.overflowTokenText !== null && text.includes(this.overflowTokenText) && text.length > 1000;
+          const encode = TokenRequestSchema.parse(JSON.parse(body));
+          const text = typeof encode.text === 'string' ? encode.text : JSON.stringify(encode.text);
+          // A prompt count is the whole message list or an appended tail; a lone `{ text }` (e.g. tool output) never overflows.
+          const promptCount = typeof encode.text !== 'string' || encode.add_bos_token === false;
+          const overflow = this.overflowTokenText !== null && promptCount && text.includes(this.overflowTokenText);
           response.end(JSON.stringify(tabbyTokenEncodeResponse(overflow ? 6000 : 10)));
         } else response.end(JSON.stringify(request.url === '/v1/models' ? { object: 'list', data: [{ id: 'mock' }] } : { ok: true }));
         return;
