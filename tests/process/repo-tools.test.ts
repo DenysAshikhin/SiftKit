@@ -184,28 +184,29 @@ test('grep excludes ignored root-relative paths as exact files and case-insensit
 
 test('run executes a command in the repository root', async () => {
   const root = makeRepo();
-  const result = await executeRepoTool(nativeCall('run', { command: 'Write-Output marker-ok' }), makeContext(root));
+  const result = await executeRepoTool(nativeCall('run', { command: 'echo marker-ok' }), makeContext(root));
   assert.ok(result.ok);
   assert.match(result.output, /marker-ok/u);
 });
 
-test('run keeps the PowerShell host wrapper out of visible commands, fingerprints, and transcripts', async () => {
+test('run keeps the bash host wrapper out of visible commands, fingerprints, and transcripts', async () => {
   const root = makeRepo();
-  const args = { command: 'Write-Output marker-clean' };
+  const args = { command: 'echo marker-clean' };
   const result = await executeRepoTool(nativeCall('run', args), makeContext(root));
   assert.ok(result.ok);
+  const hostWrapper = /SIFTKIT_AGENT_COMMAND|eval "\$c"|bash/u;
 
   const requestedCommand = buildRepoToolRequestedCommand('run', args);
   assert.equal(result.requestedCommand, requestedCommand);
   assert.equal(result.command, requestedCommand);
-  assert.doesNotMatch(result.command, /InputEncoding|OutputEncoding|ScriptBlock/u);
+  assert.doesNotMatch(result.command, hostWrapper);
 
   const fingerprint = fingerprintToolCall({
     toolName: 'run',
     command: result.command,
     args,
   });
-  assert.doesNotMatch(fingerprint, /InputEncoding|OutputEncoding|ScriptBlock/u);
+  assert.doesNotMatch(fingerprint, hostWrapper);
 
   const transcriptAction = buildEffectiveTranscriptAction({
     toolName: 'run',
@@ -213,11 +214,12 @@ test('run keeps the PowerShell host wrapper out of visible commands, fingerprint
     commandToRun: result.command,
   });
   assert.deepEqual(transcriptAction, { toolName: 'run', args });
+  assert.doesNotMatch(JSON.stringify(transcriptAction), hostWrapper);
 });
 
 test('run declares tail-biased output truncation on its execution result', async () => {
   const root = makeRepo();
-  const result = await executeRepoTool(nativeCall('run', { command: 'Write-Output marker-ok' }), makeContext(root));
+  const result = await executeRepoTool(nativeCall('run', { command: 'echo marker-ok' }), makeContext(root));
   assert.ok(result.ok);
   assert.equal(result.outputKeep, 'tail');
 });
@@ -225,15 +227,16 @@ test('run declares tail-biased output truncation on its execution result', async
 test('run keeps the start of a diff, log or file dump, whose meaning is at the top', async () => {
   const root = makeRepo();
   const headFirst = [
-    "Write-Output 'diff --git a/src/a.ts b/src/a.ts'", 'git --no-pager log -3', 'git -c core.pager=cat show HEAD',
-    'git -C . log -p -3', 'cd .; git log', 'Get-Content README.md', 'cat README.md | Select-Object -First 5',
+    "echo 'diff --git a/src/a.ts b/src/a.ts'", 'git --no-pager log -3', 'git -c core.pager=cat show HEAD',
+    'git -C . log -p -3', 'cd .; git log', 'cat README.md', 'head -5 README.md',
+    'FOO=1 cat README.md', '(cat README.md)', 'if true; then cat README.md; fi', 'echo x || git log -1',
   ];
   for (const command of headFirst) {
     const result = await executeRepoTool(nativeCall('run', { command }), makeContext(root));
     assert.ok(result.ok, command);
     assert.equal(result.outputKeep, 'head', command);
   }
-  for (const command of ['git status', 'Write-Output done', 'Write-Output catalog | Select-String cat']) {
+  for (const command of ['git status', 'echo done', 'echo catalog | grep cat']) {
     const result = await executeRepoTool(nativeCall('run', { command }), makeContext(root));
     assert.ok(result.ok, command);
     assert.equal(result.outputKeep, 'tail', command);
@@ -261,7 +264,7 @@ test('run returns raw validation output for runtime-profile processing', async (
 test('executeRun exposes the run marker and its server to spawned commands', async () => {
   const root = makeRepo();
   const context = { ...makeContext(root), agentRunId: 'run-abc-123', agentServerUrl: 'http://127.0.0.1:4999/status' };
-  const result = await executeRepoTool(nativeCall('run', { command: 'Write-Output "$env:SIFTKIT_AGENT_RUN_ID@$env:SIFTKIT_AGENT_SERVER_URL"' }), context);
+  const result = await executeRepoTool(nativeCall('run', { command: 'echo "$SIFTKIT_AGENT_RUN_ID@$SIFTKIT_AGENT_SERVER_URL"' }), context);
   assert.equal(result.ok, true);
   assert.equal(result.exitCode, 0);
   assert.equal(result.output.trim(), 'run-abc-123@http://127.0.0.1:4999/status');

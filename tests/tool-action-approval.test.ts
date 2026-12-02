@@ -195,8 +195,8 @@ test('a run reaching outside the repository or cutting check output is refused b
     const gate = new ApprovalGateHarness(writer, { mode: 'interactive' }).gate;
     writer.gate = gate;
     const result = await runTaskLoop(makeTask('run checks'), makeLoopOptions(tempRoot, [
-      { toolCalls: [{ name: 'run', arguments: { command: 'cd C:\\elsewhere\\repo; npm test' } }] },
-      { toolCalls: [{ name: 'run', arguments: { command: 'npm test 2>&1 | Select-Object -Last 20' } }] },
+      { toolCalls: [{ name: 'run', arguments: { command: 'cd /c/elsewhere/repo; npm test' } }] },
+      { toolCalls: [{ name: 'run', arguments: { command: 'npm test 2>&1 | tail -20' } }] },
       { content: 'stopped' },
     ], writer, gate));
 
@@ -204,8 +204,8 @@ test('a run reaching outside the repository or cutting check output is refused b
     assert.equal(writer.approvalEvents.length, 0);
     const refused = result.commands.filter((command) => command.safe === false).map((command) => String(command.reason));
     assert.equal(refused.length, 2);
-    assert.match(refused[0] ?? '', /`C:\\elsewhere\\repo` is outside the repository root/u);
-    assert.match(refused[1] ?? '', /`Select-Object` cuts the output of a test, build, lint, or typecheck command/u);
+    assert.match(refused[0] ?? '', /`\/c\/elsewhere\/repo` is outside the repository root/u);
+    assert.match(refused[1] ?? '', /`tail` cuts the output of a test, build, lint, or typecheck command/u);
     assert.equal(result.safetyRejects, 2);
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });

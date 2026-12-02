@@ -1,0 +1,6 @@
+{
+  "sourceSha256": "cce4e56e6ffb38477eea28cafa2ffab4ebd0a44fd24f80b41829740ea7ee6542",
+  "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "target": "x86_64-pc-windows-msvc",
+  "sha256": "253da8337f261d9eb89ab629b80c849812f161da92e174de1d950169d577ce63"
+}

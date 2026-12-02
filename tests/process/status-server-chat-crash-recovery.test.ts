@@ -114,7 +114,7 @@ if (childConfig !== undefined) {
             const calls = scenario.barrier === 'finalization_mixed' && responseNumber === 2
               ? [
                 { index: 0, id: 'native-crash-call-duplicate', type: 'function', function: { name, arguments: JSON.stringify(args) } },
-                { index: 1, id: 'native-crash-call-fresh', type: 'function', function: { name, arguments: JSON.stringify({ command: 'Write-Output fresh' }) } },
+                { index: 1, id: 'native-crash-call-fresh', type: 'function', function: { name, arguments: JSON.stringify({ command: 'echo fresh' }) } },
               ]
               : [{ index: 0, id: `native-crash-call-${String(responseNumber)}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }];
             backend.write(response, { tool_calls: calls });

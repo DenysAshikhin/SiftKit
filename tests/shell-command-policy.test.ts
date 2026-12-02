@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { UNFILTERED_CHECK_OUTPUT_RULE } from '../src/output-digest/types.ts';
-import { findPathsOutsideRepo, findShellCommandProblem, findShellReadCommand } from'../src/repo-search/engine/shell-command-policy.ts';
+import {
+  commandNames, findPathsOutsideRepo, findRunScripts, findShellCommandProblem, findShellReadCommand,
+} from '../src/repo-search/engine/shell-command-policy.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 
@@ -20,16 +22,21 @@ test('a run command may not reach outside the repository root', () => {
   const root = makeRoot();
   const outside = path.dirname(root);
   for (const [command, named] of [
-    ['cd C:\\Users\\someone\\repo; npm test', 'C:\\Users\\someone\\repo'],
-    [`Set-Content -Path '${path.join(outside, 'a.txt')}' -Value x`, path.join(outside, 'a.txt')],
-    ['Get-Content ..\\other\\a.txt', '..\\other\\a.txt'],
-    ['cd ..; Get-ChildItem', '..'],
-    ['Set-Location -Path src; Get-Content ..\\..\\x.txt', '..\\..\\x.txt'],
+    ["cd 'C:\\Users\\someone\\repo'; npm test", 'C:\\Users\\someone\\repo'],
+    [`echo x > '${path.join(outside, 'a.txt')}'`, path.join(outside, 'a.txt')],
+    ['cat ../other/a.txt', '../other/a.txt'],
+    ['cd ..; ls', '..'],
+    ['cd src; cat ../../x.txt', '../../x.txt'],
     ['git -C ../other status', '../other'],
-    ['Get-ChildItem \\\\server\\share', '\\\\server\\share'],
-    ['Get-Content ~\\notes.txt', '~\\'],
-    ['Get-Content $env:USERPROFILE\\notes.txt', '$env:USERPROFILE'],
+    ["ls '\\\\server\\share'", '\\\\server\\share'],
+    ['cat ~/notes.txt', '~/'],
+    ['cat "$USERPROFILE/notes.txt"', '$USERPROFILE'],
     ['node -e "require(\'C:/elsewhere/x.js\')"', 'C:/elsewhere/x.js'],
+    ["echo 'a;b' && cd ../x", '../x'],
+    ['cat /c/Users/x', '/c/Users/x'],
+    ['ls $HOME', '$HOME'],
+    ['ls ${TMPDIR}/x', '${TMPDIR}'],
+    ['cp a /tmp/b', '/tmp'],
   ]) {
     const problem = findShellCommandProblem(run(command), root);
     assert.ok(problem !== null, command);
@@ -40,15 +47,23 @@ test('a run command may not reach outside the repository root', () => {
 
 test('a run command inside the repository root is allowed', () => {
   const root = makeRoot();
+  const posixRoot = root.replace(/^([A-Za-z]):/u, (_, drive: string) => `/${drive.toLowerCase()}`).replace(/\\/gu, '/');
   for (const command of [
     'cd .; npm test',
-    'node .\\src\\test-runner\\run-tests.ts orchestrator',
-    `Get-Content "${path.join(root, 'src', 'a.ts')}"`,
-    `cd ${root}; git status --short`,
-    'cd src; Get-Content ..\\package.json',
-    '1..3 | ForEach-Object { $_ }',
-    '$l = Get-Content scratch\\e2e.log; $l[($i)..($i + 40)]',
+    'node ./src/test-runner/run-tests.ts orchestrator',
+    `cat "${path.join(root, 'src', 'a.ts')}"`,
+    `cd '${root}'; git status --short`,
+    `cd ${posixRoot}/src; git status --short`,
+    'cd src; cat ../package.json',
+    'echo {1..3}',
+    'git diff HEAD~1..HEAD --stat',
     'cd $PWD; git diff --stat',
+    'echo "a\\"; cd ../x"',
+    "awk '/re/' file.ts",
+    "sed -n '/a/p' file.ts",
+    'ls ./tmp scratch/tmp',
+    'if true; then cd src; node ../package-probe.ts; fi',
+    'FOO=1 cd src && cat ../package.json',
   ]) {
     assert.equal(findShellCommandProblem(run(command), root), null, command);
   }
@@ -58,21 +73,25 @@ test('a run_check cwd and command are judged from that cwd', () => {
   const root = makeRoot();
   assert.match(findShellCommandProblem({ toolName: 'run_check', args: { command: 'npm test', cwd: '..' } }, root) ?? '',
     /`\.\.` is outside the repository root/u);
-  assert.equal(findShellCommandProblem({ toolName: 'run_check', args: { command: 'Get-Content ..\\package.json', cwd: 'src' } }, root), null);
+  assert.equal(findShellCommandProblem({ toolName: 'run_check', args: { command: 'cat ../package.json', cwd: 'src' } }, root), null);
 });
 
 test('a test, build, lint, or typecheck command may not have its output cut', () => {
   const root = makeRoot();
   for (const [command, filter] of [
-    ['node .\\src\\test-runner\\run-tests.ts orchestrator 2>&1 | Select-Object -Last 40', 'Select-Object'],
-    ['npm run typecheck | Select-String error', 'Select-String'],
+    ['node ./src/test-runner/run-tests.ts orchestrator 2>&1 | tail -40', 'tail'],
+    ['npm run typecheck | grep error', 'grep'],
     ['npm test > out.txt', '>'],
-    ['npm run lint 2>&1 | Out-File log.txt; Get-Content log.txt -Tail 20', 'Out-File'],
-    ['cd .; npx vitest run dashboard 2>&1 | Where-Object { $_ -match "fail" }', 'Where-Object'],
-    ['$out = npm test 2>&1 | Select-Object -Last 5', 'Select-Object'],
-    ['1..3 | ForEach-Object { node --test tests/a.test.ts | Out-Null }', 'Out-Null'],
-    ['.\\node_modules\\.bin\\tsc --noEmit | Select-String error', 'Select-String'],
-    ['python -m pytest | Select-Object -Last 5', 'Select-Object'],
+    ['npm run lint 2>&1 | tee log.txt; tail -20 log.txt', 'tee'],
+    ["cd .; npx vitest run dashboard 2>&1 | awk '/fail/'", 'awk'],
+    ['out=$(npm test 2>&1 | tail -5)', 'tail'],
+    ['for i in 1 2 3; do node --test tests/a.test.ts > /dev/null; done', '>'],
+    ['./node_modules/.bin/tsc --noEmit | grep error', 'grep'],
+    ['python -m pytest | tail -5', 'tail'],
+    ['FOO=1 npm test | tail -5', 'tail'],
+    ['npm test > /dev/null', '>'],
+    ['npm test &> log.txt', '&>'],
+    ['sleep 5 & npm test | head', 'head'],
   ]) {
     const problem = findShellCommandProblem(run(command), root);
     assert.ok(problem !== null, command);
@@ -81,21 +100,21 @@ test('a test, build, lint, or typecheck command may not have its output cut', ()
     // Real case (run 560566c3): workers looped a suite through Out-Null and Select-String only to see whether it was flaky.
     assert.match(problem, /To repeat a check, run it again; each run gets its own digest./u);
   }
-  assert.ok(findShellCommandProblem({ toolName: 'run_check', args: { command: 'npm test | Select-Object -Last 5', cwd: '.' } }, root) !== null);
+  assert.ok(findShellCommandProblem({ toolName: 'run_check', args: { command: 'npm test | tail -5', cwd: '.' } }, root) !== null);
 });
 
 test('unfiltered checks and filtered non-check commands are allowed', () => {
   const root = makeRoot();
   for (const command of [
     'npm test 2>&1',
-    'node .\\src\\test-runner\\run-tests.ts orchestrator; "EXIT=$LASTEXITCODE"',
-    'New-Item -ItemType Directory -Force scratch | Out-Null; npm run lint',
-    'git log --oneline | Select-Object -First 5',
+    'node ./src/test-runner/run-tests.ts orchestrator; echo "EXIT=$?"',
+    'mkdir -p scratch > /dev/null; npm run lint',
+    'git log --oneline | head -5',
     // Real case (run 560566c3): a file listing whose filter names a check tool runs no check.
-    'Get-ChildItem . -Filter eslint* | Select-Object Name',
-    'rg -n eslint src | Select-Object -First 20',
-    'Select-String -Path package.json -Pattern jest | Select-Object -First 3',
-    'node .\\src\\test-runner\\run-tests.ts --test-name-pattern "a > b | Select-Object"',
+    'ls -d eslint* | head',
+    'rg -n eslint src | head -20',
+    'grep -n jest package.json | head -3',
+    'node ./src/test-runner/run-tests.ts --test-name-pattern "a > b | tail"',
   ]) {
     assert.equal(findShellCommandProblem(run(command), root), null, command);
   }
@@ -123,9 +142,11 @@ test('neither the orchestrator nor a worker may start siftkit from a command', (
     'npx siftkit summary --question q',
     'npx --yes siftkit status',
     'cmd /c siftkit repo-search --prompt x',
-    '& siftkit.cmd repo-agent "fix it"',
-    'cd src; siftkit.ps1 summary',
+    'command siftkit.cmd repo-agent "fix it"',
+    'cd src; siftkit.exe summary',
     'npm test 2>&1 | siftkit summary --question "pass?"',
+    'echo $(siftkit repo-search q)',
+    'echo `siftkit x`',
   ]) {
     for (const call of [run(command), { toolName: 'run_check' as const, args: { command, cwd: '.' } }]) {
       assert.match(findShellCommandProblem(call, root) ?? '', /may not run `siftkit`/u, `${call.toolName}: ${command}`);
@@ -133,8 +154,8 @@ test('neither the orchestrator nor a worker may start siftkit from a command', (
   }
   for (const command of [
     'git log --oneline --grep siftkit',
-    'Select-String -Path src\\*.ts -Pattern siftkit',
-    'node .\\src\\test-runner\\run-tests.ts siftkit-cli',
+    'grep -rn siftkit src',
+    'node ./src/test-runner/run-tests.ts siftkit-cli',
   ]) {
     assert.equal(findShellCommandProblem(run(command), root), null, command);
   }
@@ -143,19 +164,15 @@ test('neither the orchestrator nor a worker may start siftkit from a command', (
 test('a command that asks a service to start a process is refused; its harmless neighbours are not', () => {
   const root = makeRoot();
   for (const [command, named] of [
-    ["Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'ping x' }", 'Win32_Process'],
-    ["iwmi -Class win32_process -Name Create -ArgumentList 'ping x'", 'Win32_Process'],
-    ['$r = Invoke-CimMethod Win32_Process Create', 'Win32_Process'],
     ["wmic process call create 'ping x'", 'wmic process call create'],
     ["schtasks /create /tn t /tr 'ping x' /sc once /st 00:00", 'schtasks /create'],
     ['cmd /c schtasks.exe /Create /tn t', 'schtasks /create'],
-    ['Register-ScheduledTask -TaskName t -Action $a', 'Register-ScheduledTask'],
-    ['New-Service -Name s -BinaryPathName x', 'New-Service'],
     ['sc.exe create s binPath= x', 'sc create'],
     ['cmd /c sc create s binPath= x', 'sc create'],
     ['docker run -d redis', 'docker run -d'],
     ['docker run --rm -itd -p 80:80 redis', 'docker run -d'],
     ['docker container run --detach redis', 'docker run -d'],
+    ['id=$(docker run -d redis)', 'docker run -d'],
     ['docker compose -f a.yml up -d', 'docker compose up -d'],
     ['docker-compose up --detach', 'docker compose up -d'],
   ] as const) {
@@ -164,7 +181,7 @@ test('a command that asks a service to start a process is refused; its harmless 
     }
   }
   for (const command of [
-    'Get-CimInstance Win32_Process', 'schtasks /query', 'wmic process list', 'sc.exe query', "sc create.txt 'x'", "sc create 'x'", 'docker run --rm redis redis-cli ping',
+    'schtasks /query', 'wmic process list', 'sc.exe query', "sc create.txt 'x'", "sc create 'x'", 'docker run --rm redis redis-cli ping',
     'docker compose up', 'docker ps', "git log --grep 'docker run -d'",
   ]) {
     assert.equal(findShellCommandProblem(run(command), root), null, command);
@@ -172,31 +189,32 @@ test('a command that asks a service to start a process is refused; its harmless 
 });
 
 test('tools other than run and run_check are not judged', () => {
-  assert.equal(findShellCommandProblem({ toolName: 'read', args: { path: '..\\x.txt' } }, makeRoot()), null);
+  assert.equal(findShellCommandProblem({ toolName: 'read', args: { path: '../x.txt' } }, makeRoot()), null);
 });
 
 // Real case (run e85529c8): a 38-turn review read code through run_check with Select-String, Get-Content, and git show.
 test('a run or run_check that only reads is named with the tool to use; one that executes, writes, or redirects is not', () => {
   for (const [command, named] of [
-    ['Get-Content src/a.ts', 'Get-Content'],
-    ['Get-Content package.json | Select-String typecheck', 'Get-Content'],
-    ['Select-String -Path src/*.ts -Pattern foo | Out-String', 'Select-String'],
+    ['cat src/a.ts', 'cat'],
+    ['cat package.json | grep typecheck', 'cat'],
+    ['grep -n foo src/*.ts | sort', 'grep'],
     ['git show HEAD:src/a.ts', 'git show'],
     ['git status --porcelain; git diff --stat', 'git status'],
-    ['$l = Get-Content scratch/e2e.log; $l[10..40]', 'Get-Content'],
-    ['Get-Content a.txt | Where-Object { $_ -match "x" }', 'Get-Content'],
-    ['Test-Path src/a.ts', 'Test-Path'],
+    ['l=$(cat scratch/e2e.log); echo "$l"', 'cat'],
+    ['cat a.txt | sort | uniq -c', 'cat'],
+    ['test -f src/a.ts', 'test'],
+    ['[ -f src/a.ts ]', '['],
     // An exit code, a merged error stream, or a wrapper changes nothing about what the call does.
-    ['Get-Content -Raw suite.txt; exit 0', 'Get-Content'],
-    ['Get-Content src/a.ts 2>&1', 'Get-Content'],
-    ['& Get-Content src/a.ts', 'Get-Content'],
-    ['cmd /c type src\a.ts', 'type'],
+    ['cat suite.txt; exit 0', 'cat'],
+    ['cat src/a.ts 2>&1', 'cat'],
+    ['command cat src/a.ts', 'cat'],
+    ['env LC_ALL=C cat src/a.ts', 'cat'],
   ]) {
     const problem = findShellReadCommand(run(command)) ?? '';
     assert.ok(problem.startsWith(`\`${named}\` only reads: use your read, grep, find, ls, or git tool instead.`), `${command}\n${problem}`);
   }
-  for (const command of ['npm test', 'node scratch/probe.ts', 'Get-Content a.txt | node scratch/parse.ts', 'Get-Content a.txt > b.txt',
-    'git stash list', 'git commit -m x', 'Remove-Item scratch/x.txt', '$PSVersionTable', '1..3 | ForEach-Object { $_ }', 'exit 1']) {
+  for (const command of ['npm test', 'node scratch/probe.ts', 'cat a.txt | node scratch/parse.ts', 'cat a.txt > b.txt', 'cat a > b',
+    'git stash list', 'git commit -m x', 'rm scratch/x.txt', '"$BASH" --version', 'for i in 1 2 3; do echo $i; done', 'exit 1']) {
     assert.equal(findShellReadCommand(run(command)), null, command);
   }
   assert.ok((findShellReadCommand({ toolName: 'run_check', args: { command: 'git grep -n foo', cwd: '.' } }) ?? '').startsWith('`git grep` only reads'));
@@ -204,26 +222,49 @@ test('a run or run_check that only reads is named with the tool to use; one that
 });
 
 // Real case (perf audit C4, re-confirmed live): a bare `echo done` changes nothing and no read tool emits arbitrary
-// text, so refusing it as read-only was churn with no tool to switch to. The output-only cmdlets are not reads.
+// text, so refusing it as read-only was churn with no tool to switch to. Output-only commands are not reads.
 test('output-only commands are not refused as read-only; a real read still is', () => {
-  for (const command of ['echo done', 'Write-Output "x"', 'Write-Host "x"', 'write "x"', 'npm test; echo done', 'echo start; node scratch/probe.ts']) {
+  for (const command of ['echo done', "printf '%s\\n' x", 'true', 'npm test; echo done', 'echo start; node scratch/probe.ts']) {
     assert.equal(findShellReadCommand(run(command)), null, command);
   }
-  const problem = findShellReadCommand(run('Get-Content file')) ?? '';
-  assert.ok(problem.startsWith('`Get-Content` only reads: use your read, grep, find, ls, or git tool instead.'), problem);
+  const problem = findShellReadCommand(run('cat file')) ?? '';
+  assert.ok(problem.startsWith('`cat` only reads: use your read, grep, find, ls, or git tool instead.'), problem);
 });
 
 // An echo is neither a read nor real work: one between or around reads must not let a pure read through `run`.
 test('reads mixed with output-only commands are still refused, named by their first read', () => {
   for (const [command, named] of [
-    ['Get-Content a.ts; echo ---; Get-Content b.ts', 'Get-Content'],
-    ['Get-Content a.ts | Write-Output', 'Get-Content'],
-    ['Write-Output (Get-Content a.ts)', 'Get-Content'],
+    ['cat a.ts; echo ---; cat b.ts', 'cat'],
+    ['cat a.ts | echo', 'cat'],
+    ['echo $(cat a.ts)', 'cat'],
     ['cat a.ts && echo ok', 'cat'],
-    ['Get-ChildItem src -Recurse; Write-Host "=== tests"; Get-ChildItem tests', 'Get-ChildItem'],
+    ['ls -R src; echo "=== tests"; ls tests', 'ls'],
     ['echo "--- log"; git log -5', 'git log'],
+    ['cat a.ts; head -5 b.ts', 'cat'],
+    // A reserved word that closes or opens a compound command is not a command.
+    ['if true; then cat a.ts; fi', 'cat'],
+    ['for f in a b; do cat $f; done', 'cat'],
   ]) {
     const problem = findShellReadCommand(run(command)) ?? '';
     assert.ok(problem.startsWith(`\`${named}\` only reads: use your read, grep, find, ls, or git tool instead.`), `${command}\n${problem}`);
   }
+});
+
+test('a script run through bash is listed with the files a command runs', () => {
+  const root = makeRoot();
+  fs.mkdirSync(path.join(root, 'scripts'));
+  fs.writeFileSync(path.join(root, 'scripts', 'x.sh'), 'echo x\n', 'utf8');
+  assert.deepEqual(findRunScripts('bash ./scripts/x.sh', root).files.map((file) => file.relativePath), ['scripts/x.sh']);
+});
+
+test('commandNames lists the commands a command line runs, past assignments and without path-like names', () => {
+  assert.deepEqual(commandNames('FOO=1 npm test | tail -5; ./x.sh'), ['npm', 'tail']);
+  assert.deepEqual(commandNames('timeout 10 npm test; cmd //c npm run lint; nohup /usr/bin/printf hi'), ['npm', 'npm']);
+  assert.deepEqual(commandNames('if true; then npm test; fi; for f in a; do node x; done; case $x in esac'), ['true', 'npm', 'node']);
+});
+
+test('an absolute path after a wrapper is the command, so siftkit cannot hide behind one', () => {
+  const root = makeRoot();
+  const posixRoot = root.replace(/^([A-Za-z]):/u, (_, drive: string) => `/${drive.toLowerCase()}`).replace(/\\/gu, '/');
+  assert.match(findShellCommandProblem(run(`env ${posixRoot}/bin/siftkit repo-search q`), root) ?? '', /may not run `siftkit`/u);
 });

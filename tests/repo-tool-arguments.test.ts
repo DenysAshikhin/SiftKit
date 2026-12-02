@@ -7,7 +7,7 @@ import {
   MAX_BACKGROUND_TIMEOUT_MS,
   MAX_JOB_WAIT_MS,
   MAX_RUN_TIMEOUT_MS,
-} from '../src/lib/powershell.ts';
+} from '../src/repo-search/engine/run-limits.ts';
 import { JsonObjectSchema } from '../src/lib/json-types.ts';
 import { z } from '../src/lib/zod.ts';
 import {
@@ -166,11 +166,11 @@ test('canonical schema repairs path controls and recoverable command controls on
   assert.deepEqual(
     RepoNativeToolCallSchema.parse({
       toolName: 'run',
-      args: { command: 'Select-String dashboard\tests\test.ts\nWrite-Output done' },
+      args: { command: 'grep -n x dashboard\tests\test.ts\necho done' },
     }),
     {
       toolName: 'run',
-      args: { command: String.raw`Select-String dashboard\tests\test.ts` + '\nWrite-Output done' },
+      args: { command: String.raw`grep -n x dashboard\tests\test.ts` + '\necho done' },
     },
   );
 });

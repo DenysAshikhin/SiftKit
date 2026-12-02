@@ -13,9 +13,9 @@ const WARMUP_JOBS = 20;
 const ENABLED = process.env.SIFTKIT_TEST_JOB_SOAK === '1';
 
 const COMMANDS = [
-  'Write-Output short',
-  `& '${process.execPath}' -e "const c = Buffer.alloc(1024 * 1024, 97); let n = 100; const next = () => { while (n > 0) { n -= 1; if (!process.stdout.write(c)) { process.stdout.once('drain', next); return; } } }; next();"`,
-  "1..20 | ForEach-Object { Start-Process -WindowStyle Hidden ping.exe -ArgumentList '-n','120','127.0.0.1' }",
+  'echo short',
+  `node -e "const c = Buffer.alloc(1024 * 1024, 97); let n = 100; const next = () => { while (n > 0) { n -= 1; if (!process.stdout.write(c)) { process.stdout.once('drain', next); return; } } }; next();"`,
+  'for i in $(seq 20); do (ping -n 120 127.0.0.1 >/dev/null &); done',
 ];
 
 setFlagsFromString('--expose-gc');

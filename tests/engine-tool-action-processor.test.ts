@@ -677,7 +677,7 @@ test('a reissue-after-compaction rejection keeps its complete arguments in the m
 test('a shell-policy refusal keeps its complete arguments in the model-visible transcript', async () => {
   const root = createManagedTempDir('siftkit-shell-policy-args-');
   const { processor, transcript, events } = makeProcessor(root, ['run'], 'repo-agent');
-  const refusedArgs = { command: `Get-Content src/${'a'.repeat(600)}.ts` };
+  const refusedArgs = { command: `cat src/${'a'.repeat(600)}.ts` };
 
   await processor.executeBatch(1, [{ kind: 'tool', callId: 'policy_1', toolName: 'run', args: refusedArgs }], '', 0, false);
 

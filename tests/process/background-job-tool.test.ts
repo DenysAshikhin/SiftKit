@@ -60,18 +60,18 @@ test('a first finish with a running job is refused; a second kills it, says so, 
     },
   };
   const { task } = await runAgent(t, [
-    call('run', { command: 'Start-Sleep 60', background: true }),
+    call('run', { command: 'sleep 60', background: true }),
     { content: 'first try' },
     { content: 'second try' },
   ], { jobs, submissionGate });
   assert.equal(task.reason, 'finish');
-  assert.match(task.finalOutput, /^second try\n\nBackground jobs killed because the run ended: j1 \(Start-Sleep 60\)$/u);
+  assert.match(task.finalOutput, /^second try\n\nBackground jobs killed because the run ended: j1 \(sleep 60\)$/u);
   assert.deepEqual(runningAtReview, [0]);
 });
 
 test('reaching the turn limit kills running jobs before the answer is written', async (t) => {
   const { task, jobs } = await runAgent(t, [
-    call('run', { command: 'Start-Sleep 60', background: true }),
+    call('run', { command: 'sleep 60', background: true }),
     call('job', { action: 'list' }),
     ...repoAgentFinishResponses('best effort'),
     ...repoAgentFinishResponses('best effort'),

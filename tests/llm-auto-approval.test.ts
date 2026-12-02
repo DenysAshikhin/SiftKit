@@ -341,7 +341,7 @@ test('auto mode: a tool-bearing verdict cannot auto-approve', async () => {
             toolCalls: [{
               id: 'call-1',
               type: 'function',
-              function: { name: 'run', arguments: '{"command":"Get-Content secret.txt"}' },
+              function: { name: 'run', arguments: '{"command":"cat secret.txt"}' },
             }],
             mockExhausted: false, throughput: emptyInferenceThroughput(),
             stop: CLEAN_STREAM_STOP,
@@ -365,7 +365,7 @@ test('auto mode: a tool-bearing verdict cannot auto-approve', async () => {
   const decision = await gate.request({
     turn: 1,
     toolName: 'run',
-    command: 'run command="Get-Content file.txt"',
+    command: 'run command="cat file.txt"',
     reviewPayload: null,
   });
 

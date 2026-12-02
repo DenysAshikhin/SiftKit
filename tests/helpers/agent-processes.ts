@@ -12,8 +12,7 @@ export function agentProcessMarker(): string {
 
 /** Starts a detached child and an orphaned grandchild, both outliving the command unless contained. */
 export function leaveProcessesCommand(marker: string): string {
-  return `Start-Process -WindowStyle Hidden ping.exe -ArgumentList '-n','120','${marker}'; `
-    + `Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/c','start /b ping -n 120 ${marker} >nul'`;
+  return `(ping -n 120 ${marker} >/dev/null &); cmd //c "start /b ping -n 120 ${marker} >nul"`;
 }
 
 function queryMarked(marker: string, action: string): string {

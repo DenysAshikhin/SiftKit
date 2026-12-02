@@ -14,8 +14,8 @@ import {
   INTERACTIVE_REPO_TOOL_NAMES,
 } from '../src/planner-protocol/repo-search.ts';
 import { APPROVAL_REVIEW_REQUEST_MARKER } from '../src/repo-search/approval-review-policy.ts';
+import { AGENT_SHELL } from '../src/repo-search/engine/git-bash.ts';
 import { REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT } from '../src/repo-search/engine/runtime-profile.ts';
-import { RUN_SHELL_LABEL, POWERSHELL_EXECUTABLE } from '../src/lib/powershell.ts';
 import { DIGEST_TOOLS, UNFILTERED_CHECK_OUTPUT_RULE } from '../src/output-digest/types.ts';
 import {
   PresetSystemContextBuilder,
@@ -54,6 +54,8 @@ function buildTaskSystemPrompt(context: PresetSystemContext): string {
 function buildAgentSystemPrompt(context: PresetSystemContext): string {
   return buildAgentSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(INTERACTIVE_REPO_TOOL_NAMES));
 }
+
+const POWERSHELL_TEXT = /PowerShell|pwsh|powershell|cmdlet|Write-Host|Get-Content|Select-String|\$input|-split/u;
 
 const SPARSE_PROGRESS_POLICY =
   'You may include concise progress narration alongside tool calls.';
@@ -150,9 +152,8 @@ test('buildTaskSystemPrompt advertises the native tool surface and no shell comm
     assert.match(prompt, /final answer as content without tool calls/u);
     assert.doesNotMatch(prompt, /"action":"tool"|"toolName"|tool_batch/u);
     // `git` is the only tool that still takes a command string.
-    assert.doesNotMatch(prompt, /Get-Content/u);
+    assert.doesNotMatch(prompt, POWERSHELL_TEXT);
     assert.doesNotMatch(prompt, /Get-ChildItem/u);
-    assert.doesNotMatch(prompt, /Select-String/u);
     assert.doesNotMatch(prompt, /\brg\b/u);
     assert.doesNotMatch(prompt, /repo_[a-z_]+/u);
   });
@@ -305,15 +306,11 @@ test('buildTaskSystemPrompt excludes repo-agent approval-review policy', () => {
   assert.equal(prompt.includes(APPROVAL_REVIEW_REQUEST_MARKER), false);
 });
 
-test('buildAgentSystemPrompt tells the run tool it is PowerShell on Windows with tail-truncated output', () => {
+test('buildAgentSystemPrompt tells the run tool it is bash with tail-truncated output', () => {
   const prompt = buildAgentSystemPrompt(buildTestContext(process.cwd(), false, true));
-  // Shell identity is single-sourced from the executor constant, not a duplicated literal.
-  assert.ok(RUN_SHELL_LABEL.includes(POWERSHELL_EXECUTABLE), 'label must be built from the executable name');
-  assert.ok(prompt.includes(RUN_SHELL_LABEL), 'run tool line must use the executor-derived shell label');
-  assert.match(prompt, /use PowerShell syntax/u, 'must steer to PowerShell syntax');
+  assert.match(prompt, /execute a bash command/u);
   assert.match(prompt, /File reading and searching go through the read, grep, find, and ls tools/u, 'reading and searching are steered to the structured tools');
-  assert.match(prompt, /a `run` call whose every command only reads is rejected, even with `echo` or `Write-Host` between the reads/u,
-    'the prompt states the rule as enforced: every command reads, echoes do not change that');
+  assert.match(prompt, /a `run` call whose every command only reads is rejected\./u, 'the prompt states the read-only rule as enforced');
   assert.match(prompt, /Long output reaches you as its tail/u, 'must say long output is truncated to the tail');
   assert.equal(prompt.match(/truncated to its tail|reaches you as its tail/gu)?.length, 1, 'the tail is stated once');
   assert.ok(prompt.includes(`(${DIGEST_TOOLS.join(', ')})`), 'the digest tools are listed from the parsers');
@@ -321,23 +318,25 @@ test('buildAgentSystemPrompt tells the run tool it is PowerShell on Windows with
 
 test('buildAgentSystemPrompt says recognised test output leads with a digest, and never steers to trimming or filtering it', () => {
   const prompt = buildAgentSystemPrompt(buildTestContext(process.cwd(), false, true));
-  assert.doesNotMatch(prompt, /PowerShell syntax \([^)]*(?:-Last|-Tail)/u, 'trimming idioms are not offered as the syntax to use');
   // A digest of output dropped mid-stream covers only what was kept, so the prompt never promises the whole output.
   assert.match(prompt, /starts with a digest of the output: each tool's verdict, then every failure with its file:line and message/u);
   assert.doesNotMatch(prompt, /whole output/u);
   assert.equal(prompt.includes(UNFILTERED_CHECK_OUTPUT_RULE), false, 'the unfiltered-output rule is stated once, in the run tool');
-  assert.doesNotMatch(prompt, /Select-String '\^\(✖\|ℹ\)'/u, 'the interim result-line filter is gone');
 });
 
-test('buildAgentSystemPrompt states the exact UTF-8 boundaries and newline split idiom', () => {
-  const prompt = buildAgentSystemPrompt(buildTestContext(process.cwd(), false, true));
-  assert.match(
-    prompt,
-    /Native command output, text piped to native commands, and stdin delivered through `\$input` use UTF-8/u,
-  );
-  assert.ok(prompt.includes('-split "`r?`n"'), 'must show the CRLF/LF-safe split idiom');
-  assert.match(prompt, /handle both CRLF and LF/u);
-  assert.doesNotMatch(prompt, /UTF-8 end-to-end|Native command output uses CRLF/u);
+test('no prompt variant or tool description mentions PowerShell or teaches the shell', () => {
+  const context = buildTestContext(process.cwd(), false, true);
+  const prompts = {
+    agent: buildAgentSystemPrompt(context),
+    task: buildTaskSystemPrompt(context),
+    restrictedAgentWithRun: buildAgentSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(['read', 'run'])),
+    restrictedAgentWithoutRun: buildAgentSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(['read'])),
+    restrictedPlannerWithRun: buildTaskSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(['read', 'grep', 'run'])),
+    toolDescriptions: resolveRepoSearchPlannerToolDefinitions([...INTERACTIVE_REPO_TOOL_NAMES, 'job'])
+      .map((definition) => definition.function.description).join('\n'),
+  };
+  for (const [name, prompt] of Object.entries(prompts)) assert.doesNotMatch(prompt, POWERSHELL_TEXT, name);
+  assert.doesNotMatch(prompts.agent, /UTF-8|CRLF|Unix \(tail\/head\/grep\)/u);
 });
 
 // A backslash inside a JSON string is an escape, so `dashboard\node_modules` arrives as a real
@@ -416,13 +415,13 @@ test('buildCompactionSummaryInstruction preserves system instructions outside th
   assert.doesNotMatch(instruction, /Nothing else survives\./u);
 });
 
-test('restricted agent prompt with run declares the PowerShell shell and forbids nesting', () => {
+test('restricted agent prompt carries the run rules only when run is offered', () => {
   const context = buildTestContext(process.cwd(), false, true);
   const withRun = buildAgentSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(['read', 'run']));
-  assert.match(withRun, /executes in PowerShell/u);
-  assert.match(withRun, /never wrap them in `powershell -Command`/u);
+  assert.match(withRun, /a `run` call whose every command only reads is rejected\./u);
+  assert.ok(withRun.includes(`(${DIGEST_TOOLS.join(', ')}) also starts with a digest of the output`), withRun);
   const withoutRun = buildAgentSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(['read']));
-  assert.doesNotMatch(withoutRun, /executes in PowerShell/u);
+  assert.doesNotMatch(withoutRun, /only reads is rejected|starts with a digest/u);
 });
 
 test('restricted repo-search planner prompt prefers structured tools over run', () => {
@@ -433,14 +432,17 @@ test('restricted repo-search planner prompt prefers structured tools over run', 
   assert.match(prompt, /use `grep` for content search, `find` for filenames, `ls` for directory structure, `read` for anchored file content, and `git` for history, diff, and blame/u);
   assert.match(prompt, /Do not use `run` for these operations when the corresponding structured tool is available/u);
   assert.match(prompt, /do not run `git` subcommands through `run`/iu);
-  assert.match(prompt, /Use `run` only for validation or operations that available structured tools cannot express/u);
-  assert.match(prompt, /The structured `grep` tool remains available; only the Unix shell command `grep` is unavailable inside `run`/u);
+  assert.match(prompt, /Use `run` only for validation or operations that the structured tools cannot express/u);
 });
 
-test('run tool description names the PowerShell shell and steers long-running commands to background', () => {
+test('run tool description names bash and steers long-running commands to background', () => {
   const definition = resolveRepoSearchPlannerToolDefinitions(['run']).find((item) => item.function.name === 'run');
   assert.ok(definition, 'the run tool must resolve');
-  assert.ok(definition.function.description.includes(RUN_SHELL_LABEL), `the run description must name the executor shell: ${definition.function.description}`);
+  // The shell is named from the constant the spawn's shell module owns, so the prompt cannot drift from it.
+  assert.equal(AGENT_SHELL, 'bash');
+  assert.ok(definition.function.description.startsWith(`Execute a ${AGENT_SHELL} command in the repository root; returns stdout and stderr. `),
+    definition.function.description);
+  assert.ok(definition.function.description.endsWith(UNFILTERED_CHECK_OUTPUT_RULE), definition.function.description);
   assert.match(definition.function.description, /background: true/u, 'long-running commands are steered to background: true');
 });
 

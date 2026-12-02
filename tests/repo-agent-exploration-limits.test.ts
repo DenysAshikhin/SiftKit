@@ -26,13 +26,13 @@ test('a worker run that only reads is refused before approval and names the read
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS,
     plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['run']),
     runtimeProfile: new RepoSearchRuntimeProfile('repo-agent'), maxTurns: 4, mockCommandResults: {},
-    mockResponses: [{ toolCalls: [{ name: 'run', arguments: { command: 'Get-Content README.md | Select-String install' } }] },
+    mockResponses: [{ toolCalls: [{ name: 'run', arguments: { command: 'cat README.md | grep install' } }] },
       ...repoAgentFinishResponses('done')],
     logger: memoryLogger(events),
   });
   const run = events.find((event) => event.kind === 'turn_command_result' && event.toolName === 'run');
   assert.equal(run?.rejectionKind, 'safety');
-  assert.match(String(run?.rejectionReason), /^`Get-Content` only reads: use your read, grep, find, ls, or git tool instead\./u);
+  assert.match(String(run?.rejectionReason), /^`cat` only reads: use your read, grep, find, ls, or git tool instead\./u);
 });
 
 const read = (file: string) => ({ toolCalls: [{ name: 'read', arguments: { path: file } }] });

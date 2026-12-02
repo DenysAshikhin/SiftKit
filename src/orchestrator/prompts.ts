@@ -9,13 +9,12 @@ import {
   type OrchestratorVerificationCheck,
 } from '@siftkit/contracts';
 
-import { RUN_SHELL_LABEL } from '../lib/powershell.ts';
+import { AGENT_SHELL } from '../repo-search/engine/git-bash.ts';
 import { renderReportInstruction } from './handoff.ts';
 import { ORCHESTRATOR_MAX_WRITE_PATHS } from './plan.ts';
 import type { PlanWorker } from './scheduler.ts';
 
-const CHECK_SHELL_RULE = `Command checks run in ${RUN_SHELL_LABEL} from their cwd: use PowerShell syntax, cmdlets, and programs on PATH only`
-  + ' (grep, sed, awk, bash, and && are unavailable). A cwd is relative to the repository root, usually ".".';
+const CHECK_SHELL_RULE = `Command checks run in ${AGENT_SHELL} from their cwd, using programs on PATH. A cwd is relative to the repository root, usually ".".`;
 
 function formatCheck(check: OrchestratorVerificationCheck): string {
   return check.kind === 'command'

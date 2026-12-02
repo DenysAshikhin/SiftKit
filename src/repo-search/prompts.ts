@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { ImageDataUrlSchema, ImageMetadataSchema, ToolActivityKindSchema, ToolActivitySubjectSchema } from '@siftkit/contracts';
 import { z } from '../lib/zod.ts';
 import { RUNTIME_DIR_NAME } from '../lib/paths.ts';
-import { RUN_SHELL_LABEL } from '../lib/powershell.ts';
 import { DIGEST_TOOLS } from '../output-digest/types.ts';
 import {
   EXPOSED_REPO_TOOL_NAMES,
@@ -14,6 +13,7 @@ import {
 } from '../planner-protocol/repo-search.ts';
 import type { PlannerToolDefinition } from '../planner-protocol/json-schema.ts';
 import type { IgnorePolicy } from './command-safety.ts';
+import { AGENT_SHELL } from './engine/git-bash.ts';
 import { REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT } from './engine/runtime-profile.ts';
 import type { PresetSystemContext } from '../preset-system-context.ts';
 
@@ -257,7 +257,7 @@ const STRUCTURED_REPO_TOOL_GUIDANCE =
   '- Prefer the structured repository tools over `run` for repository discovery: use `grep` for content search, `find` for filenames, `ls` for directory structure, `read` for anchored file content, and `git` for history, diff, and blame. Do not use `run` for these operations when the corresponding structured tool is available — do not run `git` subcommands through `run`.';
 
 const RUN_SHELL_GUIDANCE =
-  `- Use \`run\` only for validation or operations that available structured tools cannot express. The structured \`grep\` tool remains available; only the Unix shell command \`grep\` is unavailable inside \`run\`. \`run\` executes in ${RUN_SHELL_LABEL}: use PowerShell syntax. File reading and searching go through the read, grep, find, and ls tools — a \`run\` call whose every command only reads is rejected, even with \`echo\` or \`Write-Host\` between the reads. Long output reaches you as its tail. Test and type-check output SiftKit recognises (${DIGEST_TOOLS.join(', ')}) also starts with a digest of the output: each tool's verdict, then every failure with its file:line and message. Unix (tail/head/grep) and cmd (\`&\`, \`%ERRORLEVEL%\`) are NOT available. Commands already run inside PowerShell — never wrap them in \`powershell -Command\`. Native command output, text piped to native commands, and stdin delivered through \`$input\` use UTF-8. Everything a command leaves running is killed when the command ends. Split captured text with -split "\`r?\`n" to handle both CRLF and LF; splitting on \`n alone leaves a trailing \`r on CRLF text, which makes $-anchored regexes fail.`;
+  `- Use \`run\` only for validation or operations that the structured tools cannot express. File reading and searching go through the read, grep, find, and ls tools — a \`run\` call whose every command only reads is rejected. Long output reaches you as its tail. Test and type-check output SiftKit recognises (${DIGEST_TOOLS.join(', ')}) also starts with a digest of the output: each tool's verdict, then every failure with its file:line and message. Everything a command leaves running is killed when the command ends.`;
 
 function buildNativePlannerInstructions(toolNames: readonly string[]): string {
   if (toolNames.length === 0) {
@@ -376,7 +376,7 @@ export function buildAgentSystemPrompt(
     '- web_search / web_fetch: consult the public web only when external/current info is needed.',
     '- write: create a file or fully overwrite one (creates parent dirs).',
     '- edit: exact-text replacement in an existing file; each oldText must match a unique, non-overlapping region.',
-    `- run: execute a ${RUN_SHELL_LABEL} command in the repository root; returns stdout and stderr.`,
+    `- run: execute a ${AGENT_SHELL} command in the repository root; returns stdout and stderr.`,
     '',
     'Guidelines:',
     '- Be concise. Show file paths clearly when working with files.',

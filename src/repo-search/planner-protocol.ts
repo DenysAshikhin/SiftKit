@@ -32,7 +32,8 @@ import {
 } from '../planner-protocol/repo-search.ts';
 import { emptyInferenceThroughput } from '../lib/inference-throughput.ts';
 import { UNFILTERED_CHECK_OUTPUT_RULE } from '../output-digest/types.ts';
-import { MAX_RUN_TIMEOUT_MS, RUN_SHELL_LABEL } from '../lib/powershell.ts';
+import { AGENT_SHELL } from './engine/git-bash.ts';
+import { MAX_RUN_TIMEOUT_MS } from './engine/run-limits.ts';
 import type { InferenceThroughput, ThroughputAuditOperation } from '@siftkit/contracts';
 
 export type PlannerActionResponse = {
@@ -127,7 +128,7 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   run: buildRepoToolDefinition({
     toolName: 'run',
-    description: `Execute a ${RUN_SHELL_LABEL} command in the repository root; returns stdout and stderr. Pass background: true only for a command that takes minutes or must keep running for a later command; a foreground command is stopped at its timeoutMs (at most ${MAX_RUN_TIMEOUT_MS}). ${UNFILTERED_CHECK_OUTPUT_RULE}`,
+    description: `Execute a ${AGENT_SHELL} command in the repository root; returns stdout and stderr. Pass background: true only for a command that takes minutes or must keep running for a later command; a foreground command is stopped at its timeoutMs (at most ${MAX_RUN_TIMEOUT_MS}). ${UNFILTERED_CHECK_OUTPUT_RULE}`,
     exampleArgs: { command: 'npm test', outputMode: 'auto' },
   }),
   job: buildRepoToolDefinition({

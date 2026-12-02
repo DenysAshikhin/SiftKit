@@ -110,46 +110,6 @@ export function aggregateGlobalToolStats(
   return aggregated;
 }
 
-export function countExtractedLines(text: string): number {
-  if (!text) {
-    return 0;
-  }
-  return text.replace(/\r\n/gu, '\n').split('\n').length;
-}
-
-function isLineBoundGetContentCommand(command: string): boolean {
-  const normalized = String(command || '').trim().toLowerCase();
-  if (!/^get-content\b/u.test(normalized)) {
-    return false;
-  }
-  if (/(?:^|\s)-totalcount\b/u.test(normalized)) {
-    return true;
-  }
-  if (!/\|\s*select-object\b/u.test(normalized)) {
-    return false;
-  }
-  return /(?:^|\s)-(first|last)\b/u.test(normalized);
-}
-
-export function getRepoSearchLineReadStats(
-  command: string,
-  outputText: string,
-  rawTokenCount: number,
-): Partial<ToolTypeStats> | null {
-  if (!isLineBoundGetContentCommand(command)) {
-    return null;
-  }
-  const lineCount = countExtractedLines(String(outputText || ''));
-  if (lineCount <= 0 || !Number.isFinite(rawTokenCount) || Number(rawTokenCount) <= 0) {
-    return null;
-  }
-  return {
-    lineReadCalls: 1,
-    lineReadLinesTotal: lineCount,
-    lineReadTokensTotal: Math.max(0, Math.ceil(Number(rawTokenCount))),
-  };
-}
-
 export function buildLineReadGuidance(options: {
   toolName: string;
   toolStats: Record<string, ToolTypeStats> | null | undefined;

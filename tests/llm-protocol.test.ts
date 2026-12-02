@@ -484,7 +484,7 @@ test('tool-call parser preserves unknown names and covers fallback ids, argument
     /Cannot replay unknown persisted tool command/u,
   );
   assert.throws(
-    () => buildReplayToolCall({ id: 'unknown', command: 'Get-Content src/a.ts' }),
+    () => buildReplayToolCall({ id: 'unknown', command: 'cat src/a.ts' }),
     /Cannot replay unknown persisted tool command/u,
   );
   assert.throws(

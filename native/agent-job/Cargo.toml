@@ -1,0 +1,13 @@
+[package]
+name = "siftkit-agent-job"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+strip = true

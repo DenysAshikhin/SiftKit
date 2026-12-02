@@ -42,7 +42,7 @@ const RUN_TIMEOUT_MS = 120_000;
 const TARGET = 'src/greeting.ts';
 const GREETING = 'export const greeting = "hi";\n';
 const TARGET_EXISTS: OrchestratorVerificationCheck = {
-  kind: 'command', command: `if (Test-Path ${TARGET}) { exit 0 } else { exit 1 }`, cwd: '.', expectedExitCode: 0,
+  kind: 'command', command: `if [ -f ${TARGET} ]; then exit 0; else exit 1; fi`, cwd: '.', expectedExitCode: 0,
 };
 const PASSING_CHECK: OrchestratorVerificationCheck = { kind: 'command', command: 'exit 0', cwd: '.', expectedExitCode: 0 };
 
@@ -375,7 +375,7 @@ test('a child out of resubmits reports its failing checks, and the orchestrator 
     [['implementation', 1, 'checks_failed', 3], ['implementation', 2, 'passed', 1]]);
   const reported = engine.parentToolOutputs()[1] ?? '';
   assert.match(reported, /## greeting \(implementation attempt 1\): checks_failed/u);
-  assert.match(reported, /- FAIL `if \(Test-Path src\/greeting\.ts\)[^\n]*exited 1\n/u, 'the parent reads the failing check output');
+  assert.match(reported, /- FAIL `if \[ -f src\/greeting\.ts \][^\n]*exited 1\n/u, 'the parent reads the failing check output');
   assert.match(engine.parentToolOutputs()[2] ?? '', /Recorded fail for greeting; it is now reviewing\./u);
   const [, second] = engine.prompts('children');
   assert.match(second ?? '', /implementation attempt 2 of 2/u);
@@ -398,12 +398,12 @@ test('code refuses an invalid plan or dispatch in the tool result, and the conve
   assert.equal(state.phase, 'failed');
   assert.deepEqual(state.failure, { code: 'blocked', message: 'The orchestrator stopped: The greeting cannot be written.', taskId: null });
   const [badPlan, goodPlan, unmet, unknown] = engine.parentToolOutputs();
-  assert.match(badPlan ?? '', /^Not done:\n- Check `node --version \| siftkit-missing-tool v` cannot run in PowerShell/u);
+  assert.match(badPlan ?? '', /^Not done:\n- Check `node --version \| siftkit-missing-tool v` cannot run in bash/u);
   assert.match(goodPlan ?? '', /^Plan saved to .*plan\.md with 3 task\(s\)\./u);
   assert.match(unmet ?? '', /Task 'goodbye' cannot start: its dependencies are not complete: greeting\./u);
   assert.match(unknown ?? '', /Task 'nowhere' is not in the saved plan\./u);
   assert.equal(engine.prompts('children').length, 0, 'no refused dispatch started a child');
-  assert.match(engine.prompts('parent')[0] ?? '', /Command checks run in PowerShell \(Windows, powershell\.exe\)/u);
+  assert.match(engine.prompts('parent')[0] ?? '', /Command checks run in bash from their cwd/u);
 });
 
 // Real case (run e85529c8): the 11- and 13-path tasks compacted mid-task or stalled.
@@ -463,8 +463,8 @@ test('a child releases its model while its submission checks run, and the checks
   const started = path.join(signals, 'started.txt');
   const released = path.join(signals, 'released.txt');
   const holdingCheck: OrchestratorVerificationCheck = { kind: 'command', cwd: '.', expectedExitCode: 0, command: [
-    `Set-Content -Path '${started}' -Value "$env:SIFTKIT_AGENT_RUN_ID|$env:SIFTKIT_AGENT_SERVER_URL"`,
-    `$deadline = (Get-Date).AddSeconds(30); while (-not (Test-Path '${released}') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }`,
+    `echo "$SIFTKIT_AGENT_RUN_ID|$SIFTKIT_AGENT_SERVER_URL" > '${started}'`,
+    `for i in $(seq 600); do [ -f '${released}' ] && break; sleep 0.05; done`,
     'exit 0',
   ].join('; ') };
   engine.parent.push([savePlan(planOf([{ ...WRITE_TASK, verification: [holdingCheck] }])), dispatch({ taskId: 'greeting' }),
@@ -615,7 +615,7 @@ test('interactive runs forward child approvals and every check to the person, by
 });
 
 const SAYS_BYE: OrchestratorVerificationCheck = { kind: 'command', cwd: '.', expectedExitCode: 0,
-  command: `if ((Get-Content ${TARGET} -Raw) -match 'bye') { exit 0 } else { exit 1 }` };
+  command: `grep -q bye ${TARGET}` };
 
 test('a failing final verification rejects the finish with its output, and a fix lets the next finish complete', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-final-fix-');

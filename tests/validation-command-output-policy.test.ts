@@ -27,12 +27,15 @@ test('classifies supported validation command families', () => {
     'dotnet test',
     'cargo clippy',
     'go vet ./...',
-    '.\\gradlew.bat build',
+    './gradlew.bat build',
     'mvn verify',
     'cmake --build build',
     'ctest --test-dir build',
-    '$env:NODE_ENV="test"; npm run test:unit',
+    'NODE_ENV=test npm run test:unit',
     '; npm test',
+    'if true; then npm test; fi',
+    '(cd src && npm test)',
+    'echo start | npm test',
   ];
 
   for (const command of commands) {
@@ -43,12 +46,13 @@ test('classifies supported validation command families', () => {
 test('does not classify discovery, display, or unrelated commands', () => {
   const commands = [
     'rg -n "npm test" src',
-    'Get-Content tests/a.ts',
-    'Write-Output "dotnet test"',
+    'cat tests/a.ts',
+    'echo "dotnet test"',
+    'echo "a; npm test"',
     'npm run deploy',
     'node scripts/build-report.js',
     'git diff -- tests',
-    'Get-ChildItem build',
+    'ls build',
   ];
 
   for (const command of commands) {
@@ -115,7 +119,7 @@ test('every other run forfeits pending or consumed retry state', () => {
   const gate = new RunFullOutputGate();
   gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
   assert.deepEqual(
-    gate.beginRun({ command: 'Write-Output other', requestedMode: 'auto', isValidationCommand: false }),
+    gate.beginRun({ command: 'echo other', requestedMode: 'auto', isValidationCommand: false }),
     { kind: 'pass', effectiveMode: 'auto', downgraded: false },
   );
   assert.deepEqual(
@@ -129,7 +133,7 @@ test('an intervening run forfeits a consumed retry before the next full request'
   gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
   gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
   assert.deepEqual(
-    gate.beginRun({ command: 'Write-Output other', requestedMode: 'auto', isValidationCommand: false }),
+    gate.beginRun({ command: 'echo other', requestedMode: 'auto', isValidationCommand: false }),
     { kind: 'pass', effectiveMode: 'auto', downgraded: false },
   );
   assert.deepEqual(
@@ -145,7 +149,7 @@ test('pass-through requests do not create a retry or consume another command', (
     { kind: 'pass', effectiveMode: 'auto', downgraded: false },
   );
   assert.deepEqual(
-    gate.beginRun({ command: 'Get-Content build.log', requestedMode: 'full', isValidationCommand: false }),
+    gate.beginRun({ command: 'cat build.log', requestedMode: 'full', isValidationCommand: false }),
     { kind: 'pass', effectiveMode: 'full', downgraded: false },
   );
 });

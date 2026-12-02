@@ -12,6 +12,7 @@ dashboard/.tscache
 dashboard/dist
 dashboard/node_modules
 *.tsbuildinfo
+/native/agent-job/target
 
 # Test artifacts
 /.coverage-attr

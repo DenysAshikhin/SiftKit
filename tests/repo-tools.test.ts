@@ -769,7 +769,7 @@ test('edit overlap reports an edit nested inside another edit\'s range', async (
 test('a different run call between downgrade and retry forfeits the full grant', () => {
   const gate = new RunFullOutputGate();
   const firstDecision = gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
-  const interloperDecision = gate.beginRun({ command: 'Write-Output interloper', requestedMode: 'auto', isValidationCommand: false });
+  const interloperDecision = gate.beginRun({ command: 'echo interloper', requestedMode: 'auto', isValidationCommand: false });
   const attemptedDecision = gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
 
   assert.deepEqual(firstDecision, { kind: 'downgrade', effectiveMode: 'auto', downgraded: true });

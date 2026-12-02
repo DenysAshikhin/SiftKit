@@ -201,7 +201,7 @@ test('returns approve as data without executing the proposed command', async () 
       action: {
         turn: 2,
         toolName: 'shell_command',
-        command: `Set-Content -LiteralPath "${markerPath}" -Value executed`,
+        command: `echo executed > "${markerPath}"`,
         reviewPayload: null,
       },
     });

@@ -35,7 +35,9 @@ Get-Content .\logs\app.log -Tail 400 | siftkit summary --question "extract error
 Supports stdin, `--text`, or `--file`. Raw logs are always captured to the runtime folder so nothing is lost.
 
 ### `siftkit repo-search` — agent-style code exploration
-Instead of a blind `rg` sweep, repo-search runs a constrained planner loop with a curated tool set (`repo_rg`, `repo_get_content`, `repo_select_string`, `repo_git`, `repo_ls`, and PowerShell object-pipeline tools like `repo_select_object`, `repo_where_object`, `repo_format_table`, etc.). It answers questions like "where is X defined and who calls it" without dumping the whole repo into the parent agent's context.
+Instead of a blind `rg` sweep, repo-search runs a constrained planner loop with a curated tool set (`read`, `grep`, `find`, `ls`, `git`, plus `web_search` and `web_fetch`). It answers questions like "where is X defined and who calls it" without dumping the whole repo into the parent agent's context.
+
+Agents that may execute commands (repo-agent's `run` and `run_check`, orchestrator verification checks) run them in Git Bash, found from the `git.exe` on PATH (`<git root>\bin\bash.exe`, never the WSL launcher). Each command runs inside a Windows job created by `native/agent-job/bin/siftkit-agent-job.exe`, capped by `AGENT_JOB_LIMITS` in `src/repo-search/engine/agent-command.ts`; whatever a command leaves running ends with it. Rebuild that helper with `npm run native:build-agent-job` after changing `native/agent-job/`.
 
 ```powershell
 siftkit repo-search --prompt "find the definition and all call sites of buildPlannerToolDefinitions"

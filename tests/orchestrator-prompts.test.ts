@@ -46,7 +46,7 @@ test('the orchestrator prompt states the task, the workers, the run baseline, an
   assert.match(prompt, /Requested task: Add a greeting module\./u);
   assert.match(prompt, /Supplied plan: none\./u);
   assert.ok(prompt.includes(`- repo-agent (model ${model.id}, ${model.NumCtx} context tokens): `), prompt);
-  assert.match(prompt, /Command checks run in PowerShell/u);
+  assert.match(prompt, /Command checks run in bash from their cwd/u);
   assert.match(prompt, /Uncommitted changes that predate this run \(never count them against any task\): README\.md\./u);
   for (const tool of ['save_plan', 'update_tasks', 'dispatch', 'record_review', 'run_check', 'change_approach']) assert.ok(prompt.includes(tool), tool);
   assert.match(prompt, /\{"status":"completed","summary":"what was done"\}/u);

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isReadExpansionEnabled, type SiftConfig } from '../../config/index.ts';
 import type { ImageMetadata, ImageTokenBudget, ToolActivity } from '@siftkit/contracts';
-import { getRepoSearchLineReadStats } from '../../line-read-guidance.ts';
 import type { TemporaryTimingRecorder } from '../../lib/temporary-timing-recorder.ts';
 import {
   type IgnorePolicy,
@@ -85,7 +84,7 @@ import type { OrchestratorToolHost } from './orchestrator-tool-host.ts';
 import type { BackgroundJobs, JobReply } from './background-jobs.ts';
 import type { StatusUpdates } from './status-updates.ts';
 import { buildAgentRunEnv } from '../../lib/agent-run-marker.ts';
-import { DEFAULT_JOB_WAIT_MS } from '../../lib/powershell.ts';
+import { DEFAULT_JOB_WAIT_MS } from './run-limits.ts';
 import { TurnCommandResultFinalizedEventSchema } from '../live-snapshot/schemas.ts';
 
 type RunOutputDecision = ReturnType<RepoSearchRuntimeProfile['beginRun']>;
@@ -1322,7 +1321,7 @@ export class ToolActionProcessor {
     const rawResultTokenCount = fitted.rawResultTokenCount;
     let lineReadStats = nativeExecution && nativeExecution.ok && nativeExecution.lineReadStats
       ? nativeExecution.lineReadStats
-      : getRepoSearchLineReadStats(commandToRun, baseOutput, rawResultTokenCount);
+      : null;
     if (nativeExecution && nativeExecution.ok && nativeExecution.readFile && nativeExecution.lineReadStats && nativeExecution.lineReadStats.lineReadLinesTotal > 0) {
       // Output fitting may have truncated the window; record only the numbered lines the model actually received.
       const returnedLineCount = Math.min(

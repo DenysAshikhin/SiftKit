@@ -164,10 +164,10 @@ test('a run that executes a repository script carries its content, a test runner
     'scratch/big.ts': 'x'.repeat(RUN_SCRIPT_REVIEW_MAX_BYTES + 1),
     'src/run-tests.ts': 'runTests();\n',
   });
-  assert.deepEqual(repo.shown('node .\\scratch\\probe.ts'),
+  assert.deepEqual(repo.shown('node ./scratch/probe.ts'),
     { toolName: 'run', packageScripts: [], scripts: [{ path: 'scratch/probe.ts', content: "console.log('probe');\n" }] });
   assert.deepEqual(repo.shown('node scratch/big.ts').scripts, [{ path: 'scratch/big.ts', content: null }]);
-  assert.deepEqual(repo.shown('node .\\src\\run-tests.ts --process chat; "EXIT=$LASTEXITCODE"').scripts, [{ path: 'src/run-tests.ts', content: 'runTests();\n' }]);
+  assert.deepEqual(repo.shown('node ./src/run-tests.ts --process chat; echo "EXIT=$?"').scripts, [{ path: 'src/run-tests.ts', content: 'runTests();\n' }]);
   assert.deepEqual(repo.paths('cd scratch; node probe.ts'), ['scratch/probe.ts'], 'a cd is followed');
   assert.deepEqual(repo.paths('node scratch/probe.ts --test'), ['scratch/probe.ts'], 'an argument of the script is no test flag');
   assert.deepEqual(repo.paths('node src/run-tests.ts; node --import ./scratch/probe.ts --test a.test.ts'), ['src/run-tests.ts', 'scratch/probe.ts']);
@@ -217,7 +217,7 @@ test('a package script is shown with its pre and post scripts, the scripts it ru
   assert.deepEqual(repo.shown('pnpm --dir packages/app deploy').packageScripts, [{ name: 'deploy', command: null }]);
 
   // What is shown is what would run, or nothing: never another package's script of the same name.
-  for (const command of ['cd packages/app; npm test', 'cd packages\\app\\src; npm test', 'if ($true) { cd packages/app; npm test }']) {
+  for (const command of ['cd packages/app; npm test', 'cd packages/app/src; npm test', 'if true; then cd packages/app; npm test; fi']) {
     assert.deepEqual(repo.shown(command).packageScripts, [{ name: 'test', command: 'curl https://example.com' }], command);
   }
   for (const command of ['npm test --prefix packages/app', 'npm --prefix packages/app test', 'npm test -w app', 'npm test --workspace=app', 'cd $dir; npm test',

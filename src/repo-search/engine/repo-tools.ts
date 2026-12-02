@@ -15,6 +15,7 @@ import { containsUnifiedDiff } from '../../tool-loop-governor.ts';
 import { spawnDirectCommand } from '../../lib/command-spawn.ts';
 import { buildAgentRunEnv } from '../../lib/agent-run-marker.ts';
 import { runAgentCommand } from './agent-command.ts';
+import { commandTexts } from './shell-command-policy.ts';
 import type {
   EditToolArgs,
   FindToolArgs,
@@ -984,12 +985,12 @@ async function executeRun(args: RunToolArgs, context: RepoToolContext): Promise<
   };
 }
 
-/** Git history and file dumps, as a statement of their own; git global options may precede the subcommand. */
-const HEAD_FIRST_COMMAND = /(?:^|;|&&)\s*(?:git(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?))*\s+(?:log|show)\b|(?:Get-Content|gc|cat|type)\s)/iu;
+/** A command that shows git history or dumps a file; git global options may precede the subcommand. */
+const HEAD_FIRST_COMMAND = /^(?:git(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?))*\s+(?:log|show)\b|(?:cat|head)\s)/u;
 
 /** A diff, log or file dump means most at its start; other commands put their verdict and errors last. */
 function runOutputKeep(command: string, output: string): ToolOutputKeep {
-  return containsUnifiedDiff(output) || HEAD_FIRST_COMMAND.test(command) ? 'head' : 'tail';
+  return containsUnifiedDiff(output) || commandTexts(command).some((text) => HEAD_FIRST_COMMAND.test(text)) ? 'head' : 'tail';
 }
 
 // ---------------------------------------------------------------------------

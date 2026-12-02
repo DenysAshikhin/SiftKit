@@ -5,7 +5,7 @@ import {
   MAX_BACKGROUND_TIMEOUT_MS,
   MAX_JOB_WAIT_MS,
   MAX_RUN_TIMEOUT_MS,
-} from '../lib/powershell.ts';
+} from './engine/run-limits.ts';
 import {
   CHAT_QUESTION_MAX_CHOICES,
   OrchestratorChangeApproachArgsSchema,

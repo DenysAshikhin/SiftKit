@@ -38,7 +38,7 @@ class JobEngine implements RepoAgentEngine {
   async executeRepoSearch(request: RepoSearchExecutionRequest): Promise<RepoSearchExecutionResult> {
     const jobs = request.backgroundJobs;
     assert.ok(jobs);
-    assert.equal(jobs.start({ command: `${leaveProcessesCommand(this.marker)}; Start-Sleep 120`, cwd: request.repoRoot, timeoutMs: 120_000, env: {} }).ok, true);
+    assert.equal(jobs.start({ command: `${leaveProcessesCommand(this.marker)}; sleep 120`, cwd: request.repoRoot, timeoutMs: 120_000, env: {} }).ok, true);
     while (countMarkedProcesses(this.marker) < 2) await delay(100);
     this.markRunning();
     if (this.ending === 'failure') throw new Error('engine exploded');

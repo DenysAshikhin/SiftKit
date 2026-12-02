@@ -9,7 +9,7 @@ import type {
 } from '@siftkit/contracts';
 
 import { describeFileLines } from '../lib/source-lines.ts';
-import { DEFAULT_RUN_TIMEOUT_MS } from '../lib/powershell.ts';
+import { DEFAULT_RUN_TIMEOUT_MS } from '../repo-search/engine/run-limits.ts';
 import { runAgentCommand } from '../repo-search/engine/agent-command.ts';
 import { resolveRepoScopedPath } from '../repo-search/engine/repo-paths.ts';
 import { keepOutput } from '../output-digest/kept-output.ts';

@@ -1,46 +1,61 @@
 import type { OrchestratorVerificationCheck } from '@siftkit/contracts';
 
-import { parseJsonValueText } from '../lib/json.ts';
-import { RUN_SHELL_LABEL } from '../lib/powershell.ts';
 import { runAgentCommand } from '../repo-search/engine/agent-command.ts';
+import { AGENT_SHELL } from '../repo-search/engine/git-bash.ts';
+import { commandNames } from '../repo-search/engine/shell-command-policy.ts';
 import { z } from '../lib/zod.ts';
 
 const PREFLIGHT_MARKER = 'SIFTKIT_CHECK_PREFLIGHT:';
+const PREFLIGHT_DONE = 'SIFTKIT_CHECK_PREFLIGHT_DONE';
 const PREFLIGHT_TIMEOUT_MS = 30_000;
-const PreflightProblemsSchema = z.array(z.object({ command: z.string(), problem: z.string() }));
+// `<marker>S <i> <error>` names the i-th command that does not parse; `<marker>N <j>` the j-th name not found.
+const PREFLIGHT_RECORD = /^(S) (\d+) (.*)$|^(N) (\d+)$/u;
+const IndexSchema = z.coerce.number().int().nonnegative();
 
-// Parses each command with the PowerShell parser and resolves every named command; path-like names are left to the run.
-const PREFLIGHT_SCRIPT = String.raw`
-$commands = (@($input) -join [Environment]::NewLine) | ConvertFrom-Json
-$problems = @()
-foreach ($command in @($commands)) {
-  $tokens = $null; $errors = $null
-  $ast = [System.Management.Automation.Language.Parser]::ParseInput($command, [ref]$tokens, [ref]$errors)
-  if ($errors.Count -gt 0) {
-    $problems += [pscustomobject]@{ command = $command; problem = "does not parse as PowerShell: $($errors[0].Message)" }
-    continue
-  }
-  $names = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) |
-    ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and $_ -notmatch '[\\/]' })
-  foreach ($name in $names) {
-    if (-not (Get-Command -Name $name -ErrorAction SilentlyContinue)) {
-      $problems += [pscustomobject]@{ command = $command; problem = "'$name' is not a PowerShell command or a program on PATH" }
-    }
-  }
+/** The item a preflight record's index names; one past the items is a broken preflight. */
+function recordItem(items: readonly string[], index: string | undefined): string {
+  const item = items[IndexSchema.parse(index)];
+  if (item === undefined) throw new Error(`The check preflight named item ${index ?? ''} of ${items.length}.`);
+  return item;
 }
-Write-Output ('${PREFLIGHT_MARKER}' + (ConvertTo-Json -Compress -InputObject @($problems)))
-`;
+
+// Reads NUL-separated records in order: `S<command>` is parsed with `bash -n`, `N<name>` is looked up with `command -v`.
+const PREFLIGHT_SCRIPT = [
+  's=0; n=0',
+  "while IFS= read -r -d '' rec; do",
+  '  case $rec in',
+  '    S*) err=$(bash -n -c "${rec:1}" 2>&1) || echo "${SIFTKIT_PREFLIGHT_MARKER}S $s ${err%%$\'\\n\'*}"; s=$((s + 1)) ;;',
+  '    N*) command -v -- "${rec:1}" >/dev/null || echo "${SIFTKIT_PREFLIGHT_MARKER}N $n"; n=$((n + 1)) ;;',
+  '  esac',
+  'done',
+  'echo "$SIFTKIT_PREFLIGHT_DONE"',
+].join('\n');
 
 /** Why declared command checks cannot run in the check shell: a parse error or an unresolvable command name. */
 export async function findUnrunnableChecks(repoRoot: string, checks: readonly OrchestratorVerificationCheck[],
   abortSignal: AbortSignal): Promise<string[]> {
   const commands = [...new Set(checks.flatMap((check) => (check.kind === 'command' ? [check.command] : [])))];
   if (commands.length === 0) return [];
-  const result = await runAgentCommand(PREFLIGHT_SCRIPT, { cwd: repoRoot, abortSignal, timeoutMs: PREFLIGHT_TIMEOUT_MS,
-    stdinData: JSON.stringify(commands) });
+  const names = [...new Set(commands.flatMap(commandNames))];
+  const stdinData = [...commands.map((command) => `S${command}\0`), ...names.map((name) => `N${name}\0`)].join('');
+  const result = await runAgentCommand(PREFLIGHT_SCRIPT, { cwd: repoRoot, abortSignal, timeoutMs: PREFLIGHT_TIMEOUT_MS, stdinData,
+    env: { SIFTKIT_PREFLIGHT_MARKER: PREFLIGHT_MARKER, SIFTKIT_PREFLIGHT_DONE: PREFLIGHT_DONE } });
   abortSignal.throwIfAborted();
-  const line = result.output.split(/\r?\n/u).find((entry) => entry.startsWith(PREFLIGHT_MARKER));
-  if (line === undefined) throw new Error(`The check preflight produced no result (exit ${result.exitCode}): ${result.output.slice(-2_000)}`);
-  return PreflightProblemsSchema.parse(parseJsonValueText(line.slice(PREFLIGHT_MARKER.length)))
-    .map(({ command, problem }) => `Check \`${command}\` cannot run in ${RUN_SHELL_LABEL}: ${problem}.`);
+  const lines = result.output.split(/\r?\n/u);
+  if (!lines.includes(PREFLIGHT_DONE)) throw new Error(`The check preflight produced no result (exit ${result.exitCode}): ${result.output.slice(-2_000)}`);
+  const parseErrors = new Map<string, string>();
+  const missing = new Set<string>();
+  for (const line of lines.filter((entry) => entry.startsWith(PREFLIGHT_MARKER))) {
+    const record = PREFLIGHT_RECORD.exec(line.slice(PREFLIGHT_MARKER.length));
+    if (record === null) throw new Error(`The check preflight wrote an unreadable record: ${line}`);
+    if (record[1] === 'S') parseErrors.set(recordItem(commands, record[2]), record[3] ?? '');
+    else missing.add(recordItem(names, record[5]));
+  }
+  return commands.flatMap((command) => {
+    const parseError = parseErrors.get(command);
+    const problems = parseError === undefined
+      ? [...new Set(commandNames(command))].filter((name) => missing.has(name)).map((name) => `'${name}' is not a command or a program on PATH`)
+      : [`does not parse as ${AGENT_SHELL}: ${parseError}`];
+    return problems.map((problem) => `Check \`${command}\` cannot run in ${AGENT_SHELL}: ${problem}.`);
+  });
 }

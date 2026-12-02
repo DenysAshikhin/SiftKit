@@ -8,41 +8,48 @@ import type { RepoNativeToolCall } from '../repo-tool-arguments.ts';
 import { resolveRepoScopedPath } from './repo-paths.ts';
 
 /**
- * One shell statement: its tokens with quotes removed, where each token starts in its text, the text with quoted
- * content blanked, and which tokens start a command (after a pipe, `(`, `{`, or an assignment's `=`).
+ * One bash statement: its tokens with quotes removed, where each token starts in its text, the text with quoted
+ * content blanked, and which tokens start a command (after a pipe, `(`, `{`, `$(`, a backtick, or assignments).
  */
 type Statement = { tokens: string[]; offsets: number[]; bare: string; commandStarts: number[] };
 
-const LOCATION_COMMANDS = new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location']);
-const DRIVE_PATH = /(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`;|,(){}]*/gu;
-// A bare `..` is also PowerShell's range operator, so outside a cd only `..` joined to a separator is a path.
-const PARENT_SEGMENT = /(?:^|[\\/])\.\.[\\/]|[\\/]\.\.$/u;
-const HOME_REFERENCE = /(?<![\w$])(?:~(?:[\\/]|$)|\$HOME\b|\$env:(?:USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|TEMP|TMP)\b)/iu;
+const LOCATION_COMMANDS = new Set(['cd', 'pushd']);
+// A drive path `C:\…` or `C:/…`, or Git Bash's `/c/…`.
+const DRIVE_PATH = /(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`;|(){}]*|(?<![\w./])\/[A-Za-z]\/[^\s'"`;|(){}]*/gu;
+const POSIX_DRIVE = /^\/([A-Za-z])(?=\/|$)/u;
+const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/]|$)/u;
+const HOME_VARIABLES = 'HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR';
+const HOME_REFERENCE = new RegExp(String.raw`(?<![\w$./])(?:~(?:[\\/]|$)|\$(?:(?:${HOME_VARIABLES})\b|\{(?:${HOME_VARIABLES})\})|/tmp(?=/|$))`, 'u');
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
+// Reserved words a command follows, so the word after them is still a command start.
+const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!']);
+// Reserved words that are never a command: closers, and compound heads whose words are not commands.
+const NOT_COMMANDS = new Set(['fi', 'done', 'esac', 'for', 'case', 'select', 'function']);
 // A check as a command runs it: the executable, by name or path, and the arguments that make it a check.
 const CHECK_INVOCATION = new RegExp(String.raw`^(?:[^\s|]*[\\/])?(?:(?:node|tsx)(?:\s+[^\s|]+)*?\s+[^\s|]*run-tests\.ts|node\s+--test`
   + String.raw`|npm(?:\.cmd)?\s+(?:run\s+)?(?:test|lint|typecheck|build|check)[\w:-]*|(?:python3?|py)\s+-m\s+(?:pytest|mypy)`
   + String.raw`|tsc|vitest|eslint|jest|playwright|pytest|mypy|pyright|ruff|msbuild`
   + String.raw`|cargo\s+(?:test|build|check|clippy)|go\s+(?:test|build|vet)|dotnet\s+(?:test|build))(?![\w.-])`, 'iu');
-// A redirect into a file; `2>&1` only merges streams.
-const FILE_REDIRECT = String.raw`(?<![\w-])[1-6*]?(>>?)(?!&)`;
-const OUTPUT_CUT = new RegExp(String.raw`\|\s*(Select-Object|Select-String|Where-Object|ForEach-Object|Out-File|Out-Null|Tee-Object|Get-Content`
-  + String.raw`|findstr|select|sls|where|tee|\?|%)(?![\w-])|${FILE_REDIRECT}`, 'iu');
+// A redirect into a file (`>`, `>>`, `&>`, `2>`); `2>&1` and `>&2` only merge streams.
+const FILE_REDIRECT = String.raw`(?<![\w-])\d?(&?>>?)(?!&)`;
+const OUTPUT_CUT = new RegExp(String.raw`\|&?\s*(tail|head|grep|egrep|fgrep|sed|awk|tee|cut|sort|uniq|wc|less|more)(?![\w-])|${FILE_REDIRECT}`, 'u');
 // Words that run the command after them, so the word they wrap is judged as the command.
-const COMMAND_WRAPPERS = new Set(['&', '.', 'npx', 'pnpx', 'bunx', 'call', 'start', 'start-process', 'cmd', 'cmd.exe', 'iex', 'invoke-expression']);
-const SIFTKIT_EXECUTABLE = /(?:^|[\\/])siftkit(?:\.(?:cmd|ps1|exe|js))?$/iu;
+const COMMAND_WRAPPERS = new Set(['npx', 'pnpx', 'bunx', 'env', 'exec', 'command', 'time', 'nice', 'timeout', 'xargs', 'nohup',
+  'cmd', 'cmd.exe', 'start']);
+// A wrapper's own arguments: flags, counts (`timeout 10`), and cmd switches (`//c`); an absolute path is the command.
+const WRAPPER_ARGUMENT = /^(?:-|\d+$|\/\/?[A-Za-z]$)/u;
+const SIFTKIT_EXECUTABLE = /(?:^|[\\/])siftkit(?:\.(?:cmd|exe|js))?$/iu;
 // Commands that only read or format what they read; the read, grep, find, ls, and git tools do the same work.
-const READ_ONLY_COMMANDS = new Set(['get-content', 'gc', 'cat', 'type', 'select-string', 'sls', 'findstr', 'test-path',
-  'get-childitem', 'gci', 'dir', 'ls', 'get-item', 'gi', 'resolve-path', 'out-string', 'select-object', 'select',
-  'measure-object', 'measure', 'where-object', 'where', '?', 'sort-object', 'sort', 'format-list', 'fl', 'format-table',
-  'ft']);
+const READ_ONLY_COMMANDS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'find', 'ls', 'tree',
+  'wc', 'sort', 'uniq', 'cut', 'nl', 'stat', 'file', 'realpath', 'readlink', 'basename', 'dirname', 'test', '[']);
 const READ_ONLY_GIT = new Set(['show', 'grep', 'log', 'status', 'diff', 'blame', 'ls-files']);
 const WRITES_FILE = new RegExp(FILE_REDIRECT, 'u');
 // Statements with no output of their own: an exit code says nothing about what the call read.
-const CONTROL_COMMANDS = new Set(['exit']);
+const CONTROL_COMMANDS = new Set(['exit', 'true', 'false']);
 // Commands that only print text: neither a read nor real work, so they never decide whether a call only reads.
-const OUTPUT_ONLY_COMMANDS = new Set(['echo', 'write', 'write-output', 'write-host']);
+const OUTPUT_ONLY_COMMANDS = new Set(['echo', 'printf']);
 
-/** Splits a PowerShell command into statements on `;`, newlines, `&&`, and `||` outside quotes. */
+/** Splits a bash command into statements on `;`, newlines, `&&`, `||`, and a lone `&` outside quotes. */
 function splitStatements(command: string): Statement[] {
   const statements: Statement[] = [];
   let tokens: string[] = [];
@@ -53,10 +60,12 @@ function splitStatements(command: string): Statement[] {
   let tokenStart: number | null = null;
   let bare = '';
   let quote: string | null = null;
+  let inBacktick = false;
   const endToken = (): void => {
     if (token !== '' && tokenStart !== null) {
-      if (atCommandStart) commandStarts.push(tokens.length);
-      atCommandStart = token === '=';
+      const prefix = atCommandStart && (ASSIGNMENT.test(token) || SHELL_KEYWORDS.has(token));
+      if (atCommandStart && !prefix) commandStarts.push(tokens.length);
+      atCommandStart = prefix;
       tokens.push(token);
       offsets.push(tokenStart);
     }
@@ -74,10 +83,12 @@ function splitStatements(command: string): Statement[] {
   };
   for (let index = 0; index < command.length; index += 1) {
     const char = command.charAt(index);
+    const next = command.charAt(index + 1);
     if (quote !== null) {
-      if (char === '`' && quote === '"') {
-        token += command.charAt(index + 1);
+      if (char === '\\' && quote === '"' && /["\\$`]/u.test(next)) {
+        token += next;
         index += 1;
+        bare += ' ';
       } else if (char === quote) {
         quote = null;
       } else {
@@ -87,24 +98,43 @@ function splitStatements(command: string): Statement[] {
       continue;
     }
     const pair = command.slice(index, index + 2);
-    if (char === "'" || char === '"') {
+    if (char === '\\') {
+      // An escaped newline continues the line.
+      tokenStart ??= bare.length;
+      if (next !== '\n') token += next;
+      index += 1;
+      bare += '  ';
+    } else if (char === "'" || char === '"') {
       quote = char;
       tokenStart ??= bare.length;
       bare += ' ';
     } else if (pair === '&&' || pair === '||') {
       endStatement();
       index += 1;
-    } else if (char === ';' || char === '\n' || char === '\r') {
+    } else if (char === ';' || char === '\n' || char === '\r' || (char === '&' && next !== '>' && !/[<>|]/u.test(command.charAt(index - 1)))) {
       endStatement();
+    } else if (pair === '$(') {
+      endToken();
+      bare += pair;
+      index += 1;
+      atCommandStart = true;
+    } else if (pair === '${') {
+      const close = command.indexOf('}', index);
+      const end = close < 0 ? command.length : close + 1;
+      tokenStart ??= bare.length;
+      token += command.slice(index, end);
+      bare += command.slice(index, end);
+      index = end - 1;
     } else {
-      if (/[\s|(){},]/u.test(char)) {
+      if (/[\s|(){}`]/u.test(char)) {
         endToken();
       } else {
         tokenStart ??= bare.length;
         token += char;
       }
       bare += char;
-      if (char === '|' || char === '(' || char === '{') atCommandStart = true;
+      if (char === '`') inBacktick = !inBacktick;
+      if (char === '|' || char === '(' || char === '{' || (char === '`' && inBacktick)) atCommandStart = true;
     }
   }
   endStatement();
@@ -116,12 +146,14 @@ function outsideRoot(named: string, repoRoot: string): string {
 }
 
 function resolveInside(repoRoot: string, cwd: string, candidate: string): string | null {
-  return resolveRepoScopedPath(repoRoot, path.resolve(cwd, candidate))?.absolutePath ?? null;
+  return resolveRepoScopedPath(repoRoot, path.resolve(cwd, candidate.replace(POSIX_DRIVE, '$1:')))?.absolutePath ?? null;
 }
 
-/** The paths a token names: absolute drive paths anywhere in it, a UNC path, or a path that climbs with `..`. */
+/** The paths a token names: drive paths anywhere in it, a UNC path, or a path that climbs with `..`. */
 function pathCandidates(token: string): string[] {
-  const drives = [...token.matchAll(DRIVE_PATH)].map((match) => match[0]);
+  // A `/x/…` token on a drive this machine lacks is a pattern such as sed's `/a/p`, not a path.
+  const drives = [...token.matchAll(DRIVE_PATH)].map((match) => match[0])
+    .filter((drive) => { const letter = POSIX_DRIVE.exec(drive)?.[1]; return letter === undefined || fs.existsSync(`${letter}:\\`); });
   if (drives.length > 0) return drives;
   return token.startsWith('\\\\') || PARENT_SEGMENT.test(token) ? [token] : [];
 }
@@ -129,10 +161,12 @@ function pathCandidates(token: string): string[] {
 /** Follows `cd`-style statements so a relative path is judged from where the shell will be. */
 function findEscapingPath(command: string, startCwd: string, repoRoot: string): string | null {
   let cwd = startCwd;
-  for (const { tokens } of splitStatements(command)) {
+  for (const statement of splitStatements(command)) {
+    const { tokens } = statement;
     let locationIndex = -1;
-    if (LOCATION_COMMANDS.has((tokens.at(0) ?? '').toLowerCase())) {
-      locationIndex = tokens.findIndex((token, index) => index > 0 && !token.startsWith('-'));
+    for (const { head, end } of statementCommands(statement)) {
+      if (!LOCATION_COMMANDS.has((tokens[head] ?? '').toLowerCase())) continue;
+      locationIndex = tokens.findIndex((token, index) => index > head && index < end && !token.startsWith('-'));
       const target = tokens.at(locationIndex);
       if (locationIndex > 0 && target !== undefined && !target.startsWith('$')) {
         const resolved = resolveInside(repoRoot, cwd, target);
@@ -151,18 +185,42 @@ function findEscapingPath(command: string, startCwd: string, repoRoot: string): 
   return null;
 }
 
-/** The token a command runs, past wrappers such as `npx` or `cmd /c` and their flags. */
+/** The token a command runs, past wrappers such as `npx`, `cmd /c`, or `timeout 10`, their flags, and `NAME=value`. */
 function commandHead(tokens: readonly string[], start: number): number {
   let index = start;
-  while (COMMAND_WRAPPERS.has((tokens[index] ?? '').toLowerCase()) || (index > start && /^[-/]/u.test(tokens[index] ?? ''))) index += 1;
+  while (COMMAND_WRAPPERS.has((tokens[index] ?? '').toLowerCase()) || ASSIGNMENT.test(tokens[index] ?? '')
+    || (index > start && WRAPPER_ARGUMENT.test(tokens[index] ?? ''))) index += 1;
   return index;
+}
+
+/** Each command a statement runs: the token it runs, past wrappers and assignments, and where the next command starts. */
+function statementCommands({ tokens, commandStarts }: Statement): { head: number; end: number }[] {
+  return commandStarts.map((start, order) => ({ head: commandHead(tokens, start), end: commandStarts[order + 1] ?? tokens.length }))
+    .filter(({ head, end }) => head < end && !NOT_COMMANDS.has(tokens[head] ?? ''));
+}
+
+/** Each command a command line runs, as its words from the token it runs to where the next command starts. */
+function commandWords(command: string): string[][] {
+  return splitStatements(command).flatMap((statement) => statementCommands(statement)
+    .map(({ head, end }) => statement.tokens.slice(head, end)));
+}
+
+/** The commands a command line runs, past wrappers and assignments; path-like names are left out. */
+export function commandNames(command: string): string[] {
+  return commandWords(command).map((words) => words[0] ?? '').filter((name) => name !== '' && !/[\\/]/u.test(name));
+}
+
+/** Each command a command line runs, as its words joined by single spaces (`NODE_ENV=1 npm test | tail` → `npm test`, `tail`). */
+export function commandTexts(command: string): string[] {
+  return commandWords(command).map((words) => words.join(' '));
 }
 
 /** A check run as a command whose output the rest of its statement pipes or redirects away. */
 function findCutCheckOutput(command: string): string | null {
-  for (const { tokens, offsets, bare, commandStarts } of splitStatements(command)) {
-    for (const start of commandStarts) {
-      const offset = offsets[commandHead(tokens, start)];
+  for (const statement of splitStatements(command)) {
+    const { offsets, bare } = statement;
+    for (const { head } of statementCommands(statement)) {
+      const offset = offsets[head];
       if (offset === undefined) continue;
       const check = CHECK_INVOCATION.exec(bare.slice(offset));
       if (check === null) continue;
@@ -175,24 +233,16 @@ function findCutCheckOutput(command: string): string | null {
 
 /** A command that starts SiftKit: agents search with their own tools, and only the orchestrator dispatches work. */
 function findSiftKitInvocation(command: string): string | null {
-  for (const { tokens, commandStarts } of splitStatements(command)) {
-    for (const start of commandStarts) {
-      if (SIFTKIT_EXECUTABLE.test(tokens[commandHead(tokens, start)] ?? '')) {
-        return 'Agents may not run `siftkit`: search with your own read, grep, find, and ls tools, and leave repo-agent work to the orchestrator.';
-      }
-    }
-  }
-  return null;
+  return commandWords(command).some(([head = '']) => SIFTKIT_EXECUTABLE.test(head))
+    ? 'Agents may not run `siftkit`: search with your own read, grep, find, and ls tools, and leave repo-agent work to the orchestrator.'
+    : null;
 }
 
 /** A command that asks another service to start a process, which no job can hold or stop. */
 const ESCAPE_FORMS = [
-  { heads: ['invoke-cimmethod', 'icim', 'invoke-wmimethod', 'iwmi'], args: /\bwin32_process\b/iu, named: 'Win32_Process' },
   { heads: ['wmic'], args: /\bprocess\s+call\s+create\b/iu, named: 'wmic process call create' },
   { heads: ['schtasks'], args: /(?:^|\s)[/-]create\b/iu, named: 'schtasks /create' },
-  { heads: ['register-scheduledtask'], args: /^/u, named: 'Register-ScheduledTask' },
-  { heads: ['new-service'], args: /^/u, named: 'New-Service' },
-  // A service needs binPath=, which tells it from PowerShell's `sc`, an alias of Set-Content.
+  // Only a service creation names binPath=.
   { heads: ['sc'], args: /^create\s.*\bbinpath=/iu, named: 'sc create' },
   { heads: ['docker'], args: /^(?:container\s+)?run\b.*\s(?:-[it]*d[it]*|--detach)(?:\s|$)/iu, named: 'docker run -d' },
   { heads: ['docker'], args: /^compose\b.*\sup\b.*\s(?:-d|--detach)(?:\s|$)/iu, named: 'docker compose up -d' },
@@ -200,16 +250,12 @@ const ESCAPE_FORMS = [
 ] as const;
 
 function findEscapeForm(command: string): string | null {
-  for (const { tokens, commandStarts } of splitStatements(command)) {
-    for (const start of commandStarts) {
-      const index = commandHead(tokens, start);
-      const head = path.win32.basename(tokens[index] ?? '').toLowerCase().replace(/\.exe$/u, '');
-      const rest = tokens.slice(index + 1).join(' ');
-      for (const { heads, args, named } of ESCAPE_FORMS) {
-        if (heads.some((name) => name === head) && args.test(rest)) {
-          return `\`${named}\` starts a process this run could not stop. Run it as a normal command, or as \`run\` with background=true.`;
-        }
-      }
+  for (const [token = '', ...words] of commandWords(command)) {
+    const head = path.win32.basename(token).toLowerCase().replace(/\.exe$/u, '');
+    const rest = words.join(' ');
+    const form = ESCAPE_FORMS.find(({ heads, args }) => heads.some((name) => name === head) && args.test(rest));
+    if (form !== undefined) {
+      return `\`${form.named}\` starts a process this run could not stop. Run it as a normal command, or as \`run\` with background=true.`;
     }
   }
   return null;
@@ -219,14 +265,13 @@ function findEscapeForm(command: string): string | null {
 export function findShellReadCommand(call: RepoNativeToolCall): string | null {
   if (call.toolName !== 'run' && call.toolName !== 'run_check') return null;
   let first: string | null = null;
-  for (const { tokens, bare, commandStarts } of splitStatements(call.args.command)) {
-    if (WRITES_FILE.test(bare)) return null;
-    for (const start of commandStarts) {
-      const index = commandHead(tokens, start);
-      const token = tokens[index] ?? '';
+  for (const statement of splitStatements(call.args.command)) {
+    if (WRITES_FILE.test(statement.bare)) return null;
+    for (const { head: index, end } of statementCommands(statement)) {
+      const [token = '', next = ''] = statement.tokens.slice(index, end);
       const head = token.toLowerCase();
       if (token.startsWith('$') || CONTROL_COMMANDS.has(head) || OUTPUT_ONLY_COMMANDS.has(head)) continue;
-      const subcommand = (tokens[index + 1] ?? '').toLowerCase();
+      const subcommand = next.toLowerCase();
       if (head === 'git' ? !READ_ONLY_GIT.has(subcommand) : !READ_ONLY_COMMANDS.has(head)) return null;
       first ??= head === 'git' ? `git ${subcommand}` : token;
     }
@@ -236,15 +281,15 @@ export function findShellReadCommand(call: RepoNativeToolCall): string | null {
       + 'and commands that execute or change something.';
 }
 
-const SCRIPT_HOSTS = new Set(['node', 'tsx', 'python', 'python3', 'py', 'pwsh', 'powershell', 'bun', 'deno']);
-const SCRIPT_FILE = /\.(?:[cm]?[jt]s|tsx|py|ps1)$/iu;
+const SCRIPT_HOSTS = new Set(['node', 'tsx', 'python', 'python3', 'py', 'bun', 'deno', 'bash', 'sh']);
+const SCRIPT_FILE = /\.(?:[cm]?[jt]s|tsx|py|sh)$/iu;
 // Options whose operand is a module, inline code, or tests: no script file follows them.
-const NO_SCRIPT_OPTION = /^(?:-m|-e|-c|-p|--eval|--print|--test|-command)$/iu;
+const NO_SCRIPT_OPTION = /^(?:-m|-e|-c|-p|--eval|--print|--test)$/iu;
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const PACKAGE_LIFECYCLE = new Map([['test', 'test'], ['t', 'test'], ['tst', 'test'], ['start', 'start'], ['stop', 'stop'], ['restart', 'restart']]);
 // Options that run the script of another directory's or workspace's package.json.
 const PACKAGE_ELSEWHERE = /^(?:-w|-C|-F|--workspaces?|--prefix|--dir|--cwd|--filter|--include-workspace-root)(?:=|$)/u;
-const RETURN_COMMANDS = new Set(['popd', 'pop-location']);
+const RETURN_COMMANDS = new Set(['popd']);
 const PackageJsonSchema = z.object({ scripts: z.record(z.string(), z.string()).default({}) });
 
 export type RunScript = { relativePath: string; absolutePath: string; sizeBytes: number };
@@ -305,18 +350,14 @@ class RunScriptCollector {
 
   collect(command: string, startCwd: string): void {
     let cwd: string | null = startCwd;
-    for (const { tokens, commandStarts } of splitStatements(command)) {
-      for (const [order, start] of commandStarts.entries()) {
-        const head = commandHead(tokens, start);
-        const name = path.win32.basename(tokens[head] ?? '').toLowerCase().replace(/\.(?:exe|cmd)$/u, '');
-        const args = tokens.slice(head + 1, commandStarts[order + 1]);
-        if (RETURN_COMMANDS.has(name)) cwd = null;
-        else if (LOCATION_COMMANDS.has(name)) cwd = this.follow(cwd, args);
-        else {
-          if (PACKAGE_MANAGERS.has(name)) this.addPackageScript(namedPackageScript(name, args), cwd);
-          else if (name === 'node' && args[0] === '--run') this.addPackageScript(namedPackageScript('npm', ['run', ...args.slice(1)]), cwd);
-          this.addFiles(tokens[head] ?? '', name, args, cwd);
-        }
+    for (const [token = '', ...args] of commandWords(command)) {
+      const name = path.win32.basename(token).toLowerCase().replace(/\.(?:exe|cmd)$/u, '');
+      if (RETURN_COMMANDS.has(name)) cwd = null;
+      else if (LOCATION_COMMANDS.has(name)) cwd = this.follow(cwd, args);
+      else {
+        if (PACKAGE_MANAGERS.has(name)) this.addPackageScript(namedPackageScript(name, args), cwd);
+        else if (name === 'node' && args[0] === '--run') this.addPackageScript(namedPackageScript('npm', ['run', ...args.slice(1)]), cwd);
+        this.addFiles(token, name, args, cwd);
       }
     }
   }
@@ -376,7 +417,7 @@ class RunScriptCollector {
   }
 }
 
-/** The package scripts and repository files a command runs (`npm test`, `node probe.ts`, `.\probe.ps1`). */
+/** The package scripts and repository files a command runs (`npm test`, `node probe.ts`, `./probe.sh`). */
 export function findRunScripts(command: string, repoRoot: string): RunScripts {
   const collector = new RunScriptCollector(repoRoot);
   collector.collect(command, repoRoot);
