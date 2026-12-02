@@ -46,10 +46,10 @@ import {
   type JsonObject,
   type InferenceChatMessage,
   type InferenceChatRequest,
+  type InferenceToolCall,
   type InferenceToolDefinition,
   type NormalizedInferenceChatResponse,
 } from './types.ts';
-import { InferenceToolCallParser } from './tool-call-parser.ts';
 import { InferenceRequestBuilder, resolveThinkingPolicy } from './inference-request-builder.ts';
 import type { InferenceReasoningBudget } from './inference-backend.ts';
 import { LiveNarration, toLiveContentResult, type LiveContentSnapshot } from './live-narration.ts';
@@ -298,7 +298,6 @@ export class InferenceClient {
     assertDeadlineFitsBudget({ maxTokens: options.maxTokens, totalDeadlineMs });
     const url = `${baseUrl.replace(/\/$/u, '')}/v1/chat/completions`;
     const body = JSON.stringify(this.buildChatRequest(options, reasoningBudget));
-    const parser = new InferenceToolCallParser();
     const narration = new LiveNarration();
     const toolChunks = new Map<number, { id: string; name: string; argumentsText: string }>();
     let contentText = '';
@@ -418,7 +417,7 @@ export class InferenceClient {
         }
 
         if (deltaContent) {
-          options.onContentDelta?.(narration.observeContent(contentText));
+          options.onContentDelta?.(narration.snapshot());
         }
       }
       const degenerateReason: ProviderStreamDegenerateReason | null = frameCount === 0
@@ -449,14 +448,10 @@ export class InferenceClient {
     }
 
     const finishedAt = Date.now();
-    const toolCalls = Array.from(toolChunks.entries())
+    // A call streamed without a name stays a call: the planner rejects it as a call to no tool.
+    const toolCalls: InferenceToolCall[] = Array.from(toolChunks.entries())
       .sort(([left], [right]) => left - right)
-      .map(([, toolCall]) => parser.parseToolCall({
-        id: toolCall.id,
-        type: 'function',
-        function: { name: toolCall.name, arguments: toolCall.argumentsText },
-      }))
-      .filter((toolCall): toolCall is NonNullable<typeof toolCall> => toolCall !== null);
+      .map(([, toolCall]) => ({ id: toolCall.id, type: 'function', function: { name: toolCall.name, arguments: toolCall.argumentsText } }));
     const finalContent = narration.snapshot();
     const normalizedContent = toLiveContentResult(finalContent);
     const promptEvalDuration = promptEvalDurationMs ?? (generationStartedAt === null ? null : Math.max(generationStartedAt - startedAt, 0));

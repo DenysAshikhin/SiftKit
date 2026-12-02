@@ -17,11 +17,10 @@ test('content is narration until the first native tool-call delta; later content
 
 test('empty content is empty narration', () => {
   assert.deepEqual(new LiveNarration().snapshot(), { rawText: '', narrationText: '' });
-  assert.deepEqual(completeLiveContent('', false), { rawText: '', narrationText: '', text: '' });
+  assert.deepEqual(completeLiveContent(''), { rawText: '', narrationText: '', text: '' });
 });
 
-test('tool-call markup in content stays narration without a native tool-call delta', () => {
+test('content that arrived whole is all narration, tool-call markup included', () => {
   const markup = 'Checking first. <tool_call><function=read>';
-  assert.deepEqual(completeLiveContent(markup, false), { rawText: markup, narrationText: markup, text: markup });
-  assert.deepEqual(completeLiveContent(markup, true), { rawText: markup, narrationText: markup, text: markup });
+  assert.deepEqual(completeLiveContent(markup), { rawText: markup, narrationText: markup, text: markup });
 });

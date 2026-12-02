@@ -1,6 +1,6 @@
 import { win32 } from 'node:path';
 import { z } from 'zod';
-import type { ModelRuntimePreset } from '@siftkit/contracts';
+import { ModelPresetSettingsSchema, type ModelRuntimePreset } from '@siftkit/contracts';
 import {
   buildPresetRequestDefaults,
   getExl3CacheModes,
@@ -66,7 +66,7 @@ const Exl3BaseLaunchEnvironmentSchema = z.object({
   /** `NgramRam`; the tradeoff is stated once in the dashboard help text for the field. */
   TABBY_MODEL_NGRAM_RAM: z.enum(['true', 'false']),
   /** `ToolFormat` unchanged: a Tabby tool-call parser name, or `auto`. */
-  TABBY_MODEL_TOOL_FORMAT: z.string().min(1),
+  TABBY_MODEL_TOOL_FORMAT: ModelPresetSettingsSchema.shape.ToolFormat,
   /**
    * Expandable segments, pinned before the child imports Torch. Both allocator names carry
    * the same value on purpose: Torch reads `PYTORCH_ALLOC_CONF` and falls back to the older

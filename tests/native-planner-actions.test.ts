@@ -20,7 +20,7 @@ function parseNativePlannerActions(
   options: NativePlannerActionOptions,
 ) {
   return parseNativePlannerActionsFromResult({
-    ...completeLiveContent(response.text, response.toolCalls.length > 0),
+    ...completeLiveContent(response.text),
     toolCalls: response.toolCalls,
   }, options);
 }
@@ -149,17 +149,6 @@ test('empty responses are invalid', () => {
   );
 });
 
-test('a response whose narration is empty after classification is invalid, not an empty finish', () => {
-  // A nameless native tool delta yields no call but ends narration before any content.
-  assert.throws(
-    () => parseNativePlannerActionsFromResult(
-      { text: '', narrationText: '', rawText: 'trailing', toolCalls: [] },
-      { toolDefinitions, contentWithoutTools: 'finish' },
-    ),
-    (error) => error instanceof NativePlannerResponseError && /no answer content/u.test(error.message),
-  );
-});
-
 test('unknown tools fail on their provider call id', () => {
   assert.throws(
     () => parseNativePlannerActions(
@@ -280,7 +269,7 @@ test('finish content quoting the tool-call opener in inline code finishes', () =
 });
 
 test('finish content quoting partial markup in a fenced block finishes', () => {
-  const text = 'The textual dialect looks like:\n```\n<tool_call><function=read>\n```\nand is parsed as a fallback.';
+  const text = 'Qwen tool-call markup looks like:\n```\n<tool_call><function=read>\n```\nand Tabby parses it.';
   assert.deepEqual(
     parseNativePlannerActions(
       { text, toolCalls: [] },

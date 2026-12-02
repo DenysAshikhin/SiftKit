@@ -117,3 +117,15 @@
 **Acceptance:**
 - `grep -rn "scanFromText\|projectStreamText\|'undecided'" src tests` finds nothing.
 - `npm test` and `npm run typecheck` pass.
+
+---
+
+## Outcome after review
+
+The drift reviews changed these decisions; the code follows this section where it differs from the tasks above.
+
+- **`ToolFormat` fails loudly when missing.** Upgrade 104 adds `ToolFormat` to every stored preset, so normalization reads it with `getUpgradedPresetField`; missing or blank throws. The contract schema trims (`z.string().trim().min(1)`), and `TOOL_FORMAT_AUTO` (contracts) replaces `SIFT_DEFAULT_TOOL_FORMAT`. The Tabby env schema reuses `ModelPresetSettingsSchema.shape.ToolFormat`.
+- **The dashboard control** sits in "Identity & launch", after Base URL, and stores a trimmed name or `TOOL_FORMAT_AUTO`.
+- **No classification.** `LiveContentClassification` and every `classification` field are gone: nothing read them. `live-content-classifier.ts` is now `src/llm-protocol/live-narration.ts` (`LiveNarration`, with `snapshot()`), and `completeLiveContent(text)` takes only the text.
+- **No parser class.** `InferenceToolCallParser`, `parseFromChoice`, and the legacy `function_call` reader are deleted. `inference-client.ts` builds each streamed call directly. A call streamed without a name is kept and rejected by the planner as a call to no tool, so the old "no answer content" branch is gone.
+- **Known limit:** `containsToolCallMarkup` knows only the `<tool_call>` tag (`qwen3_coder`, `hermes`).

@@ -39,7 +39,7 @@ class ScriptedEngine implements StatusUpdateRequester {
 
 function reply(text: string, toolCalls: InferenceToolCall[] = []): PlannerActionResponse {
   return {
-    ...completeLiveContent(text, toolCalls.length > 0), thinkingText: '', toolCalls, mockExhausted: false,
+    ...completeLiveContent(text), thinkingText: '', toolCalls, mockExhausted: false,
     throughput: emptyInferenceThroughput(), stop: CLEAN_STREAM_STOP, promptCacheTokens: 900, promptEvalTokens: 40,
   };
 }

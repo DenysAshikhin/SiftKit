@@ -221,6 +221,11 @@ export function ModelPresetsSection({
               <button type="button" disabled={settingsActionBusy} onClick={() => { void modelPresetActions.testBaseUrl(baseUrl, preset.HealthcheckTimeoutMs); }}>Test</button>
             </div>
           </SettingsSectionField>
+          <ModelPresetControl preset={preset} profile={profile} field="ToolFormat" label={TOOL_FORMAT_LABEL}>
+            {/* `auto` shows as the placeholder, so clearing the box never leaves literal text to delete. */}
+            <input aria-label={TOOL_FORMAT_LABEL} value={preset.ToolFormat === TOOL_FORMAT_AUTO ? '' : preset.ToolFormat} placeholder={TOOL_FORMAT_AUTO}
+              onChange={(event) => modelPresetActions.setString('ToolFormat', event.target.value.trim() || TOOL_FORMAT_AUTO)} />
+          </ModelPresetControl>
         </>
       ))}
 
@@ -307,11 +312,6 @@ export function ModelPresetsSection({
               />
               <span>{preset.NgramRam ? 'System RAM' : 'Stream from disk'}</span>
             </label>
-          </ModelPresetControl>
-          <ModelPresetControl preset={preset} profile={profile} field="ToolFormat" label={TOOL_FORMAT_LABEL}>
-            {/* `auto` shows as the placeholder, so clearing the box never leaves literal text to delete. */}
-            <input aria-label={TOOL_FORMAT_LABEL} value={preset.ToolFormat === TOOL_FORMAT_AUTO ? '' : preset.ToolFormat} placeholder={TOOL_FORMAT_AUTO}
-              onChange={(event) => modelPresetActions.setString('ToolFormat', event.target.value.trim() || TOOL_FORMAT_AUTO)} />
           </ModelPresetControl>
           <ModelPresetControl preset={preset} profile={profile} field="KvCacheQuantization" label="KV cache quant">
             <select value={preset.KvCacheQuantization} onChange={(event) => {

@@ -311,8 +311,7 @@ export function parseNativePlannerActions(
 ): AgentLoopAction[] {
   const content = response.narrationText.trim();
   const rawContent = response.rawText.trim();
-  const toolCalls = response.toolCalls;
-  if (toolCalls.length === 0) {
+  if (response.toolCalls.length === 0) {
     if (!rawContent) {
       throw new NativePlannerResponseError('Planner returned neither content nor tool calls.');
     }
@@ -327,13 +326,8 @@ export function parseNativePlannerActions(
     if (options.contentWithoutTools === 'invalid') {
       throw new NativePlannerResponseError('Planner returned content without a valid tool call.');
     }
-    if (!content) {
-      throw new NativePlannerResponseError(
-        'Planner returned no answer content: the response had no narration to finish with.',
-      );
-    }
     return [{ kind: 'finish', text: content }];
   }
 
-  return toolCalls.map((toolCall) => parseToolAction(toolCall, options));
+  return response.toolCalls.map((toolCall) => parseToolAction(toolCall, options));
 }

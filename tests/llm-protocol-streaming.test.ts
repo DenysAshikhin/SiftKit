@@ -280,8 +280,8 @@ test('inference streaming client covers empty packets, thinking fallback, and ma
   assert.equal(response.text, repeatedArgTags);
   assert.equal(response.rawText, `${repeatedArgTags} trailing content`);
   assert.equal(response.reasoningText, 'deep ');
-  assert.equal(response.toolCalls.length, 1);
-  assert.equal(response.toolCalls[0]?.function.name, 'not_allowed');
+  // Chunks without a name stay calls, so the planner rejects them instead of their vanishing.
+  assert.deepEqual(response.toolCalls.map((call) => [call.id, call.function.name]), [['call_0', ''], ['call_2', ''], ['bad', 'not_allowed']]);
   assert.deepEqual(response.stop, CLEAN_STREAM_STOP);
 });
 

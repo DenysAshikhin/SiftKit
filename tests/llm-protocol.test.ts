@@ -10,7 +10,7 @@ import type {
   NormalizedInferenceChatResponse,
 } from '../src/llm-protocol/types.ts';
 import { CLEAN_STREAM_STOP, INFERENCE_PROTOCOL_FORMAT } from '../src/llm-protocol/types.ts';
-import { buildReplayToolCall, containsToolCallMarkup, InferenceToolCallParser } from '../src/llm-protocol/tool-call-parser.ts';
+import { buildReplayToolCall, containsToolCallMarkup } from '../src/llm-protocol/tool-call-parser.ts';
 import { InferenceClient } from '../src/llm-protocol/inference-client.ts';
 import { HttpResponseError, type FullJsonResponse, type RequestJsonOptions, type SseStreamOptions } from '../src/lib/http-client.ts';
 import type { JsonValue } from '../src/lib/json-types.ts';
@@ -73,28 +73,6 @@ test('llm protocol types model text, reasoning, and tool-call responses', () => 
 
   assert.equal(request.chat_template_kwargs?.reasoning_content, undefined);
   assert.equal(response.toolCalls[0]?.function.name, 'grep');
-});
-
-test('tool-call parser normalizes message, choice, and legacy function calls', () => {
-  const parser = new InferenceToolCallParser();
-  const calls = parser.parseFromChoice({
-    message: {
-      tool_calls: [{
-        id: 'call_1',
-        type: 'function',
-        function: { name: 'grep', arguments: '{"pattern":"AgentLoop"}' },
-      }],
-      function_call: { name: 'finish', arguments: '{"answer":"done"}' },
-    },
-    tool_calls: [{
-      id: 'call_2',
-      type: 'function',
-      function: { name: 'not_allowed', arguments: '{}' },
-    }],
-  });
-
-  assert.deepEqual(calls.map((call) => call.function.name), ['grep', 'not_allowed', 'finish']);
-  assert.equal(calls[0]?.function.arguments, '{"pattern":"AgentLoop"}');
 });
 
 test('replay tool-call helper emits real tool protocol names and rejects unknown commands', () => {
@@ -417,28 +395,7 @@ test('OpenAI response normalization accepts Tabby nullable optional fields', asy
   assert.equal(response.usage.promptTokens, null);
 });
 
-test('tool-call parser preserves unknown names and covers fallback ids, arguments, and replay values', () => {
-  const parser = new InferenceToolCallParser();
-
-  assert.deepEqual(parser.parseFromChoice({}), []);
-  assert.deepEqual(parser.parseToolCall({ type: 'function', function: { name: 'not_allowed', arguments: '{}' } }), {
-    id: 'call_not_allowed',
-    type: 'function',
-    function: { name: 'not_allowed', arguments: '{}' },
-  });
-  assert.deepEqual(parser.parseToolCall({ type: 'function', function: { name: 'grep' } }), {
-    id: 'call_grep',
-    type: 'function',
-    function: { name: 'grep', arguments: '{}' },
-  });
-  assert.equal(parser.parseToolCall(JSON.parse('{"type":"function","function":{"name":5,"arguments":"{}"}}')), null);
-  assert.equal(parser.parseFromChoice({
-    tool_calls: [{ id: 'top', type: 'function', function: { name: 'grep', arguments: '{"pattern":"x"}' } }],
-  })[0]?.id, 'top');
-  assert.equal(parser.parseFromChoice({
-    message: { function_call: { name: 'finish' } },
-  })[0]?.function.arguments, '{}');
-
+test('replay tool-call helper keeps quoted and escaped values and rejects unparseable arguments', () => {
   const quotedSearch = buildReplayToolCall({ id: 'quoted', command: 'web_search query="local inference"' });
   const escapedRead = buildReplayToolCall({ id: 'escaped', command: 'read path="src/a b.ts" offset=1 limit=40' });
   assert.equal(quotedSearch.function.arguments, '{"query":"local inference"}');

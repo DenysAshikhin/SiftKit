@@ -1,4 +1,4 @@
-import type { MutableJsonObject, OptionalJsonValue } from '../lib/json-types.ts';
+import type { MutableJsonObject } from '../lib/json-types.ts';
 import type { InferenceToolCall } from './types.ts';
 import { INTERACTIVE_REPO_TOOL_NAMES, WEB_CHAT_TOOL_NAMES } from '../planner-protocol/repo-search.ts';
 
@@ -47,25 +47,6 @@ export function containsToolCallMarkup(text: string): boolean {
   return false;
 }
 
-type RawFunctionCall = {
-  name?: OptionalJsonValue;
-  arguments?: OptionalJsonValue;
-};
-
-type RawToolCall = {
-  id?: OptionalJsonValue;
-  type?: OptionalJsonValue;
-  function?: RawFunctionCall;
-};
-
-type RawChoice = {
-  message?: {
-    tool_calls?: RawToolCall[] | null;
-    function_call?: RawFunctionCall;
-  };
-  tool_calls?: RawToolCall[] | null;
-};
-
 export type ReplayToolCallInput = {
   id: string;
   command: string;
@@ -82,49 +63,6 @@ type ParsedReplayCommand = {
  */
 const REPLAY_NATIVE_TOOL_NAMES = new Set<string>([...INTERACTIVE_REPO_TOOL_NAMES, ...WEB_CHAT_TOOL_NAMES]);
 const REPLAY_ARGUMENT_PATTERN = /([A-Za-z][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|true|false|-?\d+(?:\.\d+)?)/gu;
-
-export class InferenceToolCallParser {
-  parseFromChoice(choice: RawChoice): InferenceToolCall[] {
-    const calls: InferenceToolCall[] = [];
-    for (const raw of choice.message?.tool_calls || []) {
-      const parsed = this.parseToolCall(raw);
-      if (parsed) calls.push(parsed);
-    }
-    for (const raw of choice.tool_calls || []) {
-      const parsed = this.parseToolCall(raw);
-      if (parsed) calls.push(parsed);
-    }
-    const legacy = this.parseLegacyFunctionCall(choice.message?.function_call);
-    if (legacy) calls.push(legacy);
-    return calls;
-  }
-
-  parseToolCall(raw: RawToolCall): InferenceToolCall | null {
-    const name = typeof raw.function?.name === 'string' ? raw.function.name.trim() : '';
-    if (!name) return null;
-    return {
-      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : `call_${name}`,
-      type: 'function',
-      function: {
-        name,
-        arguments: typeof raw.function?.arguments === 'string' ? raw.function.arguments : '{}',
-      },
-    };
-  }
-
-  private parseLegacyFunctionCall(raw: RawFunctionCall | undefined): InferenceToolCall | null {
-    const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
-    if (!name) return null;
-    return {
-      id: `call_${name}`,
-      type: 'function',
-      function: {
-        name,
-        arguments: typeof raw?.arguments === 'string' ? raw.arguments : '{}',
-      },
-    };
-  }
-}
 
 export function buildReplayToolCall(input: ReplayToolCallInput): InferenceToolCall {
   const parsed = parseReplayCommand(input.command);

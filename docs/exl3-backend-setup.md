@@ -47,7 +47,7 @@ Dedicated VRAM (Task Manager's counter, which includes other apps) must stay und
 
 For the dense recurrent models, each extra draft position reserves approximately 144 MiB of main-model recurrent state per parallel slot, separately from the quantized KV cache. Dynamic drafting reduces work per round but reserves memory for its configured ceiling. The 16-token draft setting failed to load at 155k/Q8 and four tokens loaded; the saved Swift preset drafts up to two. Context limits were not increased automatically.
 
-Tabby loads the model folder's `chat_template.jinja`. SiftKit forwards OpenAI `tools` and `response_format` to Tabby. This Qwen template emits tool calls as `<tool_call>` XML, which SiftKit parses into the standard tool-call representation. JSON-schema output is native; when thinking is enabled, allow enough output tokens for reasoning and constrained content.
+Tabby loads the model folder's `chat_template.jinja`. SiftKit forwards OpenAI `tools` and `response_format` to Tabby. This Qwen template emits tool calls as `<tool_call>` XML, which Tabby parses into standard `tool_calls` with the parser named by the preset's `ToolFormat` (`TABBY_MODEL_TOOL_FORMAT`; `auto` lets Tabby detect it). SiftKit reads only those `tool_calls`, and rejects a reply whose content still holds bare `<tool_call>` markup. JSON-schema output is native; when thinking is enabled, allow enough output tokens for reasoning and constrained content.
 
 ### Windows commit headroom for CPU-offloaded experts
 

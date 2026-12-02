@@ -233,10 +233,10 @@ test('runTaskLoop nudges unrecoverable responses without inventing a tool call',
   assert.match(String(userMessages[0]?.content || ''), /neither content nor tool calls/u);
 });
 
-test('runTaskLoop treats a finish with empty narration as an invalid response and reprompts', async () => {
+test('runTaskLoop rejects a nameless native tool call instead of dropping it, and reprompts', async () => {
   const events: JsonObject[] = [];
   let requestCount = 0;
-  // A nameless native tool delta yields no call but ends narration before the content.
+  // A tool call Tabby streamed without a name is a call to no tool, not a missing call.
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       res.statusCode = 404;
@@ -281,15 +281,13 @@ test('runTaskLoop treats a finish with empty narration as an invalid response an
     assert.equal(result.finalOutput, 'done');
     assert.equal(result.invalidResponses, 1);
     const turn2 = plannerLogMessages(events.find((event) => event.kind === 'turn_new_messages' && event.turn === 2));
-    const userMessages = turn2.filter((message) => message.role === 'user');
-    assert.equal(userMessages.length, 1);
-    assert.match(String(userMessages[0]?.content || ''), /no answer content/u);
+    assert.match(JSON.stringify(turn2), /Unknown or disallowed tool \\"\\"/u);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
-test('runTaskLoop rejects a malformed native dialect call and reprompts once', { timeout: 5000 }, async () => {
+test('runTaskLoop rejects tool-call markup Tabby could not parse and reprompts once', { timeout: 5000 }, async () => {
   const events: JsonObject[] = [];
   const progressEvents: RepoSearchProgressEvent[] = [];
   const controller = new AbortController();
@@ -335,7 +333,7 @@ test('runTaskLoop rejects a malformed native dialect call and reprompts once', {
     });
     res.write(
       `data: ${JSON.stringify({
-        choices: [{ delta: { content: 'done — the fallback parses `<tool_call>` markup from text.' } }],
+        choices: [{ delta: { content: 'done — quoted `<tool_call>` markup is not a call.' } }],
         usage: DONT_CARE_TABBY_USAGE,
       })}\n\n`
     );

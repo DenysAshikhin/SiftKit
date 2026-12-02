@@ -46,9 +46,7 @@ test('inference HTTP request construction lives only in InferenceClient', () => 
 test('tool-call protocol parsing has one implementation', () => {
   const offenders = listTypeScriptFiles(path.join(process.cwd(), 'src'))
     .filter((file) => file.filePath !== 'src/llm-protocol/inference-client.ts')
-    .filter((file) => file.filePath !== 'src/llm-protocol/tool-call-parser.ts')
-    .filter((file) => file.filePath !== 'src/llm-protocol/streaming-response-assembler.ts')
-    .filter((file) => /function_call|delta\.tool_calls|message\?\.tool_calls|choice\?\.tool_calls/u.test(file.text))
+    .filter((file) => /delta\.tool_calls|message\?\.tool_calls|choice\?\.tool_calls/u.test(file.text))
     .map((file) => file.filePath)
     .sort();
 

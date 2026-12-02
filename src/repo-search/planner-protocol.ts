@@ -532,7 +532,7 @@ export async function requestRepoSearchPlannerProtocolAction(options: PlannerReq
     const index = options.mockResponseIndex || 0;
     if (index >= options.mockResponses.length) {
       return {
-        ...completeLiveContent('', false),
+        ...completeLiveContent(''),
         thinkingText: '',
         toolCalls: [],
         mockExhausted: true,
@@ -549,7 +549,8 @@ export async function requestRepoSearchPlannerProtocolAction(options: PlannerReq
     const thinkingText = inline?.thinkingText ?? mock.thinking;
     options.activityObserver?.recordActivity();
     if (thinkingText) options.onThinkingDelta?.(thinkingText);
-    const content = completeLiveContent(text, mock.toolCalls.length > 0, options.onContentDelta);
+    const content = completeLiveContent(text);
+    options.onContentDelta?.(content);
     return {
       ...content,
       thinkingText,
@@ -645,7 +646,7 @@ export async function requestRepoSearchPlannerProtocolAction(options: PlannerReq
     : null;
   const thinkingText = inlineThinking ? inlineThinking.thinkingText : response.reasoningText;
   const content = inlineThinking
-    ? completeLiveContent(inlineThinking.text, response.toolCalls.length > 0)
+    ? completeLiveContent(inlineThinking.text)
     : {
       text: response.text,
       rawText: response.rawText,

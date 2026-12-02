@@ -9,17 +9,9 @@ export function toLiveContentResult(snapshot: LiveContentSnapshot): LiveContentR
   return { ...snapshot, text: snapshot.narrationText };
 }
 
-export function completeLiveContent(
-  rawText: string,
-  hasNativeToolCalls: boolean,
-  onContent?: (snapshot: LiveContentSnapshot) => void,
-): LiveContentResult {
-  const narration = new LiveNarration();
-  narration.observeContent(rawText);
-  if (hasNativeToolCalls) narration.observeNativeToolCall();
-  const snapshot = narration.snapshot();
-  onContent?.(snapshot);
-  return toLiveContentResult(snapshot);
+/** Content that arrived whole, such as a mock reply: all of it is narration. */
+export function completeLiveContent(rawText: string): LiveContentResult {
+  return toLiveContentResult({ rawText, narrationText: rawText });
 }
 
 /** Streamed content is narration until the first native tool-call delta; content after it is not shown. */

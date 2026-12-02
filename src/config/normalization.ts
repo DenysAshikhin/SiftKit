@@ -3,7 +3,7 @@ import { PROMPT_COMPACTION_RESERVE_TOKENS } from '../lib/context-token-budget.ts
 import {
   CaptureScopeSchema, Exl3RamDiskConfigSchema, KeyCustodySchema, ModelIdleActionSchema, ModelKvCacheQuantizationSchema,
   ModelPresetFieldSchema, ModelPresetSettingsSchema, ReasoningEffortSchema, SiftConfigSchema as CanonicalSiftConfigSchema,
-  SiftPresetCollectionSchema,
+  SiftPresetCollectionSchema, TOOL_FORMAT_AUTO,
   type ModelIdleAction, type ReasoningEffort,
 } from '@siftkit/contracts';
 import {
@@ -521,7 +521,7 @@ function resolveModelPresetSettings(input: MutableJsonObject): ModelPresetSettin
       'a whole number of GiB above 0'),
     NgramRam: getBooleanWithDefault(input.NgramRam, defaults.NgramRam),
     ToolFormat: getUpgradedPresetField(ModelPresetSettingsSchema.shape.ToolFormat, 'ToolFormat', input.ToolFormat,
-      'a TabbyAPI tool-call format name, or auto'),
+      `a TabbyAPI tool-call format name, or ${TOOL_FORMAT_AUTO}`),
     KvCacheQuantization: getModelKvCacheQuantization(
       input.KvCacheQuantization,
       defaults.KvCacheQuantization ?? SIFT_DEFAULT_ENGINE_KV_CACHE_QUANTIZATION,
