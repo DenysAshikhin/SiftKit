@@ -8,6 +8,7 @@ import {
 import type { OptionalJsonValue } from '../../lib/json-types.ts';
 import {
   TASK_KINDS,
+  getDefaultToolStats,
   type Metrics,
   type ToolTypeStats,
   type TaskKind,
@@ -457,7 +458,7 @@ export function buildDashboardToolStats(
   } catch {
     plannerAllowance = null;
   }
-  const result: ToolStatsByTask = { summary: {}, plan: {}, 'repo-search': {}, chat: {} };
+  const result = getDefaultToolStats();
   for (const taskKind of TASK_KINDS) {
     const nextByTool: Record<string, ToolTypeStats> = {};
     for (const [toolType, stats] of Object.entries(baseToolStats[taskKind] || {})) {

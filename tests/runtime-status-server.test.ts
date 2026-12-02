@@ -7,7 +7,9 @@ import type { ActiveStatusRun } from '@siftkit/contracts';
 
 import { loadConfig, getConfigPath } from '../src/config/index.ts';
 import { getRuntimeDatabase, closeAllRuntimeDatabases, runtimeDatabaseExists } from '../src/state/runtime-db.ts';
-import { getDefaultMetrics, writeMetrics } from '../src/status-server/metrics.ts';
+import { getDefaultMetrics, METRICS_SCHEMA_VERSION, readMetrics, writeMetrics } from '../src/status-server/metrics.ts';
+import { resolveStatusRunLogIdentity } from '../src/status-server/status-run-log.ts';
+import { createEmptyToolTypeStats } from '../src/line-read-guidance.ts';
 
 const TextRowSchema = z.object({ text: z.string().nullish() }).optional();
 const RequestJsonRowSchema = z.object({ request_json: z.string().nullish() }).optional();
@@ -22,7 +24,12 @@ const SpeculativeRowSchema = z
   .object({ speculative_accepted_tokens: z.number(), speculative_generated_tokens: z.number() })
   .optional();
 const ModelRowSchema = z.object({ model: z.string().nullable(), speculative_accepted_tokens: z.number().nullable() });
+const RunGroupingRowSchema = z.object({ run_kind: z.string(), run_group: z.string(), operation_type: z.string().nullable() });
 import { writeConfig } from '../src/status-server/config-store.ts';
+import { awaitRepoSearchRunPersistence, executeRepoSearchRequest } from '../src/repo-search/execute.ts';
+import { mockSiftConfig } from './helpers/mock-config.ts';
+import { DEAD_BASE_URL } from './helpers/dead-endpoints.ts';
+import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts';
 import { readStatusText } from '../src/status-server/status-file.ts';
 import { upsertRepoSearchRun } from '../src/status-server/dashboard-runs.ts';
 
@@ -833,6 +840,130 @@ test('real status server aggregates task-scoped tool stats and tool tokens', asy
         assert.equal(status.metrics.toolStats['repo-search'].rg.outputTokensTotal, 44);
         assert.equal(status.metrics.toolStats['repo-search'].rg.outputTokensEstimatedCount, 1);
       }, 10000);
+    }, {
+      statusPath,
+      configPath,
+      terminalMetadataIdleDelayMs: 0,
+      disableManagedEngineStartup: true,
+    });
+  });
+});
+
+for (const taskKind of ['repo-agent', 'orchestrator'] as const) {
+  test(`real status server counts ${taskKind} runs under their own task kind`, async () => {
+    await withTempEnv(async (tempRoot) => {
+      const statusPath = path.join(tempRoot, 'status', 'inference.txt');
+      const configPath = path.join(tempRoot, 'config.json');
+      const requestId = `${taskKind}-request`;
+
+      await withRealStatusServer(async ({ statusUrl }) => {
+        await requestJson(statusUrl, {
+          method: 'POST',
+          body: JSON.stringify({ running: true, requestId, taskKind, promptCharacterCount: 150, promptTokenCount: 30 }),
+        });
+        await postCompletedStatus(statusUrl, {
+          requestId,
+          taskKind,
+          terminalState: 'completed',
+          promptCharacterCount: 150,
+          inputTokens: 30,
+          outputCharacterCount: 80,
+          outputTokens: 12,
+          toolTokens: 9,
+          requestDurationMs: 90,
+          toolStats: { rg: { calls: 2, outputCharsTotal: 210, outputTokensTotal: 44, outputTokensEstimatedCount: 1 } },
+        });
+
+        await waitForAsyncExpectation(async () => {
+          const status = await requestJson<RuntimeStatusResponse>(statusUrl);
+          assert.equal(status.metrics.taskTotals[taskKind].completedRequestCount, 1);
+          assert.equal(status.metrics.taskTotals[taskKind].outputTokensTotal, 12);
+          assert.equal(status.metrics.taskTotals[taskKind].toolTokensTotal, 9);
+          assert.equal(status.metrics.toolStats[taskKind].rg.calls, 2);
+          assert.equal(status.metrics.taskTotals['repo-search'].completedRequestCount, 0);
+          assert.equal(status.metrics.taskTotals['repo-search'].outputTokensTotal, 0);
+          assert.deepEqual(status.metrics.toolStats['repo-search'], {});
+        }, 10000);
+      }, {
+        statusPath,
+        configPath,
+        terminalMetadataIdleDelayMs: 0,
+        disableManagedEngineStartup: true,
+      });
+    });
+  });
+}
+
+test('stored metrics without the repo-agent and orchestrator kinds read back with those kinds zeroed', async () => {
+  await withTempEnv(async (tempRoot) => {
+    const dbPath = path.join(tempRoot, '.siftkit', 'runtime.sqlite');
+    const zero = getDefaultMetrics().taskTotals.summary;
+    const legacyTaskTotals = {
+      summary: { ...zero, outputTokensTotal: 1, completedRequestCount: 1 },
+      plan: { ...zero, outputTokensTotal: 2, completedRequestCount: 1 },
+      'repo-search': { ...zero, outputTokensTotal: 3, completedRequestCount: 1 },
+      chat: { ...zero, outputTokensTotal: 4, completedRequestCount: 1 },
+    };
+    const rgStats = { ...createEmptyToolTypeStats(), calls: 5 };
+    writeMetrics(dbPath, getDefaultMetrics());
+    getRuntimeDatabase(dbPath)
+      .prepare('UPDATE runtime_metrics_totals SET task_totals_json = ?, tool_stats_json = ? WHERE id = 1')
+      .run(JSON.stringify(legacyTaskTotals), JSON.stringify({ summary: {}, plan: {}, 'repo-search': { rg: rgStats }, chat: {} }));
+    try {
+      const metrics = readMetrics(dbPath);
+      assert.equal(metrics.schemaVersion, 2);
+      assert.equal(METRICS_SCHEMA_VERSION, 2);
+      assert.deepEqual(metrics.taskTotals, { ...legacyTaskTotals, 'repo-agent': zero, orchestrator: zero });
+      assert.deepEqual(metrics.toolStats, {
+        summary: {}, 'repo-search': { rg: rgStats }, 'repo-agent': {}, orchestrator: {}, plan: {}, chat: {},
+      });
+    } finally {
+      closeAllRuntimeDatabases();
+    }
+  });
+});
+
+test('status run-log identity keeps repo-agent and orchestrator in the coarse repo_search group', () => {
+  assert.deepEqual(resolveStatusRunLogIdentity('repo-agent'), { runKind: 'repo_search', runGroup: 'repo_search', titlePrefix: 'repo-agent' });
+  assert.deepEqual(resolveStatusRunLogIdentity('orchestrator'), { runKind: 'repo_search', runGroup: 'repo_search', titlePrefix: 'orchestrator' });
+});
+
+test('an executed repo-agent run is counted under repo-agent and persisted in the coarse repo_search group', async () => {
+  await withTempEnv(async (tempRoot) => {
+    const statusPath = path.join(tempRoot, 'status', 'inference.txt');
+    const configPath = path.join(tempRoot, 'config.json');
+    const runtimeDbPath = path.join(tempRoot, '.siftkit', 'runtime.sqlite');
+    const requestId = 'executed-repo-agent';
+
+    await withRealStatusServer(async ({ statusUrl }) => {
+      const result = await executeRepoSearchRequest({
+        presetId: 'repo-search',
+        taskKind: 'repo-agent',
+        requestId,
+        prompt: 'finish immediately',
+        repoRoot: tempRoot,
+        statusBackendUrl: statusUrl,
+        config: mockSiftConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: DEAD_BASE_URL, NumCtx: 32000 }] } } }),
+        availableModels: ['mock'],
+        mockResponses: repoAgentFinishResponses('done'),
+        mockCommandResults: {},
+      });
+      assert.equal(result.scorecard.verdict, 'pass');
+      await awaitRepoSearchRunPersistence();
+
+      await waitForAsyncExpectation(async () => {
+        const status = await requestJson<RuntimeStatusResponse>(statusUrl);
+        assert.equal(status.metrics.taskTotals['repo-agent'].completedRequestCount, 1);
+        assert.equal(status.metrics.taskTotals['repo-search'].completedRequestCount, 0);
+      }, 10000);
+      const database = openStoredRuntimeDatabase(runtimeDbPath);
+      try {
+        const row = RunGroupingRowSchema.parse(database.prepare(
+          'SELECT run_kind, run_group, operation_type FROM run_logs WHERE request_id = ?').get(requestId));
+        assert.deepEqual(row, { run_kind: 'repo_search', run_group: 'repo_search', operation_type: 'repo-agent' });
+      } finally {
+        database.close();
+      }
     }, {
       statusPath,
       configPath,

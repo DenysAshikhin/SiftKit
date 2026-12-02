@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-export const TaskMetricKindSchema = z.enum(['summary', 'plan', 'repo-search', 'chat']);
+// The single task-kind list, in display order; every per-kind record and guard derives from it.
+export const TaskMetricKindSchema = z.enum(['summary', 'repo-search', 'repo-agent', 'orchestrator', 'plan', 'chat']);
 export type TaskMetricKind = z.infer<typeof TaskMetricKindSchema>;
 
 export const MetricDaySchema = z.object({
@@ -28,12 +29,7 @@ export const ToolTypeStatsSchema = z.object({
 });
 export type ToolTypeStats = z.infer<typeof ToolTypeStatsSchema>;
 
-export const ToolStatsByTaskSchema = z.object({
-  summary: z.record(z.string(), ToolTypeStatsSchema),
-  plan: z.record(z.string(), ToolTypeStatsSchema),
-  'repo-search': z.record(z.string(), ToolTypeStatsSchema),
-  chat: z.record(z.string(), ToolTypeStatsSchema),
-});
+export const ToolStatsByTaskSchema = z.record(TaskMetricKindSchema, z.record(z.string(), ToolTypeStatsSchema));
 export type ToolStatsByTask = z.infer<typeof ToolStatsByTaskSchema>;
 
 // Per-task aggregate totals (src/status-server/metrics.ts MetricTotals). Reused by idle-summary.
@@ -47,6 +43,9 @@ export const MetricTotalsSchema = z.object({
   terminalStatusMsTotal: z.number(), completedRequestCount: z.number(),
 });
 export type MetricTotals = z.infer<typeof MetricTotalsSchema>;
+
+export const TaskTotalsSchema = z.record(TaskMetricKindSchema, MetricTotalsSchema);
+export type TaskTotals = z.infer<typeof TaskTotalsSchema>;
 
 export const WebSearchUsageSchema = z.object({
   currentMonth: z.string(), currentMonthCount: z.number(), allTimeCount: z.number(),

@@ -44,7 +44,6 @@ import {
 } from '../terminal-metadata.ts';
 import {
   logToolStatsLines,
-  normalizeTaskKind,
 } from '../status-run-log.ts';
 import {
   readBody,
@@ -336,7 +335,7 @@ class StatusPostRequestHandler {
       requestId,
       this.statusPath,
       metadata,
-      normalizeTaskKind(metadata.taskKind),
+      metadata.taskKind,
       now,
     ));
     return { elapsedMs: null, totalElapsedMs: null, requestCompleted: false, suppressLogLine: false };
@@ -455,7 +454,7 @@ class StatusPostRequestHandler {
   }
 
   private updateStatusMetrics(metadata: StatusPostMetadata, timing: StatusPostTimingResult): void {
-    const taskKind = normalizeTaskKind(metadata.taskKind);
+    const taskKind = metadata.taskKind;
     const inputCharactersDelta = metadata.promptCharacterCount ?? 0;
     const outputCharactersDelta = metadata.outputCharacterCount ?? 0;
     const inputTokensDelta = metadata.inputTokens ?? 0;
@@ -566,7 +565,7 @@ class StatusPostRequestHandler {
   }
 
   private logToolStats(requestId: string, metadata: StatusPostMetadata): void {
-    const taskKind = normalizeTaskKind(metadata.taskKind);
+    const taskKind = metadata.taskKind;
     if (!taskKind || !metadata.toolStats) return;
     logToolStatsLines(requestId, taskKind, metadata.toolStats);
   }

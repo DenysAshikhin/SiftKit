@@ -109,6 +109,7 @@ import { closeAllRuntimeDatabases } from '../src/state/runtime-db.ts';
 import { runDebugRequest } from '../bench/repro/run-benchmark-fixture-debug.ts';
 import type { SiftConfig, ModelRuntimePreset } from '../src/config/types.ts';
 import type { TaskKind, ToolTypeStats, Metrics } from '../src/status-server/metrics.ts';
+import { TaskMetricKindSchema } from '@siftkit/contracts';
 import { openStoredRuntimeDatabase } from './helpers/stored-runtime-database.ts';
 
 const TEST_REPO_ROOT = process.cwd();
@@ -443,8 +444,8 @@ function applyDeferredStatusMetrics(state: StubServerState, parsed: JsonObject):
   state.metrics.toolTokensTotal += Number.isFinite(metadata.toolTokens) ? Number(metadata.toolTokens) : 0;
   state.metrics.requestDurationMsTotal += Number.isFinite(metadata.requestDurationMs) ? Number(metadata.requestDurationMs) : 0;
   state.metrics.completedRequestCount += 1;
-  const taskKind = parsed.taskKind;
-  if (taskKind === 'summary' || taskKind === 'plan' || taskKind === 'repo-search' || taskKind === 'chat') {
+  const taskKind = TaskMetricKindSchema.safeParse(parsed.taskKind).data;
+  if (taskKind) {
     const taskTotals = state.metrics.taskTotals[taskKind];
     taskTotals.inputCharactersTotal += Number.isFinite(metadata.promptCharacterCount) ? Number(metadata.promptCharacterCount) : 0;
     taskTotals.outputCharactersTotal += Number.isFinite(metadata.outputCharacterCount) ? Number(metadata.outputCharacterCount) : 0;
@@ -618,6 +619,30 @@ async function startStubStatusServer(options: StubServerOptions = {}): Promise<S
           requestDurationMsTotal: 0,
           completedRequestCount: 0,
         },
+        'repo-agent': {
+          inputCharactersTotal: 0,
+          outputCharactersTotal: 0,
+          inputTokensTotal: 0,
+          outputTokensTotal: 0,
+          thinkingTokensTotal: 0,
+          toolTokensTotal: 0,
+          promptCacheTokensTotal: 0,
+          promptEvalTokensTotal: 0,
+          requestDurationMsTotal: 0,
+          completedRequestCount: 0,
+        },
+        orchestrator: {
+          inputCharactersTotal: 0,
+          outputCharactersTotal: 0,
+          inputTokensTotal: 0,
+          outputTokensTotal: 0,
+          thinkingTokensTotal: 0,
+          toolTokensTotal: 0,
+          promptCacheTokensTotal: 0,
+          promptEvalTokensTotal: 0,
+          requestDurationMsTotal: 0,
+          completedRequestCount: 0,
+        },
         chat: {
           inputCharactersTotal: 0,
           outputCharactersTotal: 0,
@@ -635,6 +660,8 @@ async function startStubStatusServer(options: StubServerOptions = {}): Promise<S
         summary: {},
         plan: {},
         'repo-search': {},
+        'repo-agent': {},
+        orchestrator: {},
         chat: {},
       },
       updatedAtUtc: null,
@@ -913,9 +940,8 @@ async function startStubStatusServer(options: StubServerOptions = {}): Promise<S
         state.metrics.toolTokensTotal += Number.isFinite(parsed.toolTokens) ? Number(parsed.toolTokens) : 0;
         state.metrics.requestDurationMsTotal += Number.isFinite(parsed.requestDurationMs) ? Number(parsed.requestDurationMs) : 0;
         state.metrics.completedRequestCount += 1;
-        const taskKindValue: JsonValue = parsed.taskKind;
-        const taskKind = typeof taskKindValue === 'string' ? taskKindValue : '';
-        if (taskKind === 'summary' || taskKind === 'plan' || taskKind === 'repo-search' || taskKind === 'chat') {
+        const taskKind = TaskMetricKindSchema.safeParse(parsed.taskKind).data;
+        if (taskKind) {
           const taskTotals = state.metrics.taskTotals[taskKind];
           taskTotals.inputCharactersTotal += Number.isFinite(parsed.promptCharacterCount) ? Number(parsed.promptCharacterCount) : 0;
           taskTotals.outputCharactersTotal += Number.isFinite(parsed.outputCharacterCount) ? Number(parsed.outputCharacterCount) : 0;

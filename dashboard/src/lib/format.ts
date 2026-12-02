@@ -352,30 +352,6 @@ export function formatShortTime(value: string | null): string {
   return date.toLocaleTimeString();
 }
 
-export function formatTaskKindLabel(taskKind: string): string {
-  if (taskKind === 'repo-search') {
-    return 'Repo Search';
-  }
-  if (taskKind === 'plan') {
-    return 'Plan';
-  }
-  if (taskKind === 'summary') {
-    return 'Summary';
-  }
-  if (taskKind === 'chat') {
-    return 'Chat';
-  }
-  return taskKind;
-}
-
-export function formatTaskKindClass(taskKind: string): string {
-  const normalized = String(taskKind || '').trim().toLowerCase();
-  if (!normalized) {
-    return 'other';
-  }
-  return normalized.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'other';
-}
-
 export function isRecord(value: OptionalJsonValue): value is JsonObject {
   return value !== null && value !== undefined && typeof value === 'object' && !Array.isArray(value);
 }

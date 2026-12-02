@@ -30,7 +30,6 @@ import type { ActiveRunState } from './status-run-registry.ts';
 import { RepeatSuppressor } from './repeat-suppressor.ts';
 import {
   logToolStatsLines,
-  normalizeTaskKind,
   persistStatusRunLog,
   type DeferredTerminalMetadataJob,
 } from './status-run-log.ts';
@@ -66,7 +65,7 @@ function applyDeferredTerminalMetadata(ctx: ServerContext, job: DeferredTerminal
   const statusRunningMsDelta = metadata.statusRunningMs ?? 0;
   const terminalStatusMsDelta = metadata.terminalStatusMs ?? 0;
   const completedRequestDelta = job.requestCompleted ? 1 : 0;
-  const taskKind = normalizeTaskKind(metadata.taskKind);
+  const taskKind = metadata.taskKind;
   const taskTotals = {
     ...ctx.metrics.taskTotals,
   };

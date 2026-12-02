@@ -333,11 +333,6 @@ export async function executeRepoSearchRequest(
 ): Promise<RepoSearchExecutionResult> {
   const executionTaskKind = normalizeRepoSearchTaskKind(request.taskKind);
   const isAgent = executionTaskKind === 'repo-agent';
-  const taskKind = executionTaskKind === 'plan'
-    ? 'plan'
-    : executionTaskKind === 'chat'
-      ? 'chat'
-      : 'repo-search';
   const prompt = String(request.prompt || '').trim();
   if (!prompt && (request.initialUserImages ?? []).length === 0) {
     throw new Error('A prompt or an image is required.');
@@ -354,7 +349,7 @@ export async function executeRepoSearchRequest(
     kind: 'repo-search',
     requestId,
     metadata: {
-      taskKind,
+      taskKind: executionTaskKind,
       promptChars: prompt.length,
       repoRoot,
     },
@@ -365,13 +360,13 @@ export async function executeRepoSearchRequest(
     scope: 'rs',
     id: requestId,
     event: 'start',
-    fields: `task=${taskKind}  prompt_chars=${prompt.length}`,
+    fields: `task=${executionTaskKind}  prompt_chars=${prompt.length}`,
   });
   const notifyRunningStartedAt = Date.now();
   serverLogger.debug({ scope: 'rs', id: requestId, event: 'notify_running_start', fields: '' });
   const runningStatusPromise = notifyRepoSearchRunningStatus({
     running: true,
-    taskKind,
+    taskKind: executionTaskKind,
     statusBackendUrl: request.statusBackendUrl,
     requestId,
     rawInputCharacterCount: prompt.length,
@@ -393,7 +388,7 @@ export async function executeRepoSearchRequest(
       logger,
       filePath: getLiveRunSnapshotPath(requestId, repoRoot),
       requestId,
-      taskKind,
+      taskKind: executionTaskKind,
       repoRoot,
       startedAtMs: startedAt,
     })
@@ -435,7 +430,7 @@ export async function executeRepoSearchRequest(
       backgroundJobs: request.backgroundJobs !== undefined,
       orchestratorTools: request.orchestratorTools !== undefined,
     };
-    const runPromptRequest: RunSystemPromptRequest = taskKind === 'chat'
+    const runPromptRequest: RunSystemPromptRequest = executionTaskKind === 'chat'
       ? { ...runPromptBase, promptKind: 'chat', chatSystemPrompt: request.systemPrompt || '' }
       : { ...runPromptBase, promptKind: isAgent ? 'repo-agent' : executionTaskKind === 'orchestrator' ? 'orchestrator' : 'planner' };
     const {
@@ -459,11 +454,11 @@ export async function executeRepoSearchRequest(
       taskKind: executionTaskKind,
       maxTurns: request.maxTurns,
       plannerToolDefinitions,
-      allowEmptyTools: taskKind === 'chat',
-      streamFinishAsAnswer: taskKind === 'chat',
+      allowEmptyTools: executionTaskKind === 'chat',
+      streamFinishAsAnswer: executionTaskKind === 'chat',
       systemPromptOverride,
-      historyMessages: request.history ?? (taskKind === 'chat' ? [] : undefined),
-      thinkingEnabledOverride: taskKind === 'chat' ? (request.thinkingEnabled !== false) : undefined,
+      historyMessages: request.history ?? (executionTaskKind === 'chat' ? [] : undefined),
+      thinkingEnabledOverride: executionTaskKind === 'chat' ? (request.thinkingEnabled !== false) : undefined,
       taskPrompt: prompt,
       logger: runLogger,
       throughputAudit: {
@@ -569,7 +564,7 @@ export async function executeRepoSearchRequest(
     await runningStatusPromise;
     await notifyRepoSearchTerminalStatus({
       running: false,
-      taskKind,
+      taskKind: executionTaskKind,
       statusBackendUrl: request.statusBackendUrl,
       requestId,
       terminalState: 'completed',
@@ -594,7 +589,7 @@ export async function executeRepoSearchRequest(
     scheduleRepoSearchRunPersistence({
       databasePath: runtimeDatabasePath,
       requestId,
-      taskKind,
+      taskKind: executionTaskKind,
       identity,
       prompt,
       repoRoot,
@@ -708,7 +703,7 @@ export async function executeRepoSearchRequest(
     await runningStatusPromise;
     await notifyRepoSearchTerminalStatus({
       running: false,
-      taskKind,
+      taskKind: executionTaskKind,
       statusBackendUrl: request.statusBackendUrl,
       requestId,
       terminalState: 'failed',
@@ -722,7 +717,7 @@ export async function executeRepoSearchRequest(
     scheduleRepoSearchRunPersistence({
       databasePath: runtimeDatabasePath,
       requestId,
-      taskKind,
+      taskKind: executionTaskKind,
       identity,
       prompt,
       repoRoot,

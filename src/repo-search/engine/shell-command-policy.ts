@@ -44,6 +44,8 @@ const READ_ONLY_COMMANDS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep
   'wc', 'sort', 'uniq', 'cut', 'nl', 'stat', 'file', 'realpath', 'readlink', 'basename', 'dirname', 'test', '[']);
 const READ_ONLY_GIT = new Set(['show', 'grep', 'log', 'status', 'diff', 'blame', 'ls-files']);
 const WRITES_FILE = new RegExp(FILE_REDIRECT, 'u');
+// cmd's null device; bash has none by that name and creates the file instead.
+const NUL_REDIRECT = new RegExp(String.raw`${FILE_REDIRECT}\s*nul(?![\w.-])`, 'iu');
 // Statements with no output of their own: an exit code says nothing about what the call read.
 const CONTROL_COMMANDS = new Set(['exit', 'true', 'false']);
 // Commands that only print text: neither a read nor real work, so they never decide whether a call only reads.
@@ -229,6 +231,13 @@ function findCutCheckOutput(command: string): string | null {
     }
   }
   return null;
+}
+
+/** A redirect to `nul`, which in bash writes a file of that name into the repository. */
+function findNulRedirect(command: string): string | null {
+  return splitStatements(command).some(({ bare }) => NUL_REDIRECT.test(bare))
+    ? 'Commands run in bash, where a redirect to `nul` writes a file named `nul`; redirect to /dev/null instead.'
+    : null;
 }
 
 /** A command that starts SiftKit: agents search with their own tools, and only the orchestrator dispatches work. */
@@ -439,5 +448,6 @@ export function findShellCommandProblem(call: RepoNativeToolCall, repoRoot: stri
   return findEscapingPath(call.args.command, cwd, repoRoot)
     ?? findSiftKitInvocation(call.args.command)
     ?? findEscapeForm(call.args.command)
+    ?? findNulRedirect(call.args.command)
     ?? findCutCheckOutput(call.args.command);
 }

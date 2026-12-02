@@ -14,6 +14,7 @@ import {
 } from './types.ts';
 import { parseOptionalIsoDate } from './run-records.ts';
 import type { RunIdentity } from './run-identity.ts';
+import type { RepoSearchTaskKind } from '../../repo-search/task-kind.ts';
 import { InferenceThroughputSchema, type InferenceThroughput } from '@siftkit/contracts';
 
 type DatabaseInstance = InstanceType<typeof Database>;
@@ -286,8 +287,8 @@ export function upsertRunArtifactPayload(options: {
 export function upsertRepoSearchRun(options: {
   database: DatabaseInstance;
   requestId: string;
-  /** Collapsed kind feeding the legacy `run_kind` grouping; the canonical operation lives in `identity`. */
-  taskKind: 'plan' | 'repo-search' | 'chat';
+  /** Kind the engine ran; only `plan` keeps its own `run_kind`, the rest collapse into `repo_search`. */
+  taskKind: RepoSearchTaskKind;
   identity: RunIdentity;
   prompt: string;
   repoRoot: string;

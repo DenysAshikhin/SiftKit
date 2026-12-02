@@ -147,6 +147,16 @@ test('grep reports no matches as a successful empty search, not a failure', asyn
   assert.match(result.output, /No matches/iu);
 });
 
+test('grep runs backreference and lookaround patterns, which the default regex engine refuses', async () => {
+  const root = makeRepo();
+  fs.writeFileSync(path.join(root, 'repeats.txt'), 'say the the word\nonce only\n', 'utf8');
+  for (const pattern of [String.raw`\b(\w+) \1\b`, String.raw`the(?= word)`]) {
+    const result = await executeRepoTool(nativeCall('grep', { pattern, path: 'repeats.txt' }), makeContext(root));
+    assert.ok(result.ok, `${pattern}: ${result.ok ? '' : result.reason}`);
+    assert.match(result.output, /repeats\.txt:1:say the the word/u, pattern);
+  }
+});
+
 test('grep treats literal patterns as fixed strings', async () => {
   const root = makeRepo();
   const regex = await executeRepoTool(nativeCall('grep', { pattern: 'a.pha' }), makeContext(root));

@@ -6,6 +6,7 @@ import { getLiveRunSnapshotPath } from '../src/config/paths.ts';
 import { executeRepoSearchRequest } from '../src/repo-search/index.ts';
 import { LiveRunSnapshotSchema } from '../src/repo-search/live-snapshot/schemas.ts';
 import { withTestEnvAndServer } from './_test-helpers.ts';
+import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts';
 
 async function waitForFile(filePath: string, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -69,6 +70,37 @@ test('a live snapshot exists while the run is in flight and is removed once it f
     const result = await pending;
     assert.equal(result.scorecard.verdict, 'pass');
     assert.equal(fs.existsSync(snapshotPath), false, 'a finished run must not leave a snapshot behind');
+  });
+});
+
+test('an in-flight repo-agent run reports its own task kind in the live snapshot', async () => {
+  await withTestEnvAndServer(async ({ tempRoot: repoRoot }) => {
+    const requestId = 'live-inflight-agent-1';
+    const snapshotPath = getLiveRunSnapshotPath(requestId, repoRoot);
+
+    const pending = executeRepoSearchRequest({
+      presetId: 'repo-search',
+      taskKind: 'repo-agent',
+      requestId,
+      prompt: 'find build scripts',
+      repoRoot,
+      maxTurns: 3,
+      mockResponses: [
+        { toolCalls: [{ name: "git", arguments: {"operation":"status"} }] },
+        ...repoAgentFinishResponses('Found scripts'),
+      ],
+      mockCommandResults: {
+        "git operation=\"status\"": { exitCode: 0, stdout: '', stderr: '', delayMs: 1500 },
+      },
+    });
+
+    const appeared = await waitForFile(snapshotPath, 3000);
+    assert.equal(appeared, true, 'expected a live snapshot while the run is in flight');
+    const snapshot = LiveRunSnapshotSchema.parse(JSON.parse(fs.readFileSync(snapshotPath, 'utf8')));
+    assert.equal(snapshot.taskKind, 'repo-agent');
+
+    const result = await pending;
+    assert.equal(result.scorecard.verdict, 'pass');
   });
 });
 

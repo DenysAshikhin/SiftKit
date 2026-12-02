@@ -291,11 +291,11 @@ test('collector accepts the format and operation header fields on run_start', ()
   assert.equal(snapshot.phase.name, 'starting');
 });
 
-test('a screened call counts as a safety reject in both the task result and the snapshot', async () => {
+test('a screened call is a safety reject and a failed call a rejected call, in both the task result and the snapshot', async () => {
   const repoRoot = createManagedTempDir('siftkit-live-safety-');
   const events: JsonObject[] = [];
   const result = await runTaskLoop(
-    { id: 'task-live-safety', question: 'Read a file that does not exist.' },
+    { id: 'task-live-safety', question: 'Read a missing file, then one outside the repository.' },
     {
       throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
       ...MOCK_LOOP_DEFAULTS,
@@ -306,6 +306,7 @@ test('a screened call counts as a safety reject in both the task result and the 
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
         { toolCalls: [{ name: 'read', arguments: { path: 'absent.ts', offset: 1, limit: 5 } }] },
+        { toolCalls: [{ name: 'read', arguments: { path: '../outside.ts' } }] },
         { content: 'done' },
         { content: '{"verdict":"pass","reason":"supported"}' },
       ],
@@ -325,7 +326,7 @@ test('a screened call counts as a safety reject in both the task result and the 
 
   const snapshot = LiveRunSnapshotSchema.parse(collector.build());
   assert.equal(result.safetyRejects, 1);
-  assert.equal(result.rejectedCalls, 0);
+  assert.equal(result.rejectedCalls, 1);
   assert.equal(snapshot.counters.safetyRejects, result.safetyRejects);
   assert.equal(snapshot.counters.rejectedCalls, result.rejectedCalls);
 });

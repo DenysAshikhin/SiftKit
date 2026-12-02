@@ -1,5 +1,6 @@
 import type { OptionalJsonValue } from '../../src/lib/json-types.ts';
-import type { TaskMetricDay, ToolStatsByTask } from './types.ts';
+import { TaskMetricKindSchema } from '@siftkit/contracts';
+import type { TaskMetricDay, TaskMetricKind, ToolStatsByTask } from './types.ts';
 
 export type ToolMetricRow = {
   toolType: string;
@@ -34,13 +35,14 @@ export type TaskRunsSeries = {
   points: GraphPoint[];
 };
 
-const TASK_KIND_COLORS: Record<string, string> = {
-  summary: '#c08947',
-  'repo-search': '#42a08f',
-  plan: '#8f79d1',
-  chat: '#5f95d8',
-  other: '#5f6b79',
-};
+const TASK_KIND_DISPLAY = {
+  summary: { label: 'Summary', color: '#c08947' },
+  'repo-search': { label: 'Repo Search', color: '#42a08f' },
+  'repo-agent': { label: 'Repo Agent', color: '#d0735f' },
+  orchestrator: { label: 'Orchestrator', color: '#b5a33f' },
+  plan: { label: 'Plan', color: '#8f79d1' },
+  chat: { label: 'Chat', color: '#5f95d8' },
+} as const satisfies Record<TaskMetricKind, { label: string; color: string }>;
 
 const TOOL_DESCRIPTIONS: Record<string, string> = {
   'get-content': 'Reads file contents from disk for code inspection and extraction.',
@@ -159,38 +161,23 @@ export function buildTaskRunsSeries(taskMetrics: TaskMetricDay[]): TaskRunsSerie
     return [];
   }
 
-  const runsByTaskByDate = new Map<string, Map<string, number>>();
+  const runsByTaskByDate = new Map<TaskMetricKind, Map<string, number>>();
   for (const entry of taskMetrics) {
     const byDate = runsByTaskByDate.get(entry.taskKind) || new Map<string, number>();
     byDate.set(entry.date, Number(entry.runs || 0));
     runsByTaskByDate.set(entry.taskKind, byDate);
   }
 
-  const taskKinds = Array.from(runsByTaskByDate.keys()).sort((left, right) => {
-    const leftIndex = ['summary', 'repo-search', 'plan', 'chat'].indexOf(left);
-    const rightIndex = ['summary', 'repo-search', 'plan', 'chat'].indexOf(right);
-    if (leftIndex !== rightIndex) {
-      return (leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex) - (rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex);
+  return TaskMetricKindSchema.options.flatMap((taskKind) => {
+    const byDate = runsByTaskByDate.get(taskKind);
+    if (!byDate) {
+      return [];
     }
-    return left.localeCompare(right);
-  });
-
-  return taskKinds.map((taskKind) => {
-    const byDate = runsByTaskByDate.get(taskKind) || new Map<string, number>();
-    const color = TASK_KIND_COLORS[taskKind] || '#5f6b79';
-    return {
+    return [{
       key: `runs-${taskKind}`,
-      title: taskKind === 'repo-search'
-        ? 'Repo Search'
-        : taskKind === 'plan'
-          ? 'Plan'
-          : taskKind === 'summary'
-            ? 'Summary'
-            : taskKind === 'chat'
-              ? 'Chat'
-              : taskKind,
-      color,
+      title: TASK_KIND_DISPLAY[taskKind].label,
+      color: TASK_KIND_DISPLAY[taskKind].color,
       points: dates.map((date) => ({ label: date, value: byDate.get(date) || 0 })),
-    };
+    }];
   });
 }

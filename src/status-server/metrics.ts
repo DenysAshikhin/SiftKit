@@ -5,14 +5,20 @@ import { createEmptyToolTypeStats } from '../line-read-guidance.ts';
 import { getRuntimeDatabase } from '../state/runtime-db.ts';
 import { parseJsonValueText } from '../lib/json.ts';
 import { emptyInferenceThroughput } from '../lib/inference-throughput.ts';
-import { InferenceThroughputSchema, type InferenceThroughput } from '@siftkit/contracts';
+import {
+  InferenceThroughputSchema,
+  TaskMetricKindSchema,
+  TaskTotalsSchema,
+  ToolStatsByTaskSchema,
+  type InferenceThroughput,
+} from '@siftkit/contracts';
 
 
-export type { MetricTotals, ToolTypeStats, ToolStatsByTask } from '@siftkit/contracts';
-import type { TaskMetricKind, MetricTotals, ToolTypeStats, ToolStatsByTask } from '@siftkit/contracts';
+export type { MetricTotals, TaskTotals, ToolTypeStats, ToolStatsByTask } from '@siftkit/contracts';
+import type { TaskMetricKind, MetricTotals, TaskTotals, ToolTypeStats, ToolStatsByTask } from '@siftkit/contracts';
 
 export const METRICS_SCHEMA_VERSION = 2;
-export const TASK_KINDS = ['summary', 'plan', 'repo-search', 'chat'] as const;
+export const TASK_KINDS = TaskMetricKindSchema.options;
 export type TaskKind = TaskMetricKind;
 
 export const ToolTypeStatsSchema = z.object({
@@ -34,8 +40,6 @@ export const ToolTypeStatsSchema = z.object({
   lineReadRecommendedLines: z.number().optional(),
   lineReadAllowanceTokens: z.number().optional(),
 });
-
-export type TaskTotals = Record<TaskKind, MetricTotals>;
 
 export type Metrics = {
   schemaVersion: number;
@@ -89,22 +93,12 @@ function getDefaultMetricTotals(): MetricTotals {
   };
 }
 
-function getDefaultTaskTotals(): TaskTotals {
-  return {
-    summary: getDefaultMetricTotals(),
-    plan: getDefaultMetricTotals(),
-    'repo-search': getDefaultMetricTotals(),
-    chat: getDefaultMetricTotals(),
-  };
+export function getDefaultTaskTotals(): TaskTotals {
+  return TaskTotalsSchema.parse(Object.fromEntries(TASK_KINDS.map((taskKind) => [taskKind, getDefaultMetricTotals()])));
 }
 
-function getDefaultToolStats(): ToolStatsByTask {
-  return {
-    summary: {},
-    plan: {},
-    'repo-search': {},
-    chat: {},
-  };
+export function getDefaultToolStats(): ToolStatsByTask {
+  return ToolStatsByTaskSchema.parse(Object.fromEntries(TASK_KINDS.map((taskKind) => [taskKind, {}])));
 }
 
 export function getDefaultMetrics(): Metrics {

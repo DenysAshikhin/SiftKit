@@ -1,5 +1,4 @@
 import { InferenceBackendIdSchema } from '../config/types.ts';
-import type { OptionalJsonValue } from '../lib/json-types.ts';
 import { z } from '../lib/zod.ts';
 import { getActiveModelPreset, readConfig } from './config-store.ts';
 import {
@@ -12,12 +11,6 @@ import type { TaskKind, ToolTypeStats } from './metrics.ts';
 import { serverLogger } from './server-logger.ts';
 import { parseStatusMetadata } from './status-file.ts';
 import type { ServerContext } from './server-types.ts';
-
-export function normalizeTaskKind(value: OptionalJsonValue): TaskKind | null {
-  return value === 'summary' || value === 'plan' || value === 'repo-search' || value === 'chat'
-    ? value
-    : null;
-}
 
 export function logToolStatsLines(
   requestId: string,
@@ -60,19 +53,21 @@ export function resolveStatusRunLogIdentity(taskKind: TaskKind | null): {
   runGroup: RunLogGroup;
   titlePrefix: string;
 } {
-  if (taskKind === 'summary') {
-    return { runKind: 'summary_request', runGroup: 'summary', titlePrefix: 'summary' };
+  switch (taskKind) {
+    case 'summary':
+      return { runKind: 'summary_request', runGroup: 'summary', titlePrefix: 'summary' };
+    case 'plan':
+      return { runKind: 'plan', runGroup: 'planner', titlePrefix: 'plan' };
+    // run_kind/run_group stay coarse; operation_type tells the agent kinds apart.
+    case 'repo-search':
+    case 'repo-agent':
+    case 'orchestrator':
+      return { runKind: 'repo_search', runGroup: 'repo_search', titlePrefix: taskKind };
+    case 'chat':
+      return { runKind: 'chat', runGroup: 'chat', titlePrefix: 'chat' };
+    case null:
+      return { runKind: 'unknown', runGroup: 'other', titlePrefix: 'status' };
   }
-  if (taskKind === 'plan') {
-    return { runKind: 'plan', runGroup: 'planner', titlePrefix: 'plan' };
-  }
-  if (taskKind === 'repo-search') {
-    return { runKind: 'repo_search', runGroup: 'repo_search', titlePrefix: 'repo-search' };
-  }
-  if (taskKind === 'chat') {
-    return { runKind: 'chat', runGroup: 'chat', titlePrefix: 'chat' };
-  }
-  return { runKind: 'unknown', runGroup: 'other', titlePrefix: 'status' };
 }
 
 const RecordedServingRowSchema = z.object({ model: z.string().nullable(), backend: InferenceBackendIdSchema.nullable() }).optional();
@@ -99,8 +94,8 @@ export function persistStatusRunLog(
     requestId: job.requestId,
     runKind: identity.runKind,
     runGroup: identity.runGroup,
-    // The status file reports a collapsed task kind (repo-agent arrives as repo-search) and no
-    // preset, so this write must not claim an identity the engine persistence will contradict.
+    // The status file reports no preset, so this write must not claim an identity the engine
+    // persistence will contradict.
     ...UNRECORDED_RUN_IDENTITY,
     terminalState,
     startedAtUtc: job.startedAtUtc,

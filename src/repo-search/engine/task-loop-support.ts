@@ -359,9 +359,10 @@ export type LoopCounters = {
  * Why a tool call was rejected. Every rejection is logged as a `turn_command_result` with a null
  * exit code, so the event alone cannot say whether the run refused the call on a budget or screened
  * it as unsafe. Naming the kind at the emit site is what lets a consumer reproduce the engine's
- * split — `safety` tallies to `safetyRejects`, the rest to `rejectedCalls`.
+ * split — `safety` tallies to `safetyRejects`, `invalid` to `invalidResponses`, the rest to `rejectedCalls`.
+ * `failed` is a call its tool could not do, such as a missing file or a bad pattern.
  */
-export const RejectionKindSchema = z.enum(['budget', 'duplicate', 'safety', 'invalid']);
+export const RejectionKindSchema = z.enum(['budget', 'duplicate', 'safety', 'invalid', 'failed']);
 export type RejectionKind = z.infer<typeof RejectionKindSchema>;
 
 /**

@@ -188,6 +188,18 @@ test('a command that asks a service to start a process is refused; its harmless 
   }
 });
 
+test('a redirect to cmd\'s nul device is refused, since bash writes a file named nul; /dev/null and quoted text are not', () => {
+  const root = makeRoot();
+  for (const command of ['where cargo 2>nul || echo NO_CARGO', 'npm ci > NUL', 'git fetch &>nul', 'node a.js 2> nul; echo ok', 'echo x >>Nul:']) {
+    for (const call of [run(command), { toolName: 'run_check' as const, args: { command, cwd: '.' } }]) {
+      assert.match(findShellCommandProblem(call, root) ?? '', /writes a file named `nul`.*\/dev\/null/u, `${call.toolName}: ${command}`);
+    }
+  }
+  for (const command of ['git fetch 2>/dev/null', 'echo "2>nul"', 'cat nul.txt > out.txt', 'node a.js > null-check.log']) {
+    assert.equal(findShellCommandProblem(run(command), root), null, command);
+  }
+});
+
 test('tools other than run and run_check are not judged', () => {
   assert.equal(findShellCommandProblem({ toolName: 'read', args: { path: '../x.txt' } }, makeRoot()), null);
 });

@@ -32,6 +32,7 @@ import { WebResearchTools } from '../../web-search/web-research-tools.ts';
 import type { ImageDataUrl, ImageMetadata, ImageTokenBudget } from '@siftkit/contracts';
 import { isImagePath } from '../../llm-protocol/image-attachments.ts';
 import { executeImageRead, executeImageShow } from './image-read.ts';
+import type { RejectionKind } from './task-loop-support.ts';
 import { isRepoRelativePathIgnored, resolveRepoScopedPath, toPosixPath } from './repo-paths.ts';
 import { describeFileLines, formatFileLines, formatLineCount, READ_MAX_BYTES, splitSourceLines } from '../../lib/source-lines.ts';
 
@@ -89,7 +90,11 @@ export type RepoToolExecution =
     command: string;
     reason: string;
     toolType: string;
+    rejectionKind: ToolFailureKind;
   };
+
+/** `safety` for a path outside what the run may touch; `failed` for a call the tool could not do. */
+export type ToolFailureKind = Extract<RejectionKind, 'safety' | 'failed'>;
 
 export type RepoToolContext = {
   repoRoot: string;
@@ -395,7 +400,12 @@ export function buildRejectedTranscriptAction(options: {
 }
 
 function failure(toolType: string, command: string, reason: string): RepoToolExecution {
-  return { ok: false, command, reason, toolType };
+  return { ok: false, command, reason, toolType, rejectionKind: 'failed' };
+}
+
+/** A path outside the repository root or ignored by policy: refused, not failed. */
+function refused(toolType: string, command: string, reason: string): RepoToolExecution {
+  return { ok: false, command, reason, toolType, rejectionKind: 'safety' };
 }
 
 // ---------------------------------------------------------------------------
@@ -645,7 +655,8 @@ function buildGrepArgs(
   contextLines: PositiveInteger | undefined,
 ): string[] {
   // '/' separators on every platform, so grep paths match the ones find, ls, and read print.
-  const argv = ['--no-ignore', '--line-number', '--with-filename', '--color', 'never', '--path-separator', '/'];
+  // --engine auto switches to PCRE2 only for patterns the default engine refuses (backreferences, lookaround).
+  const argv = ['--no-ignore', '--line-number', '--with-filename', '--color', 'never', '--path-separator', '/', '--engine', 'auto'];
   argv.push(readBoolean(args.ignoreCase, true) ? '--ignore-case' : '--case-sensitive');
   if (readBoolean(args.literal, false)) {
     argv.push('--fixed-strings');
@@ -705,10 +716,10 @@ async function executeGrep(args: GrepToolArgs, context: RepoToolContext): Promis
   const command = buildRepoToolRequestedCommand('grep', args);
   const resolvedPath = resolveRepoScopedPath(context.repoRoot, args.path ?? '.');
   if (!resolvedPath) {
-    return failure('grep', command, 'path must stay within the repository root');
+    return refused('grep', command, 'path must stay within the repository root');
   }
   if (isRepoRelativePathIgnored(resolvedPath.relativePath, context.ignorePolicy)) {
-    return failure('grep', command, 'path is ignored by runtime policy');
+    return refused('grep', command, 'path is ignored by runtime policy');
   }
   if (!existsSync(resolvedPath.absolutePath)) {
     return failure('grep', command, 'path is not a readable file or directory');
@@ -754,10 +765,10 @@ function executeFind(args: FindToolArgs, context: RepoToolContext): RepoToolExec
   const command = buildRepoToolRequestedCommand('find', args);
   const resolvedPath = resolveRepoScopedPath(context.repoRoot, args.path ?? '.');
   if (!resolvedPath) {
-    return failure('find', command, 'path must stay within the repository root');
+    return refused('find', command, 'path must stay within the repository root');
   }
   if (isRepoRelativePathIgnored(resolvedPath.relativePath, context.ignorePolicy)) {
-    return failure('find', command, 'path is ignored by runtime policy');
+    return refused('find', command, 'path is ignored by runtime policy');
   }
   if (!existsSync(resolvedPath.absolutePath) || !statSync(resolvedPath.absolutePath).isDirectory()) {
     return failure('find', command, 'path is not a readable directory');
@@ -793,10 +804,10 @@ function executeLs(args: LsToolArgs, context: RepoToolContext): RepoToolExecutio
   const command = buildRepoToolRequestedCommand('ls', args);
   const resolvedPath = resolveRepoScopedPath(context.repoRoot, args.path ?? '.');
   if (!resolvedPath) {
-    return failure('ls', command, 'path must stay within the repository root');
+    return refused('ls', command, 'path must stay within the repository root');
   }
   if (isRepoRelativePathIgnored(resolvedPath.relativePath, context.ignorePolicy)) {
-    return failure('ls', command, 'path is ignored by runtime policy');
+    return refused('ls', command, 'path is ignored by runtime policy');
   }
   if (!existsSync(resolvedPath.absolutePath) || !statSync(resolvedPath.absolutePath).isDirectory()) {
     return failure('ls', command, 'path is not a readable directory');
@@ -832,10 +843,10 @@ function executeWrite(args: WriteToolArgs, context: RepoToolContext): RepoToolEx
   const command = buildRepoToolRequestedCommand('write', args);
   const resolvedPath = resolveRepoScopedPath(context.repoRoot, args.path);
   if (!resolvedPath) {
-    return failure('write', command, 'path must stay within the repository root');
+    return refused('write', command, 'path must stay within the repository root');
   }
   if (isRepoRelativePathIgnored(resolvedPath.relativePath, context.ignorePolicy)) {
-    return failure('write', command, 'path is ignored by runtime policy');
+    return refused('write', command, 'path is ignored by runtime policy');
   }
   mkdirSync(dirname(resolvedPath.absolutePath), { recursive: true });
   // Overwriting an existing uniformly-CRLF file keeps its endings; new files and
@@ -933,10 +944,10 @@ function executeEdit(args: EditToolArgs, context: RepoToolContext): RepoToolExec
   const command = buildRepoToolRequestedCommand('edit', args);
   const resolvedPath = resolveRepoScopedPath(context.repoRoot, args.path);
   if (!resolvedPath) {
-    return failure('edit', command, 'path must stay within the repository root');
+    return refused('edit', command, 'path must stay within the repository root');
   }
   if (isRepoRelativePathIgnored(resolvedPath.relativePath, context.ignorePolicy)) {
-    return failure('edit', command, 'path is ignored by runtime policy');
+    return refused('edit', command, 'path is ignored by runtime policy');
   }
   if (!existsSync(resolvedPath.absolutePath) || !statSync(resolvedPath.absolutePath).isFile()) {
     return failure('edit', command, 'path is not a readable file');
@@ -1005,10 +1016,10 @@ async function executeRepoToolUnguarded(
     const requestedCommand = buildRepoToolRequestedCommand('read', call.args);
     const resolvedPath = resolveRepoScopedPath(context.repoRoot, call.args.path);
     if (!resolvedPath) {
-      return failure('read', requestedCommand, 'path must stay within the repository root');
+      return refused('read', requestedCommand, 'path must stay within the repository root');
     }
     if (isRepoRelativePathIgnored(resolvedPath.relativePath, context.ignorePolicy)) {
-      return failure('read', requestedCommand, 'path is ignored by runtime policy');
+      return refused('read', requestedCommand, 'path is ignored by runtime policy');
     }
     if (isImagePath(resolvedPath.relativePath)) {
       return executeImageRead({
@@ -1053,10 +1064,10 @@ async function executeRepoToolUnguarded(
     const requestedCommand = buildRepoToolRequestedCommand('show_image', call.args);
     const resolvedPath = resolveRepoScopedPath(context.repoRoot, call.args.path);
     if (!resolvedPath) {
-      return failure('show_image', requestedCommand, 'path must stay within the repository root');
+      return refused('show_image', requestedCommand, 'path must stay within the repository root');
     }
     if (isRepoRelativePathIgnored(resolvedPath.relativePath, context.ignorePolicy)) {
-      return failure('show_image', requestedCommand, 'path is ignored by runtime policy');
+      return refused('show_image', requestedCommand, 'path is ignored by runtime policy');
     }
     return executeImageShow({ requestedCommand, absolutePath: resolvedPath.absolutePath, displayPath: resolvedPath.relativePath, context });
   }

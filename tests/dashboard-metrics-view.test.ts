@@ -72,6 +72,8 @@ test('buildToolMetricRows merges task kinds into one row per tool', () => {
       },
     },
     'repo-search': {},
+    'repo-agent': {},
+    orchestrator: {},
     chat: {},
   };
 
@@ -212,6 +214,32 @@ test('buildTaskRunsSeries combines task rows into line series by date', () => {
     [
       { label: '2026-04-08', value: 33 },
       { label: '2026-04-09', value: 0 },
+    ],
+  );
+});
+
+test('buildTaskRunsSeries orders, titles and colours agent kinds by the contract enum', () => {
+  const row = (taskKind: TaskMetricDay['taskKind']): TaskMetricDay => ({
+    date: '2026-12-01',
+    taskKind,
+    runs: 1,
+    inputTokens: 0,
+    outputTokens: 0,
+    thinkingTokens: 0,
+    toolTokens: 0,
+    promptCacheTokens: 0,
+    promptEvalTokens: 0,
+    avgDurationMs: 0,
+  });
+
+  const series = buildTaskRunsSeries([row('chat'), row('repo-agent'), row('repo-search'), row('orchestrator')]);
+  assert.deepEqual(
+    series.map(({ key, title, color }) => ({ key, title, color })),
+    [
+      { key: 'runs-repo-search', title: 'Repo Search', color: '#42a08f' },
+      { key: 'runs-repo-agent', title: 'Repo Agent', color: '#d0735f' },
+      { key: 'runs-orchestrator', title: 'Orchestrator', color: '#b5a33f' },
+      { key: 'runs-chat', title: 'Chat', color: '#5f95d8' },
     ],
   );
 });

@@ -77,7 +77,7 @@ test('an executed result that omits the model-visible text it inserted fails to 
 
 const REJECTION_LOOP_DEFAULTS = createMockLoopDefaults('siftkit-rejection-transcript-');
 
-test('a rejected read writes a turn_command_result with rejected=true', async () => {
+test('a read the tool could not do is a failed rejection; one outside the repository is a safety rejection', async () => {
   const repoRoot = createManagedTempDir('siftkit-rejection-repo-');
   fs.writeFileSync(path.join(repoRoot, 'present.ts'), 'export const value = 1;\n', 'utf8');
   const events: JsonObject[] = [];
@@ -97,6 +97,7 @@ test('a rejected read writes a turn_command_result with rejected=true', async ()
       plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['read']),
       mockResponses: [
         { toolCalls: [{ name: 'read', arguments: { path: 'absent.ts', offset: 1, limit: 5 } }] },
+        { toolCalls: [{ name: 'read', arguments: { path: '../outside.ts' } }] },
         { content: 'done' },
       ],
       mockCommandResults: {},
@@ -111,8 +112,12 @@ test('a rejected read writes a turn_command_result with rejected=true', async ()
 
   assert.equal(result.reason, 'finish');
   const results = events.filter((event) => event.kind === 'turn_command_result');
-  assert.equal(results.length, 1);
-  assert.equal(results[0].rejectionKind, 'safety');
+  assert.equal(results.length, 2);
+  assert.equal(results[0].rejectionKind, 'failed');
+  assert.equal(results[1].rejectionKind, 'safety');
+  assert.equal(result.safetyRejects, 1);
+  assert.equal(result.rejectedCalls, 1);
+  assert.equal(result.invalidResponses, 0);
   assert.equal(results[0].exitCode, null);
   assert.equal(results[0].toolName, 'read');
   assert.equal(String(results[0].output).startsWith('Rejected command: '), true);
@@ -157,6 +162,6 @@ test('a rejected oversized edit keeps its full arguments in the transcript', asy
   assert.equal(result.reason, 'finish');
   const results = events.filter((event) => event.kind === 'turn_command_result');
   assert.equal(results.length, 1);
-  assert.equal(results[0].rejectionKind, 'safety');
+  assert.equal(results[0].rejectionKind, 'failed');
   assert.deepEqual(results[0].args, oversizedArgs);
 });

@@ -1,4 +1,4 @@
-import { ActiveStatusRunSchema, type InferenceThroughput } from '@siftkit/contracts';
+import { ActiveStatusRunSchema, TaskMetricKindSchema, type InferenceThroughput, type TaskMetricKind } from '@siftkit/contracts';
 import { httpClient, HttpTimeoutError } from '../lib/http-client.ts';
 import { sleep } from '../lib/time.ts';
 import { getStatusServerConnectHost } from '../lib/status-host.ts';
@@ -174,7 +174,7 @@ export async function ensureStatusServerReachable(): Promise<void> {
 export type NotifyStatusBackendOptions = {
   running: boolean;
   statusBackendUrl?: string | null;
-  taskKind?: 'summary' | 'plan' | 'repo-search' | 'chat' | null;
+  taskKind?: TaskMetricKind | null;
   requestId?: string | null;
   terminalState?: 'completed' | 'failed' | null;
   errorMessage?: string | null;
@@ -251,8 +251,9 @@ function buildStatusNotificationBody(options: NotifyStatusBackendOptions): JsonO
   if (options.requestId && options.requestId.trim()) {
     body.requestId = options.requestId.trim();
   }
-  if (options.taskKind === 'summary' || options.taskKind === 'plan' || options.taskKind === 'repo-search' || options.taskKind === 'chat') {
-    body.taskKind = options.taskKind;
+  const taskKind = TaskMetricKindSchema.safeParse(options.taskKind);
+  if (taskKind.success) {
+    body.taskKind = taskKind.data;
   }
   if (!options.running && options.terminalState) {
     body.terminalState = options.terminalState;

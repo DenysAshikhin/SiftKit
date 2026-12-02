@@ -179,7 +179,8 @@ export class ReadOnlyGitTool {
   async execute(args: GitToolArgs): Promise<RepoToolExecution> {
     const invocation = buildReadOnlyGitInvocation(this.#repoRoot, this.#ignorePolicy, args);
     if (!invocation.ok) {
-      return { ok: false, command: invocation.command, reason: invocation.reason, toolType: 'git' };
+      // Every refused invocation names a path git may not touch.
+      return { ok: false, command: invocation.command, reason: invocation.reason, toolType: 'git', rejectionKind: 'safety' };
     }
     const result = await spawnDirectCommand('git', invocation.args, {
       cwd: this.#repoRoot,

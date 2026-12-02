@@ -182,7 +182,7 @@ function toJobExecution(toolType: 'run' | 'job', command: string, reply: JobRepl
   return reply.ok
     ? { ok: true, requestedCommand: command, command, exitCode: reply.exitCode, output: reply.output, toolType,
       outputUnit: 'lines', outputKeep: 'tail', ...(reply.digest === null ? {} : { digest: reply.digest }) }
-    : { ok: false, command, reason: reply.reason, toolType };
+    : { ok: false, rejectionKind: 'failed', command, reason: reply.reason, toolType };
 }
 
 export type ToolActionProcessorDeps = {
@@ -992,7 +992,7 @@ export class ToolActionProcessor {
 
   private startJob(args: RunToolArgs, command: string): RepoToolExecution {
     const jobs = this.deps.backgroundJobs;
-    if (jobs === null) return { ok: false, command, reason: 'this run has no background jobs; run the command in the foreground', toolType: 'run' };
+    if (jobs === null) return { ok: false, rejectionKind: 'failed', command, reason: 'this run has no background jobs; run the command in the foreground', toolType: 'run' };
     return toJobExecution('run', command, jobs.start({
       command: args.command, cwd: this.deps.repoRoot, timeoutMs: resolveRunTimeoutMs(args),
       env: buildAgentRunEnv(this.deps.task.id, this.deps.agentServerUrl),
@@ -1100,6 +1100,7 @@ export class ToolActionProcessor {
     if (runFullOutputDecision === null || runFullOutputDecision.kind === 'duplicate') {
       return {
         ok: false,
+        rejectionKind: 'failed',
         command,
         reason: 'run requires a precomputed executable output decision',
         toolType: nativeCall.toolName,
@@ -1126,7 +1127,8 @@ export class ToolActionProcessor {
     if (nativeExecution.ok) {
       return null;
     }
-    counters.safetyRejects += 1;
+    if (nativeExecution.rejectionKind === 'safety') counters.safetyRejects += 1;
+    else counters.rejectedCalls += 1;
     // The start already went out under this identity, so the rejection answers it rather than
     // opening a second call the console and the chat would both have to reconcile.
     this.recordRejectedToolCall(turn, state, {
@@ -1136,7 +1138,7 @@ export class ToolActionProcessor {
       recordedCommand: command,
       transcriptCommand: nativeExecution.command,
       reason: nativeExecution.reason,
-      rejectionKind: 'safety',
+      rejectionKind: nativeExecution.rejectionKind,
       followUp: 'move_on',
     });
     return 'next';

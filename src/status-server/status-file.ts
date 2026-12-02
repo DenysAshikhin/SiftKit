@@ -6,7 +6,7 @@ import { createEmptyToolTypeStats } from '../line-read-guidance.ts';
 import type { TaskKind, ToolTypeStats } from './metrics.ts';
 import { getRuntimeDatabase } from '../state/runtime-db.ts';
 import { DeferredArtifactSchema, type DeferredArtifact } from '../state/status-artifacts.ts';
-import { InferenceThroughputSchema, type InferenceThroughput } from '@siftkit/contracts';
+import { InferenceThroughputSchema, TaskMetricKindSchema, type InferenceThroughput } from '@siftkit/contracts';
 
 export const STATUS_TRUE = 'true';
 export const STATUS_FALSE = 'false';
@@ -199,14 +199,7 @@ export function parseStatusMetadataRecord(parsed: JsonObject): StatusMetadata {
     if (typeof parsed.requestId === 'string' && parsed.requestId.trim()) {
       metadata.requestId = parsed.requestId.trim();
     }
-    if (
-      parsed.taskKind === 'summary'
-      || parsed.taskKind === 'plan'
-      || parsed.taskKind === 'repo-search'
-      || parsed.taskKind === 'chat'
-    ) {
-      metadata.taskKind = parsed.taskKind;
-    }
+    metadata.taskKind = TaskMetricKindSchema.safeParse(parsed.taskKind).data ?? null;
     if (parsed.terminalState === 'completed' || parsed.terminalState === 'failed') {
       metadata.terminalState = parsed.terminalState;
     }

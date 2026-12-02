@@ -1,9 +1,6 @@
 import { z } from 'zod';
-import { TaskMetricKindSchema, MetricTotalsSchema, ToolTypeStatsSchema } from './metrics.ts';
+import { TaskTotalsSchema, ToolStatsByTaskSchema } from './metrics.ts';
 import { InferenceThroughputSchema } from './inference-throughput.ts';
-
-const SnapshotTaskTotalsSchema = z.record(TaskMetricKindSchema, MetricTotalsSchema);
-const SnapshotToolStatsSchema = z.record(TaskMetricKindSchema, z.record(z.string(), ToolTypeStatsSchema));
 
 export const IdleSummarySnapshotRowSchema = z.object({
   emittedAtUtc: z.string(),
@@ -17,7 +14,7 @@ export const IdleSummarySnapshotRowSchema = z.object({
   compressionRatio: z.number().nullable(), avgOutputTokensPerRequest: z.number().nullable(), avgRequestMs: z.number().nullable(),
   avgTokensPerSecond: z.number().nullable(),
   inputCharactersPerContextToken: z.number().nullable(), chunkThresholdCharacters: z.number().nullable(),
-  taskTotals: SnapshotTaskTotalsSchema, toolStats: SnapshotToolStatsSchema,
+  taskTotals: TaskTotalsSchema, toolStats: ToolStatsByTaskSchema,
   throughput: InferenceThroughputSchema.nullable(),
   summaryText: z.string(),
 });

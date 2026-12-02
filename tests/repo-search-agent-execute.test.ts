@@ -267,7 +267,7 @@ function findPersistedRun(runtimeRoot: string, requestId: string) {
   return run;
 }
 
-// The engine collapses repo-agent into the legacy repo_search grouping; the canonical identity
+// Run persistence collapses repo-agent into the legacy repo_search grouping; the canonical identity
 // must survive beside it, and the preset snapshots must describe the configuration the run used
 // even when the live configuration changes before the deferred write lands.
 test('completed runs persist canonical operation identity beside the legacy grouping', async () => {

@@ -19,15 +19,15 @@ type ImageFileLoad = { ok: true; buffer: Buffer; mime: string } | Extract<RepoTo
 /** The existence, format and size checks every image tool applies before admission. */
 function loadImageFile(absolutePath: string, displayPath: string, command: string, toolType: string): ImageFileLoad {
   if (!existsSync(absolutePath) || !statSync(absolutePath).isFile()) {
-    return { ok: false, command, reason: 'path is not a readable file', toolType };
+    return { ok: false, rejectionKind: 'failed', command, reason: 'path is not a readable file', toolType };
   }
   const mime = imageMimeForPath(displayPath);
   if (mime === undefined) {
-    return { ok: false, command, reason: 'path is not a supported image', toolType };
+    return { ok: false, rejectionKind: 'failed', command, reason: 'path is not a supported image', toolType };
   }
   const buffer = readFileSync(absolutePath);
   if (buffer.byteLength > SIFT_MAX_IMAGE_BYTES) {
-    return { ok: false, command, reason: `image is ${buffer.byteLength} bytes; the limit is ${SIFT_MAX_IMAGE_BYTES} bytes`, toolType };
+    return { ok: false, rejectionKind: 'failed', command, reason: `image is ${buffer.byteLength} bytes; the limit is ${SIFT_MAX_IMAGE_BYTES} bytes`, toolType };
   }
   return { ok: true, buffer, mime };
 }
@@ -55,7 +55,7 @@ export function executeImageShow(options: {
       imageMetadata: admitted.metadata,
     };
   } catch (error) {
-    return { ok: false, command: requestedCommand, reason: error instanceof Error ? error.message : String(error), toolType: 'show_image' };
+    return { ok: false, rejectionKind: 'failed', command: requestedCommand, reason: error instanceof Error ? error.message : String(error), toolType: 'show_image' };
   }
 }
 
@@ -72,14 +72,15 @@ export function executeImageRead(options: {
 }): RepoToolExecution {
   const { args, requestedCommand, absolutePath, displayPath, context } = options;
   if (!context.visionEnabled) {
-    return { ok: false, command: requestedCommand, reason: VISION_DISABLED_READ_REASON, toolType: 'read' };
+    return { ok: false, rejectionKind: 'failed', command: requestedCommand, reason: VISION_DISABLED_READ_REASON, toolType: 'read' };
   }
   if (context.visionImageRetention === 0) {
-    return { ok: false, command: requestedCommand, reason: IMAGE_RETENTION_DISABLED_REASON, toolType: 'read' };
+    return { ok: false, rejectionKind: 'failed', command: requestedCommand, reason: IMAGE_RETENTION_DISABLED_REASON, toolType: 'read' };
   }
   if (args.offset !== undefined || args.limit !== undefined) {
     return {
       ok: false,
+      rejectionKind: 'failed',
       command: requestedCommand,
       reason: 'offset and limit do not apply to images; read the image without them',
       toolType: 'read',
@@ -89,6 +90,7 @@ export function executeImageRead(options: {
   if (context.liveImagePathKeys.has(pathKey)) {
     return {
       ok: false,
+      rejectionKind: 'failed',
       command: requestedCommand,
       reason: `${displayPath} is already attached in this context. Look at the image above instead of reading it again.`,
       toolType: 'read',
@@ -112,6 +114,7 @@ export function executeImageRead(options: {
   } catch (error) {
     return {
       ok: false,
+      rejectionKind: 'failed',
       command: requestedCommand,
       reason: error instanceof Error ? error.message : String(error),
       toolType: 'read',

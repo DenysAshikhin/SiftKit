@@ -18,14 +18,13 @@ import { calculateThroughputRate } from '../lib/inference-throughput.ts';
 import { createEmptyToolTypeStats } from '../line-read-guidance.ts';
 import {
   TASK_KINDS,
-  type MetricTotals,
-  type TaskKind,
+  getDefaultTaskTotals,
+  getDefaultToolStats,
+  type TaskTotals,
+  type ToolStatsByTask,
   type ToolTypeStats,
 } from './metrics.ts';
 type DatabaseInstance = InstanceType<typeof Database>;
-
-export type SnapshotTaskTotals = Record<TaskKind, MetricTotals>;
-export type SnapshotToolStats = Record<TaskKind, Record<string, ToolTypeStats>>;
 
 export type IdleSummarySnapshot = {
   emittedAtUtc: string;
@@ -56,8 +55,8 @@ export type IdleSummarySnapshot = {
   avgTokensPerSecond: number;
   inputCharactersPerContextToken: number | null;
   chunkThresholdCharacters: number | null;
-  taskTotals: SnapshotTaskTotals;
-  toolStats: SnapshotToolStats;
+  taskTotals: TaskTotals;
+  toolStats: ToolStatsByTask;
   /** Fold of the completed requests behind these totals. */
   throughput: InferenceThroughput;
 };
@@ -80,92 +79,7 @@ function toNonNegativeNumber(value: OptionalJsonValue): number {
   return Number.isFinite(value) && Number(value) >= 0 ? Number(value) : 0;
 }
 
-function getDefaultTaskTotals(): SnapshotTaskTotals {
-  return {
-    summary: {
-      inputCharactersTotal: 0,
-      outputCharactersTotal: 0,
-      inputTokensTotal: 0,
-      outputTokensTotal: 0,
-      thinkingTokensTotal: 0,
-      toolTokensTotal: 0,
-      promptCacheTokensTotal: 0,
-      promptEvalTokensTotal: 0,
-      speculativeAcceptedTokensTotal: 0,
-      speculativeGeneratedTokensTotal: 0,
-      requestDurationMsTotal: 0,
-      wallDurationMsTotal: 0,
-      stdinWaitMsTotal: 0,
-      serverPreflightMsTotal: 0,
-      lockWaitMsTotal: 0,
-      statusRunningMsTotal: 0,
-      terminalStatusMsTotal: 0,
-      completedRequestCount: 0,
-    },
-    plan: {
-      inputCharactersTotal: 0,
-      outputCharactersTotal: 0,
-      inputTokensTotal: 0,
-      outputTokensTotal: 0,
-      thinkingTokensTotal: 0,
-      toolTokensTotal: 0,
-      promptCacheTokensTotal: 0,
-      promptEvalTokensTotal: 0,
-      speculativeAcceptedTokensTotal: 0,
-      speculativeGeneratedTokensTotal: 0,
-      requestDurationMsTotal: 0,
-      wallDurationMsTotal: 0,
-      stdinWaitMsTotal: 0,
-      serverPreflightMsTotal: 0,
-      lockWaitMsTotal: 0,
-      statusRunningMsTotal: 0,
-      terminalStatusMsTotal: 0,
-      completedRequestCount: 0,
-    },
-    'repo-search': {
-      inputCharactersTotal: 0,
-      outputCharactersTotal: 0,
-      inputTokensTotal: 0,
-      outputTokensTotal: 0,
-      thinkingTokensTotal: 0,
-      toolTokensTotal: 0,
-      promptCacheTokensTotal: 0,
-      promptEvalTokensTotal: 0,
-      speculativeAcceptedTokensTotal: 0,
-      speculativeGeneratedTokensTotal: 0,
-      requestDurationMsTotal: 0,
-      wallDurationMsTotal: 0,
-      stdinWaitMsTotal: 0,
-      serverPreflightMsTotal: 0,
-      lockWaitMsTotal: 0,
-      statusRunningMsTotal: 0,
-      terminalStatusMsTotal: 0,
-      completedRequestCount: 0,
-    },
-    chat: {
-      inputCharactersTotal: 0,
-      outputCharactersTotal: 0,
-      inputTokensTotal: 0,
-      outputTokensTotal: 0,
-      thinkingTokensTotal: 0,
-      toolTokensTotal: 0,
-      promptCacheTokensTotal: 0,
-      promptEvalTokensTotal: 0,
-      speculativeAcceptedTokensTotal: 0,
-      speculativeGeneratedTokensTotal: 0,
-      requestDurationMsTotal: 0,
-      wallDurationMsTotal: 0,
-      stdinWaitMsTotal: 0,
-      serverPreflightMsTotal: 0,
-      lockWaitMsTotal: 0,
-      statusRunningMsTotal: 0,
-      terminalStatusMsTotal: 0,
-      completedRequestCount: 0,
-    },
-  };
-}
-
-function normalizeTaskTotals(input: JsonObject | null): SnapshotTaskTotals {
+function normalizeTaskTotals(input: JsonObject | null): TaskTotals {
   const totals = getDefaultTaskTotals();
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return totals;
@@ -207,16 +121,7 @@ function normalizeTaskTotals(input: JsonObject | null): SnapshotTaskTotals {
   return totals;
 }
 
-function getDefaultToolStats(): SnapshotToolStats {
-  return {
-    summary: {},
-    plan: {},
-    'repo-search': {},
-    chat: {},
-  };
-}
-
-function normalizeToolStats(input: JsonObject | null): SnapshotToolStats {
+function normalizeToolStats(input: JsonObject | null): ToolStatsByTask {
   const stats = getDefaultToolStats();
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return stats;
@@ -279,11 +184,11 @@ function parseJsonObject(value: OptionalJsonValue): JsonObject | null {
   }
 }
 
-export function parseSnapshotTaskTotalsJson(value: OptionalJsonValue): SnapshotTaskTotals {
+export function parseSnapshotTaskTotalsJson(value: OptionalJsonValue): TaskTotals {
   return normalizeTaskTotals(parseJsonObject(value));
 }
 
-export function parseSnapshotToolStatsJson(value: OptionalJsonValue): SnapshotToolStats {
+export function parseSnapshotToolStatsJson(value: OptionalJsonValue): ToolStatsByTask {
   return normalizeToolStats(parseJsonObject(value));
 }
 
@@ -458,7 +363,7 @@ export type SnapshotTotals = {
   speculativeAcceptedTokensTotal: number;
   speculativeGeneratedTokensTotal: number;
   requestDurationMsTotal: number;
-  taskTotals: SnapshotTaskTotals;
+  taskTotals: TaskTotals;
 };
 
 const sqlNumberColumn = z.number().nullish();
