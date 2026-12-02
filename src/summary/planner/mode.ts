@@ -238,7 +238,6 @@ type SummaryPlannerProviderResponse = {
   text: string;
   rawText: string;
   narrationText: string;
-  classification: NormalizedInferenceChatResponse['classification'];
   reasoningText: string | null;
   toolCalls: InferenceToolCall[];
   inputTokens: number | null;
@@ -485,7 +484,6 @@ export class SummaryPlannerLoopRuntime implements SummaryPlannerLoopController {
       text: response.text,
       rawText: response.rawText,
       narrationText: response.narrationText,
-      classification: response.classification,
       reasoningText: response.reasoningText || '',
       toolCalls: response.toolCalls,
       usage: {
@@ -595,7 +593,6 @@ export class SummaryPlannerLoopRuntime implements SummaryPlannerLoopController {
         text: response.text,
         rawText: response.rawText,
         narrationText: response.narrationText,
-        classification: response.classification,
         reasoningText: response.reasoningText,
         toolCalls: response.toolCalls,
         inputTokens,

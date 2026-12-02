@@ -46,7 +46,7 @@ export class ScriptedAgentInference implements AssistantInferenceClient {
     if (next === undefined) throw new Error(`ScriptedAgentInference ran out of turns on request ${this.requests.length}.`);
     const text = next.kind === 'text' ? next.text : '';
     return {
-      text, rawText: text, narrationText: text, classification: 'narration', reasoningText: '',
+      text, rawText: text, narrationText: text, reasoningText: '',
       toolCalls: next.kind === 'tools'
         ? next.calls.map((call, index) => ({ id: `call_${this.requests.length}_${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }))
         : [],

@@ -462,6 +462,25 @@ test('NgramRam defaults to false when omitted from a persisted preset', () => {
   assert.equal(activePreset(normalizeConfig(JsonValueSchema.parse(config))).NgramRam, false);
 });
 
+/** Stored presets gain ToolFormat in the 103 -> 104 upgrade, so a missing or blank value is corrupt config. */
+test('ToolFormat is auto on a fresh config, keeps a persisted name trimmed, and fails loudly when missing or blank', () => {
+  assert.equal(activePreset(normalizeConfig(getDefaultConfig())).ToolFormat, 'auto');
+
+  const named = defaultConfigObject();
+  activePresetObject(named).ToolFormat = ' hermes ';
+  assert.equal(activePreset(normalizeConfig(JsonValueSchema.parse(named))).ToolFormat, 'hermes');
+
+  const missing = defaultConfigObject();
+  delete activePresetObject(missing).ToolFormat;
+  assert.throws(() => normalizeConfig(JsonValueSchema.parse(missing)), /Invalid ToolFormat 'undefined'/u);
+
+  for (const blank of ['', '  ', 7]) {
+    const config = defaultConfigObject();
+    activePresetObject(config).ToolFormat = blank;
+    assert.throws(() => normalizeConfig(JsonValueSchema.parse(config)), /Invalid ToolFormat/u, String(blank));
+  }
+});
+
 const DRAFT_FIELD_CASES = [
   { field: 'HybridDraftTokens', fresh: 5, persisted: 0 },
   { field: 'SparseDraftHead', fresh: 0, persisted: 8192 },

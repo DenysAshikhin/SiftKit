@@ -59,7 +59,7 @@ function event(operationId: string, sequence: number, body: JsonValue, eventId =
   return { sequence, eventId, body };
 }
 
-test('the marker-102 upgrade removes raw progress rows and events, renumbers each journal without gaps, and reports 103', () => {
+test('the marker-102 upgrade removes raw progress rows and events, renumbers each journal without gaps, and reports 104', () => {
   const dbPath = seedMarker102('siftkit-runtime-schema-upgrade-102-progress-', [
     { operationId: WITH_PROGRESS, projectedSequence: 4, events: [
       event(WITH_PROGRESS, 1, THINKING), event(WITH_PROGRESS, 2, RAW_TURN_1), event(WITH_PROGRESS, 3, RAW_TURN_1_MORE),
@@ -69,8 +69,8 @@ test('the marker-102 upgrade removes raw progress rows and events, renumbers eac
   ]);
   try {
     const database = getRuntimeDatabase(dbPath);
-    assert.equal(CURRENT_SCHEMA_VERSION, 103);
-    assert.equal(getSchemaVersion(database), 103);
+    assert.equal(CURRENT_SCHEMA_VERSION, 104);
+    assert.equal(getSchemaVersion(database), 104);
     const store = new ChatJournalStore(database);
     assert.deepEqual([...store.readAll(WITH_PROGRESS)].map(envelope => [envelope.sequence, envelope.eventId, envelope.event]), [
       [1, `${WITH_PROGRESS}:1`, THINKING], [2, `${WITH_PROGRESS}:2`, NARRATION], [3, 'stop:requested', STOP],

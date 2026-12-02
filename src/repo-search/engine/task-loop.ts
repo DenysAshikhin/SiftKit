@@ -712,7 +712,6 @@ export class TaskLoop {
       text: response.text,
       rawText: response.rawText,
       narrationText: response.narrationText,
-      classification: response.classification,
       reasoningText: response.thinkingText || '',
       toolCalls: response.toolCalls,
       usage: {

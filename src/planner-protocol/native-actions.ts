@@ -3,8 +3,8 @@ import { toError } from '../lib/errors.ts';
 import { isJsonObject, JsonValueSchema, type JsonObject, type JsonValue, type OptionalJsonValue } from '../lib/json-types.ts';
 import { ModelJson } from '../lib/model-json.ts';
 import { z } from '../lib/zod.ts';
-import { InferenceToolCallParser } from '../llm-protocol/tool-call-parser.ts';
-import type { LiveContentClassification, InferenceToolCall } from '../llm-protocol/types.ts';
+import { containsToolCallMarkup } from '../llm-protocol/tool-call-parser.ts';
+import type { InferenceToolCall } from '../llm-protocol/types.ts';
 import type { PlannerToolDefinition } from './json-schema.ts';
 
 /** Ends each string SiftKit shortened in the history copy of a large rejected call. */
@@ -48,7 +48,6 @@ export type NativePlannerResponse = {
   text: string;
   rawText: string;
   narrationText: string;
-  classification: LiveContentClassification;
   toolCalls: readonly InferenceToolCall[];
 };
 
@@ -312,17 +311,12 @@ export function parseNativePlannerActions(
 ): AgentLoopAction[] {
   const content = response.narrationText.trim();
   const rawContent = response.rawText.trim();
-  const fallbackScan = response.toolCalls.length === 0 && rawContent
-    ? new InferenceToolCallParser().scanFromText(rawContent)
-    : null;
-  const toolCalls = response.toolCalls.length > 0
-    ? response.toolCalls
-    : fallbackScan === null ? [] : fallbackScan.calls;
+  const toolCalls = response.toolCalls;
   if (toolCalls.length === 0) {
     if (!rawContent) {
       throw new NativePlannerResponseError('Planner returned neither content nor tool calls.');
     }
-    if (fallbackScan !== null && fallbackScan.sawBareMarkup) {
+    if (containsToolCallMarkup(rawContent)) {
       const rejection = 'Planner returned malformed tool-call markup that could not be parsed. Re-emit the tool call as valid markup';
       throw new NativePlannerResponseError(
         options.contentWithoutTools === 'finish'

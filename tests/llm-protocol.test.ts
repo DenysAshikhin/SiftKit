@@ -10,7 +10,7 @@ import type {
   NormalizedInferenceChatResponse,
 } from '../src/llm-protocol/types.ts';
 import { CLEAN_STREAM_STOP, INFERENCE_PROTOCOL_FORMAT } from '../src/llm-protocol/types.ts';
-import { buildReplayToolCall, InferenceToolCallParser } from '../src/llm-protocol/tool-call-parser.ts';
+import { buildReplayToolCall, containsToolCallMarkup, InferenceToolCallParser } from '../src/llm-protocol/tool-call-parser.ts';
 import { InferenceClient } from '../src/llm-protocol/inference-client.ts';
 import { HttpResponseError, type FullJsonResponse, type RequestJsonOptions, type SseStreamOptions } from '../src/lib/http-client.ts';
 import type { JsonValue } from '../src/lib/json-types.ts';
@@ -55,7 +55,6 @@ test('llm protocol types model text, reasoning, and tool-call responses', () => 
     text: 'answer',
     rawText: 'answer',
     narrationText: 'answer',
-    classification: 'narration',
     reasoningText: 'thinking',
     toolCalls: message.tool_calls || [],
     usage: {
@@ -338,36 +337,6 @@ test('inference client covers streamed request and response normalization branch
   assert.equal(response.usage.thinkingTokens, 3);
 });
 
-test('tool-call parser extracts Qwen XML tool calls from plain text', () => {
-  const parser = new InferenceToolCallParser();
-  const { calls, sawBareMarkup } = parser.scanFromText(`
-<tool_call>
-<function=find_text>
-<parameter=pattern>InferenceRequestBuilder</parameter>
-<parameter=max_results>20</parameter>
-</function>
-</tool_call>
-<tool_call>
-<function=read_lines>
-<parameter=path>src/providers/inference.ts</parameter>
-</function>
-</tool_call>`);
-
-  assert.equal(sawBareMarkup, true);
-  assert.deepEqual(calls.map((call) => call.function.name), ['find_text', 'read_lines']);
-  const firstArguments = calls[0]?.function.arguments;
-  const secondArguments = calls[1]?.function.arguments;
-  assert.ok(typeof firstArguments === 'string');
-  assert.ok(typeof secondArguments === 'string');
-  assert.deepEqual(JSON.parse(firstArguments), {
-    pattern: 'InferenceRequestBuilder',
-    max_results: 20,
-  });
-  assert.deepEqual(JSON.parse(secondArguments), {
-    path: 'src/providers/inference.ts',
-  });
-});
-
 test('EXL3 token encoding targets an explicit engine with its authorization and a templated body', async () => {
   const http = new CapturingHttpClient([jsonResponse({ tokens: [1, 2], length: 2 })]);
   const body = { text: [{ role: 'user', content: 'hi' }], chat_template_kwargs: { enable_thinking: false } };
@@ -383,13 +352,13 @@ test('EXL3 token encoding targets an explicit engine with its authorization and 
   assert.deepEqual(JSON.parse(String(http.requests[0]?.body)), body);
 });
 
-test('EXL3 forwards native tools and response format while parsing Qwen XML tool calls', async () => {
+test('EXL3 forwards native tools and response format and reads native tool calls', async () => {
   const config = buildProtocolConfig();
   config.Server.ModelPresets.Presets[0].Backend = 'exl3';
   config.Server.ModelPresets.Presets[0].BaseUrl = 'http://127.0.0.1:8098';
   const http = new CapturingHttpClient([], [[
     JSON.stringify({
-      choices: [{ delta: { content: '<tool_call><function=grep><parameter=pattern>SelectedBackend</parameter></function></tool_call>' } }],
+      choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_grep', function: { name: 'grep', arguments: '{"pattern":"SelectedBackend"}' } }] } }],
     }),
   ]]);
   const tool: InferenceToolDefinition = {
@@ -661,9 +630,8 @@ test('chat requests omit reasoning effort when the preset has reasoning off', as
   assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
 });
 
-test('tool-call scan treats markup inside markdown code regions as a mention', () => {
-  const parser = new InferenceToolCallParser();
-  const { calls, sawBareMarkup } = parser.scanFromText([
+test('tool-call markup inside markdown code regions is a mention, not markup', () => {
+  assert.equal(containsToolCallMarkup([
     'The dialect looks like `<tool_call>` and a full example is:',
     '```',
     '<tool_call>',
@@ -672,23 +640,14 @@ test('tool-call scan treats markup inside markdown code regions as a mention', (
     '</function>',
     '</tool_call>',
     '```',
-  ].join('\n'));
-
-  assert.deepEqual(calls, []);
-  assert.equal(sawBareMarkup, false);
+  ].join('\n')), false);
+  assert.equal(containsToolCallMarkup(''), false);
+  assert.equal(containsToolCallMarkup('Markup uses <function=name> without the opener.'), false);
 });
 
-test('tool-call scan flags a bare unclosed opener as markup evidence', () => {
-  const parser = new InferenceToolCallParser();
-  const { calls, sawBareMarkup } = parser.scanFromText('Let me call <tool_call><function=git>');
-
-  assert.deepEqual(calls, []);
-  assert.equal(sawBareMarkup, true);
-});
-
-test('tool-call scan preserves fenced content inside parameter values', () => {
-  const parser = new InferenceToolCallParser();
-  const { calls } = parser.scanFromText([
+test('a bare tool-call opener is markup, even unclosed or wrapping fenced parameter values', () => {
+  assert.equal(containsToolCallMarkup('Let me call <tool_call><function=git>'), true);
+  assert.equal(containsToolCallMarkup([
     '<tool_call>',
     '<function=write_file>',
     '<parameter=content>```js',
@@ -696,10 +655,6 @@ test('tool-call scan preserves fenced content inside parameter values', () => {
     '```</parameter>',
     '</function>',
     '</tool_call>',
-  ].join('\n'));
-
-  assert.deepEqual(calls.map((call) => call.function.name), ['write_file']);
-  const argumentsText = calls[0]?.function.arguments;
-  assert.ok(typeof argumentsText === 'string');
-  assert.deepEqual(JSON.parse(argumentsText), { content: '```js\nconst x = 1;\n```' });
+  ].join('\n')), true);
+  assert.equal(containsToolCallMarkup('Unclosed example:\n```\n<tool_call>'), true);
 });

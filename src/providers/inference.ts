@@ -510,7 +510,6 @@ export async function generateInferenceChatResponse(options: {
     text,
     rawText: response.rawText.trim(),
     narrationText: response.narrationText.trim(),
-    classification: response.classification,
     toolCalls: response.toolCalls,
     usage,
     reasoningText: response.reasoningText.trim() || null,

@@ -655,7 +655,7 @@ test('requestRepoSearchPlannerProtocolAction sends and returns provided native t
       req.on('end', () => {
         capturedBody = JsonObjectSchema.parse(parseJsonValueText(body || '{}'));
         sendChatCompletionSse(res, {
-          choices: [{ message: { content: '<tool_call><function=search_symbol><parameter=symbol>buildPlanner</parameter></function></tool_call>' } }],
+          choices: [{ message: { tool_calls: [{ id: 'call_search_symbol_0', type: 'function', function: { name: 'search_symbol', arguments: '{"symbol":"buildPlanner"}' } }] } }],
         });
       });
     },

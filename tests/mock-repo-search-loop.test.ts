@@ -235,35 +235,58 @@ test('runTaskLoop nudges unrecoverable responses without inventing a tool call',
 
 test('runTaskLoop treats a finish with empty narration as an invalid response and reprompts', async () => {
   const events: JsonObject[] = [];
-  const result = await runTaskLoop(
-    { id: 'empty-narration', question: 'Answer.' },
-    {
-      throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
-      ...MOCK_LOOP_DEFAULTS,
-      maxTurns: 3,
-      maxInvalidResponses: 3,
-      mockResponses: [
-        { content: '<tool_call' },
-        { content: 'done' },
-        { content: '{"verdict":"pass","reason":"supported"}' },
-      ],
-      mockCommandResults: {},
-      logger: {
-        path: 'memory',
-        write(event: Record<string, JsonSerializable>) {
-          events.push(parseLoggedEvent(event));
+  let requestCount = 0;
+  // A nameless native tool delta yields no call but ends narration before the content.
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    requestCount += 1;
+    if (requestCount > 1) {
+      sendChatCompletionSse(res, { choices: [{ message: { content: 'done' } }], usage: DONT_CARE_TABBY_USAGE });
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'trailing' } }], usage: DONT_CARE_TABBY_USAGE })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${getAddressInfo(server).port}`;
+
+  try {
+    const result = await runTaskLoop(
+      { id: 'empty-narration', question: 'Answer.' },
+      {
+        throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
+        ...MOCK_LOOP_DEFAULTS,
+        baseUrl,
+        model: 'mock-model',
+        config: mockLoopConfig({ Server: { ModelPresets: { Presets: [{ BaseUrl: baseUrl }] } } }),
+        maxTurns: 3,
+        maxInvalidResponses: 3,
+        logger: {
+          path: 'memory',
+          write(event: Record<string, JsonSerializable>) {
+            events.push(parseLoggedEvent(event));
+          },
         },
       },
-    },
-  );
+    );
 
-  assert.equal(result.reason, 'finish');
-  assert.equal(result.finalOutput, 'done');
-  assert.equal(result.invalidResponses, 1);
-  const turn2 = plannerLogMessages(events.find((event) => event.kind === 'turn_new_messages' && event.turn === 2));
-  const userMessages = turn2.filter((message) => message.role === 'user');
-  assert.equal(userMessages.length, 1);
-  assert.match(String(userMessages[0]?.content || ''), /no answer content/u);
+    assert.equal(result.reason, 'finish');
+    assert.equal(result.finalOutput, 'done');
+    assert.equal(result.invalidResponses, 1);
+    const turn2 = plannerLogMessages(events.find((event) => event.kind === 'turn_new_messages' && event.turn === 2));
+    const userMessages = turn2.filter((message) => message.role === 'user');
+    assert.equal(userMessages.length, 1);
+    assert.match(String(userMessages[0]?.content || ''), /no answer content/u);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test('runTaskLoop rejects a malformed native dialect call and reprompts once', { timeout: 5000 }, async () => {

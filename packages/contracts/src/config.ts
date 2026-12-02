@@ -14,6 +14,8 @@ export const ReasoningEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh', '
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 /** Matches the Qwen3.8 template's own default, so an unset preset renders what it always did. */
 export const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'xhigh';
+/** The `ToolFormat` that lets Tabby detect the tool-call parser from the model. */
+export const TOOL_FORMAT_AUTO = 'auto';
 
 export const InferenceBackendIdSchema = z.enum(['exl3']);
 export type InferenceBackendId = z.infer<typeof InferenceBackendIdSchema>;
@@ -75,7 +77,10 @@ const ModelPresetSettingsShape = {
   RamDiskCache: z.boolean(),
   /** This preset's folder budget on the RAM disk, in GiB. */
   RamDiskCacheGiB: z.number().int().positive(),
-  NgramRam: z.boolean(), KvCacheQuantization: ModelKvCacheQuantizationSchema,
+  NgramRam: z.boolean(),
+  /** Tabby's tool-call parser name, or `auto` to let Tabby detect it from the model. */
+  ToolFormat: z.string().trim().min(1),
+  KvCacheQuantization: ModelKvCacheQuantizationSchema,
   Temperature: z.number(), TopP: z.number(), TopK: z.number(), MinP: z.number(),
   PresencePenalty: z.number(), RepetitionPenalty: z.number(),
   Reasoning: ReasoningSchema, ReasoningEffort: ReasoningEffortSchema, ReasoningContent: z.boolean(),
@@ -98,7 +103,7 @@ const ModelPresetSettingsShape = {
 
 export const ModelPresetFieldSchema = z.enum([
   'Model', 'ExternalServerEnabled', 'BaseUrl', 'ModelPath', 'NumCtx', 'CompactionReserveTokens', 'NcpuMoe', 'ParallelSlots', 'ReviewerSlot', 'UBatchSize', 'CacheRam',
-  'CacheRecurrentRam', 'CacheAuto', 'CacheContexts', 'DiskCacheDir', 'DiskCacheSizeMiB', 'DiskCacheCheckpointInterval', 'RamDiskCache', 'RamDiskCacheGiB', 'NgramRam', 'KvCacheQuantization', 'Temperature', 'TopP', 'TopK', 'MinP', 'PresencePenalty',
+  'CacheRecurrentRam', 'CacheAuto', 'CacheContexts', 'DiskCacheDir', 'DiskCacheSizeMiB', 'DiskCacheCheckpointInterval', 'RamDiskCache', 'RamDiskCacheGiB', 'NgramRam', 'ToolFormat', 'KvCacheQuantization', 'Temperature', 'TopP', 'TopK', 'MinP', 'PresencePenalty',
   'RepetitionPenalty', 'Reasoning', 'ReasoningEffort', 'ReasoningContent', 'PreserveThinking',
   'MaintainPerStepThinking',
   'SpeculativeEnabled', 'SpeculativeDraftMax', 'SpeculativeDynamic', 'HybridDraftTokens', 'SparseDraftHead', 'DraftMaxRows', 'ReasoningBudget',

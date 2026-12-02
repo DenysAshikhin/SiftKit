@@ -269,6 +269,7 @@ test('managed Tabby launches with the complete preset environment', async () => 
         TABBY_MODEL_VISION_OFFLOAD: 'false',
         TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: '0',
         TABBY_MODEL_NGRAM_RAM: 'false',
+        TABBY_MODEL_TOOL_FORMAT: 'auto',
         PYTORCH_ALLOC_CONF: 'backend:native,expandable_segments:True',
         PYTORCH_CUDA_ALLOC_CONF: 'backend:native,expandable_segments:True',
         TABBY_MEMORY_CUDA_MALLOC_ASYNC: 'false',
@@ -341,6 +342,18 @@ test('managed Tabby relaunches when DraftMaxRows changes', async () => {
 
     assert.equal(fixture.runtime.getModelState(), 'ready');
     assert.deepEqual(fixture.launcher.launches.map((launch) => launchEngineVariables(launch).TABBY_DRAFT_MODEL_DRAFT_MAX_ROWS), ['0', '12']);
+  });
+});
+
+test('managed Tabby relaunches when ToolFormat changes', async () => {
+  await withTempEnv(async (root) => {
+    await using fixture = await createManagedTabbyFixture(root, 'managed-tabby-tool-format');
+    await fixture.runtime.ensurePresetReady(fixture.exl3Preset);
+
+    await fixture.runtime.ensurePresetReady({ ...fixture.exl3Preset, ToolFormat: 'qwen3_coder' });
+
+    assert.equal(fixture.runtime.getModelState(), 'ready');
+    assert.deepEqual(fixture.launcher.launches.map((launch) => launchEngineVariables(launch).TABBY_MODEL_TOOL_FORMAT), ['auto', 'qwen3_coder']);
   });
 });
 

@@ -52,7 +52,7 @@ import {
 import { InferenceToolCallParser } from './tool-call-parser.ts';
 import { InferenceRequestBuilder, resolveThinkingPolicy } from './inference-request-builder.ts';
 import type { InferenceReasoningBudget } from './inference-backend.ts';
-import { LiveContentClassifier, toLiveContentResult, type LiveContentSnapshot } from './live-content-classifier.ts';
+import { LiveNarration, toLiveContentResult, type LiveContentSnapshot } from './live-narration.ts';
 import type { InferenceActivityObserver } from '../lib/progress-writer.ts';
 
 type InferenceHttpClient = Pick<typeof httpClient, 'requestJsonFull' | 'streamSse'>;
@@ -299,7 +299,7 @@ export class InferenceClient {
     const url = `${baseUrl.replace(/\/$/u, '')}/v1/chat/completions`;
     const body = JSON.stringify(this.buildChatRequest(options, reasoningBudget));
     const parser = new InferenceToolCallParser();
-    const contentClassifier = new LiveContentClassifier();
+    const narration = new LiveNarration();
     const toolChunks = new Map<number, { id: string; name: string; argumentsText: string }>();
     let contentText = '';
     let reasoningText = '';
@@ -400,10 +400,10 @@ export class InferenceClient {
         }
         if (deltaContent) {
           contentText += deltaContent;
-          contentClassifier.observeContent(contentText);
+          narration.observeContent(contentText);
         }
         if (Array.isArray(delta.tool_calls)) {
-          contentClassifier.observeNativeToolCall();
+          narration.observeNativeToolCall();
           for (const rawToolCall of delta.tool_calls) {
             if (!isRecord(rawToolCall)) continue;
             const index = Number.isInteger(rawToolCall.index) ? Number(rawToolCall.index) : toolChunks.size;
@@ -418,7 +418,7 @@ export class InferenceClient {
         }
 
         if (deltaContent) {
-          options.onContentDelta?.(contentClassifier.observeContent(contentText));
+          options.onContentDelta?.(narration.observeContent(contentText));
         }
       }
       const degenerateReason: ProviderStreamDegenerateReason | null = frameCount === 0
@@ -449,7 +449,7 @@ export class InferenceClient {
     }
 
     const finishedAt = Date.now();
-    const protocolToolCalls = Array.from(toolChunks.entries())
+    const toolCalls = Array.from(toolChunks.entries())
       .sort(([left], [right]) => left - right)
       .map(([, toolCall]) => parser.parseToolCall({
         id: toolCall.id,
@@ -457,9 +457,7 @@ export class InferenceClient {
         function: { name: toolCall.name, arguments: toolCall.argumentsText },
       }))
       .filter((toolCall): toolCall is NonNullable<typeof toolCall> => toolCall !== null);
-    const finalContent = contentClassifier.finish();
-    const dialectToolCalls = protocolToolCalls.length === 0 ? parser.scanFromText(finalContent.rawText).calls : [];
-    const toolCalls = protocolToolCalls.length > 0 ? protocolToolCalls : dialectToolCalls;
+    const finalContent = narration.snapshot();
     const normalizedContent = toLiveContentResult(finalContent);
     const promptEvalDuration = promptEvalDurationMs ?? (generationStartedAt === null ? null : Math.max(generationStartedAt - startedAt, 0));
     const generationDuration = generationDurationMs ?? (generationStartedAt === null ? null : Math.max(finishedAt - generationStartedAt, 0));

@@ -84,6 +84,7 @@ TABBY_MODEL_MODEL_DIR: 'D:\\personal\\models\\exl3',
     TABBY_MODEL_VISION_OFFLOAD: 'false',
     TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: '0',
     TABBY_MODEL_NGRAM_RAM: 'false',
+    TABBY_MODEL_TOOL_FORMAT: 'auto',
     PYTORCH_ALLOC_CONF: 'backend:native,expandable_segments:True',
     PYTORCH_CUDA_ALLOC_CONF: 'backend:native,expandable_segments:True',
     TABBY_MEMORY_CUDA_MALLOC_ASYNC: 'false',
@@ -129,6 +130,7 @@ TABBY_MODEL_MODEL_DIR: 'D:\\personal\\models\\exl3',
     TABBY_MODEL_VISION_OFFLOAD: 'false',
     TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: '0',
     TABBY_MODEL_NGRAM_RAM: 'false',
+    TABBY_MODEL_TOOL_FORMAT: 'auto',
     PYTORCH_ALLOC_CONF: 'backend:native,expandable_segments:True',
     PYTORCH_CUDA_ALLOC_CONF: 'backend:native,expandable_segments:True',
     TABBY_MEMORY_CUDA_MALLOC_ASYNC: 'false',
@@ -243,6 +245,14 @@ test('EXL3 adapter maps NgramRam onto TABBY_MODEL_NGRAM_RAM', () => {
 
   const resident = adapter.buildLaunchEnvironment(createModelPreset({ ...base, NgramRam: true }), 'S');
   assert.equal(resident.TABBY_MODEL_NGRAM_RAM, 'true');
+});
+
+test('EXL3 adapter passes ToolFormat to Tabby unchanged, auto by default', () => {
+  const adapter = new Exl3PresetAdapter('D:\\personal\\models\\exl3');
+  const base = { Backend: 'exl3' as const, ModelPath: 'D:\\personal\\models\\exl3\\3.6_27B' };
+
+  assert.equal(adapter.buildLaunchEnvironment(createModelPreset(base), 'S').TABBY_MODEL_TOOL_FORMAT, 'auto');
+  assert.equal(adapter.buildLaunchEnvironment(createModelPreset({ ...base, ToolFormat: 'qwen3_coder' }), 'S').TABBY_MODEL_TOOL_FORMAT, 'qwen3_coder');
 });
 
 test('EXL3 adapter adds one engine lane for a reviewer slot beyond the parallel slots', () => {
@@ -453,6 +463,7 @@ const PRESET_FIELD_EXPECTATIONS = {
   RamDiskCache: MANAGED_ONLY,
   RamDiskCacheGiB: MANAGED_ONLY,
   NgramRam: MANAGED_ONLY,
+  ToolFormat: MANAGED_ONLY,
   KvCacheQuantization: ALWAYS,
 
   Temperature: ALWAYS,

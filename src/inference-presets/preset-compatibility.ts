@@ -115,6 +115,7 @@ const PRESET_FIELD_SUPPORT = {
   RamDiskCache: 'managed-only',
   RamDiskCacheGiB: 'managed-only',
   NgramRam: 'managed-only',
+  ToolFormat: 'managed-only',
   KvCacheQuantization: 'always',
 
   Temperature: 'always',

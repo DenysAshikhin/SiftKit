@@ -64,7 +64,6 @@ class RecordingVerdictModelClient implements ApprovalVerdictModelClient {
       text: this.responseText,
       rawText: this.responseText,
       narrationText: this.responseText,
-      classification: 'narration',
       thinkingText: '',
       toolCalls: [],
       mockExhausted: false, throughput: emptyInferenceThroughput(),

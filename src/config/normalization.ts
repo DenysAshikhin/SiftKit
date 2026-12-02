@@ -251,7 +251,7 @@ function getModelIdleAction(value: JsonValue): ModelIdleAction {
   return parsed.data;
 }
 
-// A schema upgrade gave every stored preset this field (SparseDraftHead in 91, CacheAuto/CacheContexts in 92, RamDiskCache/RamDiskCacheGiB in 95, DraftMaxRows in 102), so a missing or bad value is corrupt config.
+// A schema upgrade gave every stored preset this field (SparseDraftHead in 91, CacheAuto/CacheContexts in 92, RamDiskCache/RamDiskCacheGiB in 95, DraftMaxRows in 102, ToolFormat in 104), so a missing or bad value is corrupt config.
 function getUpgradedPresetField<Schema extends z.ZodType>(schema: Schema, field: string, value: JsonValue, expected: string): z.output<Schema> {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error(`Invalid ${field} '${String(value)}'; expected ${expected}.`);
@@ -520,6 +520,8 @@ function resolveModelPresetSettings(input: MutableJsonObject): ModelPresetSettin
     RamDiskCacheGiB: getUpgradedPresetField(ModelPresetSettingsSchema.shape.RamDiskCacheGiB, 'RamDiskCacheGiB', input.RamDiskCacheGiB,
       'a whole number of GiB above 0'),
     NgramRam: getBooleanWithDefault(input.NgramRam, defaults.NgramRam),
+    ToolFormat: getUpgradedPresetField(ModelPresetSettingsSchema.shape.ToolFormat, 'ToolFormat', input.ToolFormat,
+      'a TabbyAPI tool-call format name, or auto'),
     KvCacheQuantization: getModelKvCacheQuantization(
       input.KvCacheQuantization,
       defaults.KvCacheQuantization ?? SIFT_DEFAULT_ENGINE_KV_CACHE_QUANTIZATION,

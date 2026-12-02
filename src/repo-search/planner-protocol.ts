@@ -3,7 +3,7 @@ import { getConfiguredEngineNumCtx } from '../config/getters.ts';
 import { resolveGenerationTokenLimit } from '../lib/context-token-budget.ts';
 import { estimateTokenCount } from '../lib/token-estimate.ts';
 import { InferenceClient } from '../llm-protocol/inference-client.ts';
-import { completeLiveContent, type LiveContentSnapshot } from '../llm-protocol/live-content-classifier.ts';
+import { completeLiveContent, type LiveContentSnapshot } from '../llm-protocol/live-narration.ts';
 import type { InferenceActivityObserver } from '../lib/progress-writer.ts';
 import type { JsonObject, InferenceChatMessage, InferenceChatRequest, InferenceChatRole, InferenceToolCall, InferenceToolDefinition, StreamStop } from '../llm-protocol/types.ts';
 import { CLEAN_STREAM_STOP, InferenceChatMessageSchema, InferenceToolDefinitionsSchema } from '../llm-protocol/types.ts';
@@ -42,7 +42,6 @@ export type PlannerActionResponse = {
   /** Canonical backend throughput observation of this request. */
   throughput: InferenceThroughput;
   narrationText: string;
-  classification: LiveContentSnapshot['classification'];
   thinkingText: string;
   toolCalls: InferenceToolCall[];
   mockExhausted: boolean;
@@ -651,7 +650,6 @@ export async function requestRepoSearchPlannerProtocolAction(options: PlannerReq
       text: response.text,
       rawText: response.rawText,
       narrationText: response.narrationText,
-      classification: response.classification,
     };
 
   return {

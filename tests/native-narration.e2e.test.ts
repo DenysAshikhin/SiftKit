@@ -30,7 +30,7 @@ test('content alongside a native tool call streams as narration and the run cont
   });
 });
 
-test('a tool call the model writes as text reaches the run as a tool, never as streamed markup', async () => {
+test('a tool call the model writes as text is rejected, never run, and the run continues to finish', async () => {
   await withTestEnvAndServer(async ({ tempRoot }) => {
     const progressWriter = new CollectingProgressWriter<RepoSearchProgressEvent>();
     const result = await executeRepoSearchRequest({
@@ -47,7 +47,8 @@ test('a tool call the model writes as text reaches the run as a tool, never as s
     });
 
     assert.equal(result.scorecard.verdict, 'pass');
-    assert.ok(progressWriter.events.some((event) => event.kind === 'tool_start' && event.command === 'git operation="status"'));
-    assert.equal(JSON.stringify(progressWriter.events).includes('<tool_call>'), false);
+    assert.equal(progressWriter.events.some((event) => event.kind === 'tool_start'), false);
+    const narration = progressWriter.events.flatMap((event) => event.kind === 'narration' ? [event.narrationText] : []);
+    assert.equal(narration.at(-1), 'Found scripts');
   });
 });

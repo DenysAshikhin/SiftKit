@@ -27,7 +27,7 @@ import {
   SIFT_DEFAULT_NUM_CTX,
   SIFT_DEFAULT_PROMPT_PREFIX,
 } from './constants.ts';
-import { DEFAULT_REASONING_EFFORT } from '@siftkit/contracts';
+import { DEFAULT_REASONING_EFFORT, TOOL_FORMAT_AUTO } from '@siftkit/contracts';
 import { getRuntimePaths } from './paths.ts';
 import { PROMPT_COMPACTION_RESERVE_TOKENS } from '../lib/context-token-budget.ts';
 import { PresetCatalog } from '../preset-catalog.ts';
@@ -98,6 +98,7 @@ export function getDefaultConfigObject(): SiftConfig {
     RamDiskCache: false,
     RamDiskCacheGiB: SIFT_DEFAULT_RAM_DISK_CACHE_GIB,
     NgramRam: SIFT_DEFAULT_NGRAM_RAM,
+    ToolFormat: TOOL_FORMAT_AUTO,
     KvCacheQuantization: SIFT_DEFAULT_ENGINE_KV_CACHE_QUANTIZATION,
 
     Temperature: 0.7,

@@ -5,9 +5,9 @@ import { parseFloatInput, parseIntegerInput } from '../../lib/format.ts';
 import { summarizeModelPresetGroup, type ModelPresetGroupId } from './model-preset-groups.ts';
 import { SettingsSectionField } from '../../settings/SettingsFields.tsx';
 import { VisionPresetControls, ModelPresetControl } from './VisionPresetControls.tsx';
-import { CACHE_AUTO_LABEL, CACHE_CONTEXTS_LABEL, DRAFT_MAX_ROWS_LABEL, HYBRID_DRAFT_TOKENS_LABEL, NGRAM_RAM_LABEL, RAM_DISK_CACHE_LABEL, RAM_DISK_SHARING_NOTE, RAM_DISK_SIZE_LABEL, SPARSE_DRAFT_HEAD_LABEL } from '../../settings-sections.ts';
+import { CACHE_AUTO_LABEL, CACHE_CONTEXTS_LABEL, DRAFT_MAX_ROWS_LABEL, HYBRID_DRAFT_TOKENS_LABEL, NGRAM_RAM_LABEL, RAM_DISK_CACHE_LABEL, RAM_DISK_SHARING_NOTE, RAM_DISK_SIZE_LABEL, SPARSE_DRAFT_HEAD_LABEL, TOOL_FORMAT_LABEL } from '../../settings-sections.ts';
 import { getModelPresetAssignments } from '../../model-runtime-presets.ts';
-import { ModelIdleActionSchema, ModelKvCacheQuantizationSchema, ReasoningEffortSchema, type ModelProfile } from '@siftkit/contracts';
+import { ModelIdleActionSchema, ModelKvCacheQuantizationSchema, ReasoningEffortSchema, TOOL_FORMAT_AUTO, type ModelProfile } from '@siftkit/contracts';
 import {
   getMlaKvCacheEquivalent,
   getReasoningEffortOptions,
@@ -307,6 +307,11 @@ export function ModelPresetsSection({
               />
               <span>{preset.NgramRam ? 'System RAM' : 'Stream from disk'}</span>
             </label>
+          </ModelPresetControl>
+          <ModelPresetControl preset={preset} profile={profile} field="ToolFormat" label={TOOL_FORMAT_LABEL}>
+            {/* `auto` shows as the placeholder, so clearing the box never leaves literal text to delete. */}
+            <input aria-label={TOOL_FORMAT_LABEL} value={preset.ToolFormat === TOOL_FORMAT_AUTO ? '' : preset.ToolFormat} placeholder={TOOL_FORMAT_AUTO}
+              onChange={(event) => modelPresetActions.setString('ToolFormat', event.target.value.trim() || TOOL_FORMAT_AUTO)} />
           </ModelPresetControl>
           <ModelPresetControl preset={preset} profile={profile} field="KvCacheQuantization" label="KV cache quant">
             <select value={preset.KvCacheQuantization} onChange={(event) => {

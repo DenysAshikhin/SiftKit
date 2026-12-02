@@ -11,7 +11,7 @@ import type { JsonLogger, RepoSearchProgressEvent } from '../src/repo-search/typ
 import { JsonObjectSchema, type JsonObject } from '../src/lib/json-types.ts';
 import { parseJsonValueText } from '../src/lib/json.ts';
 import { emptyInferenceThroughput } from '../src/lib/inference-throughput.ts';
-import { completeLiveContent } from '../src/llm-protocol/live-content-classifier.ts';
+import { completeLiveContent } from '../src/llm-protocol/live-narration.ts';
 import { CLEAN_STREAM_STOP, type InferenceToolCall } from '../src/llm-protocol/types.ts';
 import { CollectingProgressWriter } from './helpers/collecting-progress-writer.ts';
 

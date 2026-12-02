@@ -26,6 +26,7 @@ export type SettingsSectionDescriptor = {
 export const POLICY_MODE_OPTIONS = ['conservative', 'aggressive'] as const;
 export const VISION_OFFLOAD_LABEL = 'Keep vision weights in RAM';
 export const NGRAM_RAM_LABEL = 'Keep n-gram table in RAM';
+export const TOOL_FORMAT_LABEL = 'Tool call format';
 export const HYBRID_DRAFT_TOKENS_LABEL = 'Hybrid draft tokens';
 export const DRAFT_MAX_ROWS_LABEL = 'Draft max rows';
 export const SPARSE_DRAFT_HEAD_LABEL = 'Sparse draft head';
@@ -146,6 +147,7 @@ export const SETTINGS_SECTIONS: Record<SettingsSectionId, SettingsSectionDescrip
       { label: 'Disk cache size (MiB)', layout: 'quarter', helpText: 'Budget for the whole disk cache directory (`TABBY_MEMORY_DISK_CACHE_SIZE`); least recently used entries are removed to fit. Presets sharing a directory must use the same size.' },
       { label: 'Disk checkpoint spacing', layout: 'quarter', helpText: 'Tokens between recurrent checkpoints kept on disk for hybrid models (`TABBY_MEMORY_DISK_CACHE_CHECKPOINT_INTERVAL`). A resumed prompt replays at most this many tokens; smaller values use much more disk, since each checkpoint stores the full recurrent state (often over 100 MiB).' },
       { label: NGRAM_RAM_LABEL, layout: 'quarter', helpText: 'Holds the hashed n-gram embedding table of a PLE model in host RAM (`TABBY_MODEL_NGRAM_RAM`) instead of streaming rows from disk on every forward. Costs tens of GB of RAM and no VRAM; models without such a table ignore it.' },
+      { label: TOOL_FORMAT_LABEL, layout: 'quarter', helpText: 'TabbyAPI tool-call parser that turns the model\'s tool markup into tool calls (`TABBY_MODEL_TOOL_FORMAT`), e.g. `qwen3_coder` or `hermes`. `auto` lets Tabby detect it from the model; an unknown name disables tool-call parsing. Blank stores `auto`.' },
       { label: 'KV cache quant', layout: 'quarter', helpText: 'Selects the TabbyAPI cache and draft-cache modes for the managed model.' },
       { label: 'Temperature', layout: 'quarter', helpText: 'Lower is more deterministic; higher adds variance.' },
       { label: 'TopP', layout: 'quarter', helpText: 'Probability mass retained during nucleus sampling.' },

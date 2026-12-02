@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { AgentLoopFinishAction } from '../src/agent-loop/types.ts';
 import { JsonObjectSchema, type JsonObject } from '../src/lib/json-types.ts';
 import type { InferenceToolCall } from '../src/llm-protocol/types.ts';
-import { completeLiveContent } from '../src/llm-protocol/live-content-classifier.ts';
+import { completeLiveContent } from '../src/llm-protocol/live-narration.ts';
 import { z } from '../src/lib/zod.ts';
 import { buildPlannerJsonSchema, type PlannerToolDefinition } from '../src/planner-protocol/json-schema.ts';
 import {
@@ -150,11 +150,10 @@ test('empty responses are invalid', () => {
 });
 
 test('a response whose narration is empty after classification is invalid, not an empty finish', () => {
-  // '<tool_call' is an unterminated open-tag prefix: the classifier reports 'undecided' with
-  // empty narration while rawText is non-empty, which used to become a finish with text ''.
+  // A nameless native tool delta yields no call but ends narration before any content.
   assert.throws(
-    () => parseNativePlannerActions(
-      { text: '<tool_call', toolCalls: [] },
+    () => parseNativePlannerActionsFromResult(
+      { text: '', narrationText: '', rawText: 'trailing', toolCalls: [] },
       { toolDefinitions, contentWithoutTools: 'finish' },
     ),
     (error) => error instanceof NativePlannerResponseError && /no answer content/u.test(error.message),
@@ -209,31 +208,18 @@ test('an edit whose text only mentions a cut is parsed normally', () => {
   assert.deepEqual(action, { kind: 'tool', callId: 'plain-1', toolName: 'edit', args });
 });
 
-test('Qwen dialect text falls back to native tool calls', () => {
-  assert.deepEqual(
-    parseNativePlannerActions(
-      {
-        text: '<tool_call><function=git><parameter=operation>status</parameter></function></tool_call>',
-        toolCalls: [],
-      },
-      { toolDefinitions, contentWithoutTools: 'finish' },
-    ),
-    [{ kind: 'tool', callId: 'call_git_0', toolName: 'git', args: { operation: 'status' } }],
-  );
-});
-
-test('unknown Qwen dialect tools reach native validation with their parsed call id', () => {
+test('valid tool-call markup in content without native tool calls is rejected as malformed markup', () => {
+  const text = '<tool_call><function=git><parameter=operation>status</parameter></function></tool_call>';
   assert.throws(
-    () => parseNativePlannerActions(
-      {
-        text: '<tool_call><function=shell><parameter=command>dir</parameter></function></tool_call>',
-        toolCalls: [],
-      },
-      { toolDefinitions, contentWithoutTools: 'finish' },
-    ),
-    (error) => error instanceof NativePlannerToolCallError
-      && error.callId === 'call_shell_0'
-      && error.toolName === 'shell',
+    () => parseNativePlannerActions({ text, toolCalls: [] }, { toolDefinitions, contentWithoutTools: 'finish' }),
+    (error) => error instanceof NativePlannerResponseError
+      && error.message === 'Planner returned malformed tool-call markup that could not be parsed. Re-emit the tool call as valid markup, '
+        + 'or finish by returning the answer with any markup examples quoted in backticks.',
+  );
+  assert.throws(
+    () => parseNativePlannerActions({ text, toolCalls: [] }, { toolDefinitions: summaryToolDefinitions, contentWithoutTools: 'invalid' }),
+    (error) => error instanceof NativePlannerResponseError
+      && error.message === 'Planner returned malformed tool-call markup that could not be parsed. Re-emit the tool call as valid markup.',
   );
 });
 

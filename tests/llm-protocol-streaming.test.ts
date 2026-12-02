@@ -12,7 +12,7 @@ import type { SseFrame } from '../src/lib/sse-frame-parser.ts';
 import { getDefaultConfigObject } from '../src/config/defaults.ts';
 import type { SiftConfig } from '../src/config/types.ts';
 import { InferenceClient } from '../src/llm-protocol/inference-client.ts';
-import type { LiveContentSnapshot } from '../src/llm-protocol/live-content-classifier.ts';
+import type { LiveContentSnapshot } from '../src/llm-protocol/live-narration.ts';
 import { CLEAN_STREAM_STOP } from '../src/llm-protocol/types.ts';
 import { TEST_THROUGHPUT_AUDIT } from './_test-helpers.ts';
 
@@ -140,7 +140,6 @@ test('inference streaming client assembles reasoning, content, timings, and nati
   assert.equal(response.usage.thinkingTokens, 1);
   assert.deepEqual(thinkingUpdates, ['thinking ']);
   assert.deepEqual(contentUpdates, [{
-    classification: 'narration',
     rawText: 'answer ',
     narrationText: 'answer ',
   }]);
@@ -201,9 +200,10 @@ test('inference streaming client does not reinterpret JSON in reasoning as an ac
   assert.deepEqual(response.stop, CLEAN_STREAM_STOP);
 });
 
-test('inference streaming client separates malformed raw control text from safe narration', async () => {
+test('inference streaming client reads no tool call from valid tool-call markup in content', async () => {
+  const markup = 'Visible prefix <tool_call><function=git><parameter=operation>status</parameter></function></tool_call>';
   const http = new StreamingHttpClient([
-    { choices: [{ delta: { content: 'Visible prefix <tool_call><function=>broken' } }] },
+    { choices: [{ delta: { content: markup } }] },
   ]);
 
   const response = await new InferenceClient(http).chat({
@@ -216,10 +216,9 @@ test('inference streaming client separates malformed raw control text from safe 
     allowedToolNames: [],
   });
 
-  assert.equal(response.text, 'Visible prefix ');
-  assert.equal(response.narrationText, 'Visible prefix ');
-  assert.equal(response.rawText, 'Visible prefix <tool_call><function=>broken');
-  assert.equal(response.classification, 'tool_control');
+  assert.equal(response.text, markup);
+  assert.equal(response.narrationText, markup);
+  assert.equal(response.rawText, markup);
   assert.deepEqual(response.toolCalls, []);
 });
 

@@ -60,7 +60,6 @@ class RecordingBackend implements AssistantChatBackend {
       text: this.responseText,
       rawText: this.responseText,
       narrationText: this.responseText,
-      classification: 'narration',
       reasoningText: '',
       toolCalls: [],
       usage: {

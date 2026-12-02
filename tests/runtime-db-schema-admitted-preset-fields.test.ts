@@ -30,6 +30,7 @@ const SEPTEMBER_PRESET = {
 const ADDED_FIELDS = {
   ReviewerSlot: false, CacheAuto: false, CacheContexts: 1.1, DiskCacheDir: null, DiskCacheSizeMiB: 51_200, DiskCacheCheckpointInterval: 2048,
   RamDiskCache: false, RamDiskCacheGiB: 10, HybridDraftTokens: 0, SparseDraftHead: 0, UnlockAllSettings: false, DraftMaxRows: 0,
+  ToolFormat: 'auto',
 } satisfies JsonObject;
 
 function admitted(modelPreset: JsonObject): JsonObject {
@@ -75,9 +76,9 @@ test('the 99 to 100 upgrade repairs saved runs only: a session snapshot keeps th
   withRuntimeDatabaseConnection(dbPath, (database) => { database.prepare("UPDATE chat_sessions SET model_preset_json = ? WHERE id = 's1'").run(snapshot); });
   getRuntimeDatabase(dbPath);
   closeAllRuntimeDatabases();
-  // The 99 to 100 step repairs only runs, but the 101 to 102 step still reaches the snapshot.
+  // The 99 to 100 step repairs only runs, but the 101 to 102 and 103 to 104 steps still reach the snapshot.
   assert.deepEqual(withRuntimeDatabaseConnection(dbPath, (database) => database.prepare("SELECT model_preset_json FROM chat_sessions WHERE id = 's1'").get()),
-    { model_preset_json: JSON.stringify({ ...SEPTEMBER_PRESET, DraftMaxRows: 0 }) });
+    { model_preset_json: JSON.stringify({ ...SEPTEMBER_PRESET, DraftMaxRows: 0, ToolFormat: 'auto' }) });
 });
 
 test('the 99 to 100 upgrade fails loudly on a corrupt or unreadable admission, naming it, and leaves the file at 99', (t) => {

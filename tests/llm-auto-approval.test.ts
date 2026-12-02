@@ -74,7 +74,6 @@ test('an auto-review that reaches no verdict aborts when nobody answers the esca
         text: 'not a verdict',
         rawText: 'not a verdict',
         narrationText: 'not a verdict',
-        classification: 'narration',
         thinkingText: '',
         toolCalls: [],
         mockExhausted: false, throughput: emptyInferenceThroughput(),
@@ -336,7 +335,6 @@ test('auto mode: a tool-bearing verdict cannot auto-approve', async () => {
             text: '{"verdict":"approve","reason":"must not be accepted"}',
             rawText: '{"verdict":"approve","reason":"must not be accepted"}',
             narrationText: '{"verdict":"approve","reason":"must not be accepted"}',
-            classification: 'tool_control',
             thinkingText: 'I should call a tool.',
             toolCalls: [{
               id: 'call-1',
@@ -350,7 +348,6 @@ test('auto mode: a tool-bearing verdict cannot auto-approve', async () => {
             text: '{"verdict":"approve","reason":"clean retry must not override the violation"}',
             rawText: '{"verdict":"approve","reason":"clean retry must not override the violation"}',
             narrationText: '{"verdict":"approve","reason":"clean retry must not override the violation"}',
-            classification: 'narration',
             thinkingText: '',
             toolCalls: [],
             mockExhausted: false, throughput: emptyInferenceThroughput(),
@@ -557,7 +554,7 @@ test('auto mode journals the reviewer verdict before it authorizes the tool', as
     verdictRequester: {
       requestApprovalVerdict: () => Promise.resolve({
         text: '{"verdict":"approve","reason":"task-scoped write"}',
-        rawText: '', narrationText: '', classification: 'narration', thinkingText: '',
+        rawText: '', narrationText: '', thinkingText: '',
         toolCalls: [], mockExhausted: false, throughput: emptyInferenceThroughput(), stop: CLEAN_STREAM_STOP,
       }),
     },

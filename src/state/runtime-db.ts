@@ -39,6 +39,7 @@ import { upgradeVaultValidation } from './schema-upgrades/vault-validation.ts';
 import { upgradeOrchestratorRunSummary } from './schema-upgrades/orchestrator-run-summary.ts';
 import { upgradeModelPresetDraftMaxRows } from './schema-upgrades/model-preset-draft-max-rows.ts';
 import { upgradeRemoveChatProgress } from './schema-upgrades/chat-progress-removal.ts';
+import { upgradeModelPresetToolFormat } from './schema-upgrades/model-preset-tool-format.ts';
 import type { RuntimeDatabase } from './database-handle.ts';
 export type { RuntimeDatabase } from './database-handle.ts';
 
@@ -49,7 +50,7 @@ const PageCountRowSchema = z.object({ page_count: z.number().nullable() });
 const ObjectCountRowSchema = z.object({ object_count: z.number() });
 const RuntimeSchemaTableRowSchema = z.object({ type: z.literal('table') });
 
-export const CURRENT_SCHEMA_VERSION = 103;
+export const CURRENT_SCHEMA_VERSION = 104;
 const RUNTIME_DATABASE_FILE = 'runtime.sqlite';
 
 type SchemaUpgradeStep = { from: number; apply(database: RuntimeDatabase): void };
@@ -98,6 +99,7 @@ const SCHEMA_UPGRADES: readonly SchemaUpgradeStep[] = [
   { from: 100, apply: upgradeOrchestratorRunSummary },
   { from: 101, apply: upgradeModelPresetDraftMaxRows },
   { from: 102, apply: upgradeRemoveChatProgress },
+  { from: 103, apply: upgradeModelPresetToolFormat },
 ];
 
 function findUpgradeChain(fromVersion: number): SchemaUpgradeStep[] | null {

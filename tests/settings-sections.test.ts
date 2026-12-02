@@ -14,6 +14,7 @@ import {
   SETTINGS_SECTION_ORDER,
   SETTINGS_SECTIONS,
   SETTINGS_TOOLTIP_LABELS,
+  TOOL_FORMAT_LABEL,
   VISION_OFFLOAD_LABEL,
 } from '../dashboard/src/settings-sections.ts';
 
@@ -76,6 +77,7 @@ test('settings tooltip labels include the documented fields', () => {
       'Disk cache size (MiB)',
       'Disk checkpoint spacing',
       NGRAM_RAM_LABEL,
+      TOOL_FORMAT_LABEL,
       'KV cache quant',
       'Temperature',
       'TopP',

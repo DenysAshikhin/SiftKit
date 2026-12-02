@@ -3,14 +3,10 @@ import type { InferenceToolCall } from './types.ts';
 import { INTERACTIVE_REPO_TOOL_NAMES, WEB_CHAT_TOOL_NAMES } from '../planner-protocol/repo-search.ts';
 
 const TOOL_CALL_OPEN_TAG = '<tool_call>';
-const TOOL_CALL_CLOSE_TAG = '</tool_call>';
-const QWEN_TOOL_CALL_PATTERN = new RegExp(`${TOOL_CALL_OPEN_TAG}\\s*([\\s\\S]*?)\\s*${TOOL_CALL_CLOSE_TAG}`, 'gu');
-const QWEN_FUNCTION_PATTERN = /<function=([^>\s]+)>\s*([\s\S]*?)\s*<\/function>/u;
-const QWEN_PARAMETER_PATTERN = /<parameter=([^>\s]+)>\s*([\s\S]*?)\s*<\/parameter>/gu;
 type CodeRegion = { start: number; end: number };
-type MarkdownCodeScan = { regions: CodeRegion[]; incompleteStart: number | null };
 
-function scanMarkdownCode(text: string): MarkdownCodeScan {
+/** Completed markdown code regions; an unclosed region ends the scan without counting. */
+function scanMarkdownCode(text: string): CodeRegion[] {
   const regions: CodeRegion[] = [];
   let index = 0;
   while (index < text.length) {
@@ -18,7 +14,7 @@ function scanMarkdownCode(text: string): MarkdownCodeScan {
     if (start < 0) break;
     if (text.startsWith('```', start)) {
       const close = text.indexOf('```', start + 3);
-      if (close < 0) return { regions, incompleteStart: start };
+      if (close < 0) return regions;
       const end = close + 3;
       regions.push({ start, end });
       index = end;
@@ -27,7 +23,7 @@ function scanMarkdownCode(text: string): MarkdownCodeScan {
     const close = text.indexOf('`', start + 1);
     const newline = text.indexOf('\n', start + 1);
     if (close < 0 || (newline >= 0 && newline < close)) {
-      if (newline < 0) return { regions, incompleteStart: start };
+      if (newline < 0) return regions;
       index = newline + 1;
       continue;
     }
@@ -35,45 +31,21 @@ function scanMarkdownCode(text: string): MarkdownCodeScan {
     regions.push({ start, end });
     index = end;
   }
-  return { regions, incompleteStart: null };
+  return regions;
 }
 
 function isInsideCodeRegion(regions: readonly CodeRegion[], index: number): boolean {
   return regions.some((region) => index >= region.start && index < region.end);
 }
 
-function hasBareOpenTag(text: string, regions: readonly CodeRegion[]): boolean {
-  return findBareOpenTag(text, regions) >= 0;
-}
-
-function findBareOpenTag(text: string, regions: readonly CodeRegion[]): number {
+/** Markup Tabby could not parse into a tool call; quoted examples in code don't count. */
+export function containsToolCallMarkup(text: string): boolean {
+  const regions = scanMarkdownCode(text);
   for (let index = text.indexOf(TOOL_CALL_OPEN_TAG); index !== -1; index = text.indexOf(TOOL_CALL_OPEN_TAG, index + 1)) {
-    if (!isInsideCodeRegion(regions, index)) return index;
+    if (!isInsideCodeRegion(regions, index)) return true;
   }
-  return -1;
+  return false;
 }
-
-function getTrailingOpenTagPrefixLength(text: string, regions: readonly CodeRegion[]): number {
-  const maxLength = Math.min(text.length, TOOL_CALL_OPEN_TAG.length - 1);
-  for (let length = maxLength; length > 0; length -= 1) {
-    const start = text.length - length;
-    if (!isInsideCodeRegion(regions, start) && TOOL_CALL_OPEN_TAG.startsWith(text.slice(start))) {
-      return length;
-    }
-  }
-  return 0;
-}
-
-export type TextToolCallScan = {
-  calls: InferenceToolCall[];
-  /** True when the opener tag appears outside markdown code — evidence of a textual tool-call attempt. */
-  sawBareMarkup: boolean;
-};
-
-export type TextToolCallProjection = {
-  classification: 'undecided' | 'narration' | 'tool_control';
-  narrationText: string;
-};
 
 type RawFunctionCall = {
   name?: OptionalJsonValue;
@@ -127,64 +99,6 @@ export class InferenceToolCallParser {
     return calls;
   }
 
-  /**
-   * Textual (Qwen-dialect) tool calls are emitted bare; markup inside markdown code regions
-   * is a quoted example, not an attempt. Regions are honoured by position rather than by
-   * stripping so parameter values containing backticks survive intact.
-   */
-  scanFromText(text: string): TextToolCallScan {
-    const codeRegions = scanMarkdownCode(text).regions;
-    const calls: InferenceToolCall[] = [];
-    for (const blockMatch of text.matchAll(QWEN_TOOL_CALL_PATTERN)) {
-      if (typeof blockMatch.index !== 'number' || isInsideCodeRegion(codeRegions, blockMatch.index)) continue;
-      const functionMatch = QWEN_FUNCTION_PATTERN.exec(blockMatch[1] || '');
-      const name = functionMatch?.[1]?.trim() || '';
-      if (!name) continue;
-      const parameters: Record<string, OptionalJsonValue> = {};
-      for (const parameterMatch of (functionMatch?.[2] || '').matchAll(QWEN_PARAMETER_PATTERN)) {
-        const parameterName = parameterMatch[1]?.trim() || '';
-        if (!parameterName) continue;
-        parameters[parameterName] = parseQwenParameterValue(decodeXmlText(parameterMatch[2] || ''));
-      }
-      calls.push({
-        id: `call_${name}_${calls.length}`,
-        type: 'function',
-        function: { name, arguments: JSON.stringify(parameters) },
-      });
-    }
-    return { calls, sawBareMarkup: hasBareOpenTag(text, codeRegions) };
-  }
-
-  projectStreamText(text: string): TextToolCallProjection {
-    if (!text) return { classification: 'undecided', narrationText: '' };
-    const markdown = scanMarkdownCode(text);
-    const codeRegions = markdown.regions;
-    const bareOpenTagIndex = findBareOpenTag(text, codeRegions);
-    if (markdown.incompleteStart !== null
-      && (bareOpenTagIndex < 0 || markdown.incompleteStart < bareOpenTagIndex)) {
-      const visiblePrefix = text.slice(0, markdown.incompleteStart);
-      const prefixLength = getTrailingOpenTagPrefixLength(visiblePrefix, codeRegions);
-      return {
-        classification: 'undecided',
-        narrationText: prefixLength > 0 ? visiblePrefix.slice(0, -prefixLength) : visiblePrefix,
-      };
-    }
-    if (bareOpenTagIndex >= 0) {
-      return {
-        classification: 'tool_control',
-        narrationText: text.slice(0, bareOpenTagIndex),
-      };
-    }
-    const prefixLength = getTrailingOpenTagPrefixLength(text, codeRegions);
-    if (prefixLength > 0) {
-      return {
-        classification: 'undecided',
-        narrationText: text.slice(0, -prefixLength),
-      };
-    }
-    return { classification: 'narration', narrationText: text };
-  }
-
   parseToolCall(raw: RawToolCall): InferenceToolCall | null {
     const name = typeof raw.function?.name === 'string' ? raw.function.name.trim() : '';
     if (!name) return null;
@@ -210,26 +124,6 @@ export class InferenceToolCallParser {
       },
     };
   }
-}
-
-function parseQwenParameterValue(value: string): OptionalJsonValue {
-  const trimmed = value.trim();
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (trimmed === 'null') return null;
-  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u.test(trimmed)) {
-    return Number(trimmed);
-  }
-  return trimmed;
-}
-
-function decodeXmlText(value: string): string {
-  return value
-    .replace(/&lt;/gu, '<')
-    .replace(/&gt;/gu, '>')
-    .replace(/&quot;/gu, '"')
-    .replace(/&apos;/gu, "'")
-    .replace(/&amp;/gu, '&');
 }
 
 export function buildReplayToolCall(input: ReplayToolCallInput): InferenceToolCall {

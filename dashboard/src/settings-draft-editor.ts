@@ -45,7 +45,7 @@ export type WebSearchIntegerField = 'ResultCount' | 'TimeoutMs' | 'FetchMaxPages
 export type PresetStringField = 'label' | 'description' | 'promptPrefix';
 export type PresetBooleanField =
   | 'includeAgentsMd' | 'includeRepoFileListing' | 'repoRootRequired' | 'assistantMemory';
-export type ModelStringField = 'label';
+export type ModelStringField = 'label' | 'ToolFormat';
 export type ModelNullableStringField = 'Model' | 'BaseUrl' | 'ModelPath' | 'ReasoningBudgetMessage' | 'DiskCacheDir';
 export type ModelIntegerField =
   | 'NumCtx'

@@ -108,14 +108,11 @@ export const InferenceUsageSchema = z.strictObject({
 });
 export type InferenceUsage = z.infer<typeof InferenceUsageSchema>;
 
-export type LiveContentClassification = 'undecided' | 'narration' | 'tool_control';
-
 export type LiveContentResult = {
   /** Safe ordinary content. Kept as the provider-facing compatibility name for consumers. */
   text: string;
   rawText: string;
   narrationText: string;
-  classification: LiveContentClassification;
 };
 
 /** Backend `eos_reason` reported when the backend cut a repetition loop. */
