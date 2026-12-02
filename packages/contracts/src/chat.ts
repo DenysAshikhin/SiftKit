@@ -151,7 +151,6 @@ export const ChatTranscriptMessageKindSchema = z.enum([
   'assistant_thinking',
   'assistant_tool_call',
   'assistant_narration',
-  'assistant_progress',
   'assistant_status_update',
   'tool_image',
   'compaction_summary',
@@ -238,7 +237,7 @@ const ChatTranscriptNonToolMessageSchema = ChatMessageBaseSchema.extend({
 
 const ChatTranscriptStreamTextMessageSchema = ChatMessageBaseSchema.extend({
   role: z.literal('assistant'),
-  kind: z.enum(['assistant_narration', 'assistant_progress']),
+  kind: z.literal('assistant_narration'),
 });
 
 /** The personal context memory injected into one turn's system prompt; shown, never replayed. */
@@ -289,7 +288,7 @@ export const ChatQuestionAnswerResponseSchema = z.strictObject({ ok: z.literal(t
 export type ChatQuestionAnswerResponse = z.infer<typeof ChatQuestionAnswerResponseSchema>;
 
 /** Streamed assistant text kinds; the only rows a text suffix may extend. */
-export const ChatTextRowKindSchema = z.enum(['assistant_thinking', 'assistant_narration', 'assistant_progress', 'assistant_answer']);
+export const ChatTextRowKindSchema = z.enum(['assistant_thinking', 'assistant_narration', 'assistant_answer']);
 export type ChatTextRowKind = z.infer<typeof ChatTextRowKindSchema>;
 
 /**

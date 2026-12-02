@@ -38,6 +38,11 @@ import { ApprovalVerdictSchema } from '../repo-search/approval-verdict.ts';
 export const CHAT_JOURNAL_EVENT_VERSION = 2;
 export const ChatJournalEventVersionSchema = z.literal(CHAT_JOURNAL_EVENT_VERSION);
 
+/** The id a recorded event takes unless its writer names one (e.g. an approval or a history revision). */
+export function buildChatJournalEventId(operationId: string, sequence: number): string {
+  return `${operationId}:${String(sequence)}`;
+}
+
 /**
  * Identity of one tool call inside one run. A call has two real names and recovery needs both: the
  * planner call id it is answered by in model history, and the run-scoped id its progress frames,

@@ -63,5 +63,5 @@ test('long thinking and tool output keep their latest part, and only the latest 
 
 test('events that show nothing in the conversation leave it unchanged', () => {
   const activity = reduce([{ ...TURN, kind: 'thinking', thinkingText: 'hmm' }]);
-  assert.equal(reduceParentActivity(activity, { ...TURN, kind: 'progress_update', taskId: 't', elapsedMs: 1, progressText: 'x' }), activity);
+  assert.equal(reduceParentActivity(activity, { ...TURN, kind: 'prompt', elapsedMs: 1, promptTokens: 1, charsPerToken: 4 }), activity);
 });

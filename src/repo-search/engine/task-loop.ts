@@ -776,14 +776,10 @@ export class TaskLoop {
         onThinkingDelta: this.progress.liveTextEnabled
           ? (accThinking) => { this.progress.thinking(turn, accThinking); }
           : undefined,
-    onContentDelta: this.progress.liveTextEnabled
-      ? (snapshot) => {
-        if (snapshot.rawText) this.progress.progressUpdate(turn, snapshot.rawText);
-        if (snapshot.classification === 'narration' && snapshot.narrationText) {
-          this.progress.narration(turn, snapshot.narrationText);
-        }
-      }
-      : undefined,
+        // Only the markup-free projection is shown; prose beside a tool call is narration too.
+        onContentDelta: this.progress.liveTextEnabled
+          ? (snapshot) => { if (snapshot.narrationText.trim()) this.progress.narration(turn, snapshot.narrationText); }
+          : undefined,
         activityObserver: this.progress,
         mockResponses: this.options.mockResponses,
         mockResponseIndex: this.mockResponseIndex,

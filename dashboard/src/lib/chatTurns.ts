@@ -33,7 +33,7 @@ function isAnswerMessage(message: ChatMessage): boolean {
 
 function isStepMessage(message: ChatMessage): boolean {
   const kind = message.kind;
-  return kind === 'assistant_thinking' || kind === 'assistant_tool_call' || kind === 'assistant_narration' || kind === 'assistant_progress';
+  return kind === 'assistant_thinking' || kind === 'assistant_tool_call' || kind === 'assistant_narration';
 }
 
 function isMemoryMessage(message: ChatMessage): boolean {

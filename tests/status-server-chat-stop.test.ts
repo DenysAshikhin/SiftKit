@@ -394,7 +394,6 @@ test('stopping a message stream persists the complete generated transcript in tu
         thinkingTokenCount: 0, elapsedMs: 3,
       },
       { turn: 2, maxTurns: 2, kind: 'thinking', thinkingText: 'second thought' },
-      { turn: 2, maxTurns: 2, taskId: 'stopped-task', elapsedMs: 2, kind: 'progress_update', progressText: 'Step 2 of 5' },
       { turn: 2, maxTurns: 2, kind: 'answer', answerText: 'partial answer text' },
     ],
   });
@@ -430,7 +429,6 @@ test('stopping a message stream persists the complete generated transcript in tu
       'assistant_tool_call',
       'assistant_tool_call',
       'assistant_thinking',
-      'assistant_progress',
       'assistant_answer',
     ]);
     assert.deepEqual(doneMessages.map((message) => message.content), [
@@ -440,7 +438,6 @@ test('stopping a message stream persists the complete generated transcript in tu
       'read path="index.ts"',
       'search query="transcript"',
       'second thought',
-      'Step 2 of 5',
       'partial answer text',
     ]);
     const doneTools = doneMessages.filter((message) => message.kind === 'assistant_tool_call');

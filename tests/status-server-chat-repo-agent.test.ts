@@ -331,7 +331,7 @@ test('chat repo-agent approval holds the lease, resumes the stream, and persists
   assert.equal(approvalEvent.runId, runId);
   const completed = await readDoneResponse(harness, sessionId, response);
   const messages = completed.session.messages;
-  assert.deepEqual(messages.filter(message => message.kind !== 'assistant_narration' && message.kind !== 'assistant_progress').slice(-4).map((message) => message.kind), [
+  assert.deepEqual(messages.filter(message => message.kind !== 'assistant_narration').slice(-4).map((message) => message.kind), [
     'user_text',
     'assistant_tool_call',
     'repo_agent_approval',
@@ -756,7 +756,7 @@ test('repo-agent operation stream omits thinking', async (t) => {
   const result = RepoAgentRunResultSchema.parse(response.result);
   assert.equal(result.status, 'completed');
   const liveTextFrames = response.progress.filter((event) =>
-    event.kind === 'thinking' || event.kind === 'narration' || event.kind === 'progress_update');
+    event.kind === 'thinking' || event.kind === 'narration');
   assert.equal(
     liveTextFrames.length,
     0,

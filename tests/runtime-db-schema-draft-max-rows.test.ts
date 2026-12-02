@@ -59,13 +59,12 @@ function storedSnapshot(dbPath: string): JsonObject {
   return parseJsonObjectText(row.model_preset_json);
 }
 
-test('the 101 to 102 upgrade gives every stored model preset no draft row ceiling and the file reports 102', (t) => {
+test('the 101 to 102 upgrade gives every stored model preset no draft row ceiling', (t) => {
   t.after(closeAllRuntimeDatabases);
   const dbPath = seedSchema101();
 
   const database = getRuntimeDatabase(dbPath);
-  assert.equal(CURRENT_SCHEMA_VERSION, 102);
-  assert.equal(getSchemaVersion(database), 102);
+  assert.equal(getSchemaVersion(database), CURRENT_SCHEMA_VERSION);
 
   const presets = readConfig(dbPath).Server.ModelPresets.Presets;
   assert.ok(presets.length > 0);

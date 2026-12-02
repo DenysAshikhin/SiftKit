@@ -486,8 +486,8 @@ test('a malformed payload names its zod issues without echoing content, and inva
   const run = store.begin(runStart());
   store.append(appendInput(run.operationId, 0, proposalEvent('read'), { eventId: 'event-0' }));
   store.append(appendInput(run.operationId, 1, proposalEvent('read'), { eventId: 'event-1' }));
-  const legacyProgress = { kind: 'display', event: { kind: 'progress', progress: { turn: 1, text: 'Confirmed', elapsedMs: 7 } } };
-  database.prepare('UPDATE chat_run_events SET body_json=? WHERE operation_id=? AND sequence=1').run(JSON.stringify(legacyProgress), run.operationId);
+  const misshapenNarration = { kind: 'display', event: { kind: 'narration', progress: { turn: 1, text: 'Confirmed', elapsedMs: 7 } } };
+  database.prepare('UPDATE chat_run_events SET body_json=? WHERE operation_id=? AND sequence=1').run(JSON.stringify(misshapenNarration), run.operationId);
   assert.throws(() => [...store.readThrough(run.operationId, 0, 2)], (error) => error instanceof ChatJournalIntegrityError
     && error.code === 'malformed_event' && error.sequence === 1 && error.eventId === 'event-0'
     && /malformed event payload: /u.test(error.message)

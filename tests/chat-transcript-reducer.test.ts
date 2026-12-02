@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ChatTranscriptEventSchema,
+  ChatTranscriptMessageKindSchema,
   finalizeChatRunTranscript,
   isReplayableChatMessage,
   reduceChatTranscript,
@@ -45,19 +47,11 @@ test('chat transcript reducer applies cumulative and appended text in turn order
   ]);
 });
 
-test('chat transcript reducer keeps narration across tool starts, replaces progress, and upserts tool lifecycle state', () => {
+test('chat transcript reducer keeps narration across tool starts and upserts tool lifecycle state', () => {
   let messages: ChatTranscriptMessage[] = [];
   messages = reduceChatTranscript(messages, {
     kind: 'narration',
     delta: { turn: 1, offset: 0, text: 'Inspecting.' },
-  }, metadata);
-  messages = reduceChatTranscript(messages, {
-    kind: 'progress',
-    delta: { turn: 1, offset: 0, text: 'Step 1 of 2' },
-  }, metadata);
-  messages = reduceChatTranscript(messages, {
-    kind: 'progress',
-    delta: { turn: 1, offset: 0, text: 'Step 2 of 2' },
   }, metadata);
   messages = reduceChatTranscript(messages, {
     kind: 'tool',
@@ -92,11 +86,9 @@ test('chat transcript reducer keeps narration across tool starts, replaces progr
 
   assert.deepEqual(messages.map((message) => message.kind), [
     'assistant_narration',
-    'assistant_progress',
     'assistant_tool_call',
   ]);
   assert.equal(messages[0]?.content, 'Inspecting.');
-  assert.equal(messages[1]?.content, 'Step 2 of 2');
   const tool = messages.find((message) => message.kind === 'assistant_tool_call');
   assert.equal(tool?.id, 'test-tool-read-1');
   assert.equal(tool?.toolCallStatus, 'done');
@@ -134,10 +126,6 @@ test('stopped transcript finalization preserves partial output and terminals run
     delta: { turn: 1, offset: 0, text: 'Reasoning' },
   }, metadata);
   messages = reduceChatTranscript(messages, {
-    kind: 'progress',
-    delta: { turn: 1, offset: 0, text: 'Working' },
-  }, metadata);
-  messages = reduceChatTranscript(messages, {
     kind: 'tool',
     tool: {
       kind: 'tool_start',
@@ -159,7 +147,6 @@ test('stopped transcript finalization preserves partial output and terminals run
 
   assert.deepEqual(stopped.map((message) => message.kind), [
     'assistant_thinking',
-    'assistant_progress',
     'assistant_tool_call',
     'assistant_answer',
   ]);
@@ -378,35 +365,18 @@ test('user rows carry their admitted image metadata from the event, live and reb
   assert.deepEqual(queued[1]?.imageMeta, imageMeta);
 });
 
-test('chat transcript reducer folds progress deltas onto one row and a new turn replaces it', () => {
-  let messages: ChatTranscriptMessage[] = [];
-  messages = reduceChatTranscript(messages, {
-    kind: 'progress',
-    delta: { turn: 1, offset: 0, text: 'Step 1 of 2' },
-  }, metadata);
-  messages = reduceChatTranscript(messages, {
-    kind: 'progress',
-    delta: { turn: 1, offset: 11, text: 'read' },
-  }, metadata);
-  assert.deepEqual(messages.map((message) => [message.id, message.kind, message.content]), [
-    ['test-progress', 'assistant_progress', 'Step 1 of 2read'],
-  ]);
-
-  messages = reduceChatTranscript(messages, {
-    kind: 'progress',
-    delta: { turn: 2, offset: 0, text: 'next turn' },
-  }, metadata);
-  assert.deepEqual(messages.map((message) => [message.id, message.content]), [
-    ['test-progress', 'next turn'],
-  ]);
-
-  messages = reduceChatTranscript(messages, { kind: 'completed' }, metadata);
-  assert.deepEqual(messages, []);
+test('raw model output is neither a transcript event nor a row kind', () => {
+  assert.equal(ChatTranscriptEventSchema.safeParse({ kind: 'progress', delta: { turn: 1, offset: 0, text: '<tool_call>' } }).success, false);
+  assert.equal(ChatTranscriptEventSchema.safeParse({ kind: 'completed' }).success, false);
+  assert.equal(ChatTranscriptMessageKindSchema.safeParse('assistant_progress').success, false);
 });
 
-test('an empty progress delta creates no row, like the other text channels', () => {
-  const messages = reduceChatTranscript([], { kind: 'progress', delta: { turn: 1, offset: 0, text: '' } }, metadata);
-  assert.deepEqual(messages, []);
+test('a run that settles with no rows carries its outcome on one empty narration row with its own identity', () => {
+  const failed = finalizeChatRunTranscript([], 'execution_failure', metadata, 'question timed out');
+  assert.deepEqual(failed.map((message) => [message.id, message.kind, message.content, message.runTerminalCause, message.runTerminalDetail]), [
+    ['test-outcome', 'assistant_narration', '', 'execution_failure', 'question timed out'],
+  ]);
+  assert.deepEqual(finalizeChatRunTranscript([], 'completed', metadata), []);
 });
 
 test('injected memory is one display-only row that the model never replays and a finished run keeps', () => {

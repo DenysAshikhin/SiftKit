@@ -87,17 +87,17 @@ test('PersistedChatTranscriptMessageSchema accepts a compaction summary row', ()
   assert.equal(PersistedChatTranscriptMessageSchema.parse(summary).kind, 'compaction_summary');
 });
 
-test('assistant narration and progress persist with the stopped transcript', () => {
+test('assistant narration persists with the stopped transcript and raw progress rows are rejected', () => {
   const narration = { ...message, role: 'assistant', kind: 'assistant_narration', content: 'Inspecting files.' };
-  const progress = { ...message, role: 'assistant', kind: 'assistant_progress', content: 'Step 2 of 5' };
+  const progress = { ...message, role: 'assistant', kind: 'assistant_progress', content: '<tool_call>' };
   assert.equal(PersistedChatTranscriptMessageSchema.parse(narration).kind, 'assistant_narration');
-  assert.equal(PersistedChatTranscriptMessageSchema.parse(progress).kind, 'assistant_progress');
+  assert.equal(PersistedChatTranscriptMessageSchema.safeParse(progress).success, false);
   assert.equal(ChatTranscriptMessageSchema.safeParse(narration).success, true);
   assert.equal(ReplayableChatMessageSchema.safeParse(narration).success, false);
   assert.equal(PersistedChatTranscriptMessageSchema.safeParse({ ...narration, role: 'user' }).success, false);
   assert.equal(PersistedChatTranscriptMessageSchema.safeParse({ ...message, kind: 'assistant_bogus' }).success, false);
   assert.equal(ChatSessionSchema.safeParse({
-    ...SESSION_FIXTURE, model: null, messages: [narration, progress],
+    ...SESSION_FIXTURE, model: null, messages: [narration],
   }).success, true);
 });
 

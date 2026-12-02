@@ -150,7 +150,7 @@ export function linkChatArchiveContext(archive: ReturnType<typeof readChatHistor
       }
     } else if (message.role === 'assistant' && typeof message.content === 'string') {
       const candidates = projected.messages.filter(row => row.role === 'assistant' && row.content === message.content
-        && (row.kind === 'compaction_summary' || row.kind === 'assistant_narration' || row.kind === 'assistant_progress'));
+        && (row.kind === 'compaction_summary' || row.kind === 'assistant_narration'));
       if (candidates.length > 1) throw new Error('Archive assistant message has ambiguous display ownership.');
       const candidate = candidates[0];
       if (candidate) message.chatMessageId = candidate.id;

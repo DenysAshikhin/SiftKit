@@ -213,7 +213,6 @@ export function isServerLoggedProgressEvent(event: RepoSearchProgressEvent): boo
 const LIVE_TEXT_PROGRESS_KINDS: Record<RepoSearchProgressEvent['kind'], boolean> = {
   thinking: true,
   narration: true,
-  progress_update: true,
   answer: false,
   activity_summary: false,
   approval_auto: false,

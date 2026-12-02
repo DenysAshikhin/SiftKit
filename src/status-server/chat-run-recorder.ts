@@ -20,6 +20,7 @@ import type { ModelRequestContext } from './model-request-context.ts';
 import { getConfiguredEngineNumCtx } from '../config/getters.ts';
 import { ChatJournalStore } from '../state/chat-journal.ts';
 import {
+  buildChatJournalEventId,
   ChatEngineBindingSchema,
   ChatRunStartedEventSchema,
   type ChatJournalAppend,
@@ -435,7 +436,7 @@ export class ChatRunRecorder implements ChatRunEvidenceRecorder {
    * Evidence the database could not commit ends the run as a storage failure: the engine that gets
    * the throw must not act, and the terminal write must say why it stopped.
    */
-  private commit(event: ChatJournalEvent, occurredAtUtc = new Date().toISOString(), eventId = `${this.operationId}:${String(this.latestSequence + 1)}`): void {
+  private commit(event: ChatJournalEvent, occurredAtUtc = new Date().toISOString(), eventId = buildChatJournalEventId(this.operationId, this.latestSequence + 1)): void {
     if (this.deleted) throw new Error('Chat session was deleted; its execution cannot write further evidence.');
     if (event.kind !== 'run_finished') throwIfAborted(this.storageAbort.signal);
     const envelope = this.append({

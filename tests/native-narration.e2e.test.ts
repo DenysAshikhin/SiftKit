@@ -1,16 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Writable } from 'node:stream';
-
-import { CliProgressRenderer } from '../src/cli/progress-renderer.ts';
-import { buildRepoSearchProgressLogBody, isServerLoggedProgressEvent } from '../src/status-server/dashboard-runs.ts';
 
 import { executeRepoSearchRequest } from '../src/repo-search/index.ts';
 import type { RepoSearchProgressEvent } from '../src/repo-search/types.ts';
 import { CollectingProgressWriter } from './helpers/collecting-progress-writer.ts';
 import { withTestEnvAndServer } from './_test-helpers.ts';
 
-test('content alongside a native tool call emits progress and the run continues to finish', async () => {
+const GIT_STATUS_RESULT = { "git operation=\"status\"": { exitCode: 0, stdout: '', stderr: '' } };
+
+test('content alongside a native tool call streams as narration and the run continues to finish', async () => {
   await withTestEnvAndServer(async ({ tempRoot }) => {
     const progressWriter = new CollectingProgressWriter<RepoSearchProgressEvent>();
     const result = await executeRepoSearchRequest({
@@ -20,47 +18,36 @@ test('content alongside a native tool call emits progress and the run continues 
       maxTurns: 2,
       progressWriter,
       mockResponses: [
-        {
-          content: 'scanning scripts next',
-          toolCalls: [{ name: 'git', arguments: { operation: 'status' } }],
-        },
-        { content: "Found scripts" },
+        { content: 'scanning scripts next', toolCalls: [{ name: 'git', arguments: { operation: 'status' } }] },
+        { content: 'Found scripts' },
       ],
-      mockCommandResults: {
-        "git operation=\"status\"": { exitCode: 0, stdout: '', stderr: '' },
-      },
+      mockCommandResults: GIT_STATUS_RESULT,
     });
 
     assert.equal(result.scorecard.verdict, 'pass');
-    const progressEvents = progressWriter.events.filter((event) => event.kind === 'progress_update');
-    assert.equal(progressEvents.length, 2);
-    assert.equal(progressEvents[0]?.progressText, 'scanning scripts next');
-    assert.equal(progressEvents[0]?.turn, 1);
-    assert.equal(progressEvents[1]?.progressText, 'Found scripts');
-    assert.equal(progressEvents[1]?.turn, 2);
+    const narration = progressWriter.events.flatMap((event) => event.kind === 'narration' ? [[event.turn, event.narrationText]] : []);
+    assert.deepEqual(narration, [[1, 'scanning scripts next'], [2, 'Found scripts']]);
   });
 });
 
-test('cli renderer prints one line per progress_update', () => {
-  const lines: string[] = [];
-  const sink = new Writable({
-    write(chunk, _encoding, callback): void {
-      lines.push(String(chunk));
-      callback();
-    },
+test('a tool call the model writes as text reaches the run as a tool, never as streamed markup', async () => {
+  await withTestEnvAndServer(async ({ tempRoot }) => {
+    const progressWriter = new CollectingProgressWriter<RepoSearchProgressEvent>();
+    const result = await executeRepoSearchRequest({
+      presetId: 'repo-search',
+      prompt: 'find build scripts',
+      repoRoot: tempRoot,
+      maxTurns: 2,
+      progressWriter,
+      mockResponses: [
+        { content: 'Checking status.\n\n<tool_call>\n<function=git>\n<parameter=operation>\nstatus\n</parameter>\n</function>\n</tool_call>' },
+        { content: 'Found scripts' },
+      ],
+      mockCommandResults: GIT_STATUS_RESULT,
+    });
+
+    assert.equal(result.scorecard.verdict, 'pass');
+    assert.ok(progressWriter.events.some((event) => event.kind === 'tool_start' && event.command === 'git operation="status"'));
+    assert.equal(JSON.stringify(progressWriter.events).includes('<tool_call>'), false);
   });
-  const renderer = new CliProgressRenderer(sink, 'rs test');
-
-  renderer.render({ kind: 'progress_update', turn: 12, maxTurns: 100, progressText: 'GREEN: wiring render', elapsedMs: 1000 });
-
-  assert.equal(lines.length, 1);
-  assert.match(lines[0] ?? '', /t12\/100 progress "GREEN: wiring render"/u);
-});
-
-test('progress_update is neither server-logged nor rendered as a log body', () => {
-  const event: RepoSearchProgressEvent = {
-    kind: 'progress_update', taskId: 't1', turn: 12, maxTurns: 100, progressText: 'GREEN: wiring render', elapsedMs: 61_000,
-  };
-  assert.equal(isServerLoggedProgressEvent(event), false);
-  assert.equal(buildRepoSearchProgressLogBody(event), null);
 });

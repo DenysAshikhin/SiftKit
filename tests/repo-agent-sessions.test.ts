@@ -1333,7 +1333,6 @@ test('an aborted run releases model ownership and cannot renew it afterwards', a
 function liveTextEvents() {
   const thinking: RepoSearchProgressEvent = { kind: 'thinking', turn: 1, maxTurns: 4, thinkingText: 'considering the cipher' };
   const narration: RepoSearchProgressEvent = { kind: 'narration', turn: 1, maxTurns: 4, narrationText: 'reading the cipher files' };
-  const progressUpdate: RepoSearchProgressEvent = { kind: 'progress_update', turn: 1, maxTurns: 4, taskId: 'repo-search', elapsedMs: 12, progressText: 'halfway there' };
   const toolStart: RepoSearchProgressEvent = {
     kind: 'tool_start',
     toolCallId: 'tool-1',
@@ -1346,10 +1345,10 @@ function liveTextEvents() {
     thinkingTokenCount: 5,
     elapsedMs: 12,
   };
-  return { toolStart, all: [thinking, narration, progressUpdate, toolStart] };
+  return { toolStart, all: [thinking, narration, toolStart] };
 }
 
-test('live-text events reach only a live-text subscriber: a live-text subscriber receives all four in order', async (t) => {
+test('live-text events reach only a live-text subscriber: a live-text subscriber receives all three in order', async (t) => {
   const events = liveTextEvents();
   const engine = new ScriptedProgressEngine(events.all);
   const harness = await SessionTestHarness.create({ engine, approvalMode: 'off', approvalDelivery: 'boundary' }, t);
@@ -1410,14 +1409,7 @@ test('answer events reach a live-text subscriber for stopped-transcript capture'
 });
 
 test('live-text events are not server-logged', async (t) => {
-  const progressUpdate: RepoSearchProgressEvent = {
-    kind: 'progress_update',
-    turn: 1,
-    maxTurns: 4,
-    taskId: 'repo-search',
-    elapsedMs: 12,
-    progressText: 'progress-live-text-marker',
-  };
+  const narration: RepoSearchProgressEvent = { kind: 'narration', turn: 1, maxTurns: 4, narrationText: 'narration-live-text-marker' };
   const toolStart: RepoSearchProgressEvent = {
     kind: 'tool_start',
     toolCallId: 'tool-1',
@@ -1430,7 +1422,7 @@ test('live-text events are not server-logged', async (t) => {
     thinkingTokenCount: 5,
     elapsedMs: 12,
   };
-  const engine = new ScriptedProgressEngine([progressUpdate, toolStart]);
+  const engine = new ScriptedProgressEngine([narration, toolStart]);
   const harness = await SessionTestHarness.create({ engine, approvalMode: 'off', approvalDelivery: 'boundary' }, t);
   const session = harness.start();
   const subscriber = new RecordingSubscriber(true);
@@ -1457,8 +1449,8 @@ test('live-text events are not server-logged', async (t) => {
     `tool_start must still be server-logged; captured: ${capture.lines.join(' | ')}`,
   );
   assert.ok(
-    !capture.lines.some((line) => line.includes('progress-live-text-marker')),
-    `progress_update must not be server-logged; captured: ${capture.lines.join(' | ')}`,
+    !capture.lines.some((line) => line.includes('narration-live-text-marker')),
+    `narration must not be server-logged; captured: ${capture.lines.join(' | ')}`,
   );
 });
 

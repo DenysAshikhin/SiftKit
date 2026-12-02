@@ -120,7 +120,6 @@ function applyEvent(
   toolCallIds: Set<string>,
   approvals: ReadonlyMap<string, Extract<ChatJournalEvent, { kind: 'approval_requested' }>>,
 ): ChatTranscriptMessage[] {
-  if (event.kind === 'run_finished' && event.terminalCause === 'completed') return reduceChatTranscript(messages, { kind: 'completed' }, metadata);
   if (event.kind === 'submission_cancelled') return messages.filter(message => message.id !== event.userMessageId);
   if (event.kind === 'baseline_imported') {
     return event.messages.map(message => ({ ...message, sourceRunId: metadata.sourceRunId }));

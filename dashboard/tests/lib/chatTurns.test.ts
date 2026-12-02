@@ -246,25 +246,14 @@ test('a live user bubble alone owns the main slot instead of Internal Logic', ()
   assert.deepEqual(turns[0]?.steps, []);
 });
 
-test('an assistant_progress message lands only in collapsed Internal Logic steps', () => {
-  const liveIds = new Set(['t1', 't2', 't3', 'live-progress']);
-  const messages = [
-    message({ id: 't1', kind: 'assistant_thinking' }),
-    message({ id: 't2', kind: 'assistant_thinking' }),
-    message({ id: 't3', kind: 'assistant_thinking' }),
-    message({ id: 'live-progress', kind: 'assistant_progress', content: 'GREEN wiring' }),
-  ];
-
-  const turns = groupMessagesIntoTurns(messages, liveIds);
+test('a blank narration row that only carries a run outcome stays a step and never takes the main slot', () => {
+  const turns = groupMessagesIntoTurns([
+    message({ id: 'run-outcome', kind: 'assistant_narration', content: '', sourceRunId: 'run-1', runTerminalCause: 'execution_failure' }),
+  ], new Set());
 
   assert.equal(turns.length, 1);
-  const turn = turns[0];
-  assert.ok(turn);
-  assert.equal(turn.isLive, true);
-  assert.deepEqual(turn.liveThinking.map((m) => m.id), ['t1', 't2', 't3']);
-  assert.deepEqual(turn.steps.map((message) => message.id), ['live-progress']);
-  assert.equal('progress' in turn, false);
-  assert.equal(turn.main, null);
+  assert.deepEqual(turns[0]?.steps.map((step) => step.id), ['run-outcome']);
+  assert.equal(turns[0]?.main, null);
 });
 
 test('a delivered queued message splits the live run into assistant segments with unique keys', () => {

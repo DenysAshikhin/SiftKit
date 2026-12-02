@@ -436,7 +436,7 @@ test('runTaskLoop reports streamed provider frames as writer activity without li
 
     assert.equal(result.reason, 'finish');
     assert.equal(progress.activity, frames.length + 1);
-    assert.equal(progress.events.some((event) => ['thinking', 'answer', 'narration', 'progress_update'].includes(event.kind)), false);
+    assert.equal(progress.events.some((event) => ['thinking', 'answer', 'narration'].includes(event.kind)), false);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

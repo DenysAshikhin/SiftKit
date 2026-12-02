@@ -44,7 +44,7 @@ function appendTextRow(existing: ChatTranscriptMessage, text: string, metadata: 
   if (!ChatTextRowKindSchema.safeParse(existing.kind).success) fail('append to a non-text row');
   const content = existing.content + text;
   // Narrowing metadata.kind does not narrow a spread of metadata, so kind is restated for the union member.
-  if (metadata.kind === 'assistant_narration' || metadata.kind === 'assistant_progress') {
+  if (metadata.kind === 'assistant_narration') {
     if (existing.role !== 'assistant') fail('append re-kinds a non-assistant row');
     return { ...existing, ...metadata, kind: metadata.kind, role: 'assistant', content };
   }

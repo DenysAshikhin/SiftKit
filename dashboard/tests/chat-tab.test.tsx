@@ -1780,31 +1780,6 @@ test('the activity ring disappears into Internal Logic when final answer streami
   assert.ok(html.includes('FINAL_ANSWER_MARKER'), 'the final answer remains visible');
 });
 
-test('raw streamed model progress renders only inside closed Internal Logic', () => {
-  const store = buildThinkingStore({ content: 'find it', images: [], operationKind: 'repo-search', marker: 'THINK_MARKER_PROGRESS' }, [
-    { kind: 'progress', delta: { turn: 1, offset: 0, text: 'PROGRESS_MARKER_ONE' } },
-    { kind: 'tool', tool: {
-      kind: 'tool_start', toolCallId: 't1', turn: 1, maxTurns: 4,
-      activityKind: 'command', activitySubject: { kind: 'none' }, command: 'TOOL_MARKER', promptTokenCount: 0,
-    } },
-    { kind: 'progress', delta: { turn: 2, offset: 0, text: 'PROGRESS_MARKER_TWO' } },
-  ]);
-  const html = render({
-    selectedSessionId: SESSION_B.id,
-    runtimeHub: new ChatRuntimeHub(store),
-  });
-  assert.ok(!html.includes('PROGRESS_MARKER_ONE'), 'a newer progress event must replace the previous row text');
-  assert.ok(!html.includes('PROGRESS_MARKER_TWO'), 'closed progress must leave the DOM');
-  assert.ok(!html.includes('turn-progress-bar'), 'raw model progress must not render as an exposed block');
-  const logicStart = html.indexOf('<details class="internal-logic">');
-  const logicEnd = html.indexOf('</details>', logicStart);
-  const logic = html.slice(logicStart, logicEnd);
-  assert.ok(logicStart >= 0, 'Internal Logic must render');
-  assert.ok(!logic.includes('PROGRESS_MARKER_TWO'), 'closed Internal Logic stays unmounted');
-  assert.match(renderExpanded({ selectedSessionId: SESSION_B.id, runtimeHub: new ChatRuntimeHub(store) }), /PROGRESS_MARKER_TWO/u);
-  assert.ok(html.includes('Recent activity'), 'the friendly activity ring remains visible before the answer');
-});
-
 test('the latest status update stays visible until a newer one or the answer replaces it', () => {
   const storeFor = (steps: LiveTranscriptStep[]) => (
     buildThinkingStore({ content: 'find it', images: [], operationKind: 'repo-search', marker: 'THINK_MARKER_STATUS' }, steps)

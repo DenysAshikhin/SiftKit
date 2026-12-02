@@ -42,13 +42,11 @@ export const ChatToolOutcomeSchema = z.strictObject({
 export type ChatToolOutcome = z.infer<typeof ChatToolOutcomeSchema>;
 
 export const ChatTranscriptEventSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('completed') }),
   z.strictObject({ kind: z.literal('user_usage'), messageId: z.string().min(1), inputTokens: z.number().int().nonnegative(), estimated: z.boolean() }),
   z.strictObject({ kind: z.literal('answer_completed'), answer: ChatAnswerCompletionSchema, messageId: z.string().min(1).optional() }),
   z.strictObject({ kind: z.literal('thinking'), delta: ChatStreamTextDeltaSchema }),
   z.strictObject({ kind: z.literal('narration'), delta: ChatStreamTextDeltaSchema }),
   z.strictObject({ kind: z.literal('answer'), delta: ChatStreamTextDeltaSchema }),
-  z.strictObject({ kind: z.literal('progress'), delta: ChatStreamTextDeltaSchema }),
   z.strictObject({ kind: z.literal('tool'), tool: ChatStreamToolEventSchema }),
   z.strictObject({ kind: z.literal('usage'), usage: ChatStreamUsageEventSchema }),
   z.strictObject({ kind: z.literal('user_message'), message: ChatStreamQueuedUserMessageSchema }),
@@ -89,7 +87,7 @@ const ChatMessageIdentitySchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('approval'), approvalId: z.string().min(1) }),
   z.strictObject({ kind: z.literal('status'), updateId: z.string().uuid() }),
   z.strictObject({ kind: z.literal('summary'), revision: z.number().int().positive() }),
-  z.strictObject({ kind: z.enum(['user', 'progress', 'memory', 'answer-final', 'answer-stopped']) }),
+  z.strictObject({ kind: z.enum(['user', 'memory', 'outcome', 'answer-final', 'answer-stopped']) }),
 ]);
 
 export function buildChatMessageId(messageIdPrefix: string, input: z.infer<typeof ChatMessageIdentitySchema>): string {
@@ -116,7 +114,6 @@ export type ChatTextDeltaKind = Extract<ChatTranscriptEvent, { delta: ChatStream
 const TEXT_ROW_KIND = {
   thinking: 'assistant_thinking',
   narration: 'assistant_narration',
-  progress: 'assistant_progress',
   answer: 'assistant_answer',
 } as const satisfies Record<ChatTextDeltaKind, ChatTranscriptMessage['kind']>;
 type TextRowKind = (typeof TEXT_ROW_KIND)[ChatTextDeltaKind];
@@ -166,9 +163,7 @@ function reduceTextEvent(
       && (message.kind === 'assistant_narration' || message.kind === 'assistant_answer')
     ))
     : undefined;
-  // Progress is one row for the whole run; a new turn arrives as `offset: 0` and replaces the row text.
-  const id = promotedNarration?.id ?? buildChatMessageId(metadata.messageIdPrefix,
-    event.kind === 'progress' ? { kind: 'progress' } : { kind: event.kind, turn: event.delta.turn });
+  const id = promotedNarration?.id ?? buildChatMessageId(metadata.messageIdPrefix, { kind: event.kind, turn: event.delta.turn });
   const existing = messages.find((message) => message.id === id);
   const content = applyChatStreamTextDelta(existing?.content ?? '', event.delta);
   if (!content && !existing && event.kind !== 'answer') return [...messages];
@@ -323,7 +318,6 @@ export function reduceChatTranscript(
   event: ChatTranscriptEvent,
   metadata: ChatTranscriptMetadata,
 ): ChatTranscriptMessage[] {
-  if (event.kind === 'completed') return messages.filter(message => message.id !== buildChatMessageId(metadata.messageIdPrefix, { kind: 'progress' }));
   if (event.kind === 'user_usage') {
     const user = messages.find(message => message.id === event.messageId && message.role === 'user');
     if (!user) throw new Error('Input usage has no submitted user message.');
@@ -338,7 +332,7 @@ export function reduceChatTranscript(
       kind: 'assistant_answer',
     }));
   }
-  if (event.kind === 'thinking' || event.kind === 'narration' || event.kind === 'answer' || event.kind === 'progress') {
+  if (event.kind === 'thinking' || event.kind === 'narration' || event.kind === 'answer') {
     return reduceTextEvent(messages, event, metadata);
   }
   if (event.kind === 'usage') return reduceUsageEvent(messages, event, metadata);
@@ -364,8 +358,7 @@ export function finalizeChatRunTranscript(
 ): PersistedChatTranscriptMessage[] {
   const cause = ChatRunTerminalCauseSchema.parse(terminalCause);
   findAnswerIndex(messages);
-  const progressId = buildChatMessageId(metadata.messageIdPrefix, { kind: 'progress' });
-  let terminal = messages.filter(message => cause !== 'completed' || message.id !== progressId).map(message => {
+  const terminal = messages.map(message => {
     const { runTerminalCause: previousCause, runTerminalDetail: previousDetail, ...body } = message;
     const retained = previousCause === undefined && previousDetail === undefined ? message : body;
     if (retained.kind !== 'assistant_tool_call') return retained;
@@ -376,6 +369,7 @@ export function finalizeChatRunTranscript(
       toolCallExecutionState: executionState, toolCallStatus: toolCallStatusForExecutionState(executionState) });
   });
   if (cause === 'completed') return terminal;
-  if (terminal.length === 0) terminal = [textMessage(progressId, 'assistant_progress', '', metadata)];
+  // A run that produced no rows still needs one to carry its outcome.
+  if (terminal.length === 0) terminal.push(textMessage(buildChatMessageId(metadata.messageIdPrefix, { kind: 'outcome' }), 'assistant_narration', '', metadata));
   return terminal.map((message, index) => index === terminal.length - 1 ? { ...message, runTerminalCause: cause, runTerminalDetail: detail } : message);
 }

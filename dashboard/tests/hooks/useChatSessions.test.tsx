@@ -1082,7 +1082,7 @@ test('a stopped stream completion replaces live state with the complete persiste
         content: 'partial thought', sourceRunId: runId,
       }),
       chatMessage({
-        id: 'stopped-progress', role: 'assistant', kind: 'assistant_progress',
+        id: 'stopped-narration', role: 'assistant', kind: 'assistant_narration',
         content: 'Inspecting files.', sourceRunId: runId,
       }),
       {
@@ -1126,7 +1126,7 @@ test('a stopped stream completion replaces live state with the complete persiste
 
     assert.deepEqual(
       hook.result.current.selectedSession?.messages.map((message) => message.kind),
-      ['user_text', 'assistant_thinking', 'assistant_progress', 'assistant_tool_call', 'assistant_answer'],
+      ['user_text', 'assistant_thinking', 'assistant_narration', 'assistant_tool_call', 'assistant_answer'],
     );
     assert.deepEqual(
       hook.result.current.selectedSession?.messages.map((message) => message.content),

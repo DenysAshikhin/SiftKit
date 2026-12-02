@@ -11,7 +11,6 @@ import type { ChatRunRecorder } from './chat-run-recorder.ts';
 export class ChatStreamProgressWriter extends ProgressWriter<RepoSearchProgressEvent> {
   private readonly thinkingDeltas = new LiveTextDeltaTracker();
   private readonly narrationDeltas = new LiveTextDeltaTracker();
-  private readonly progressDeltas = new LiveTextDeltaTracker();
   private readonly answerDeltas = new LiveTextDeltaTracker();
   private flushTimer: NodeJS.Timeout | null = null;
   private flushFailure: Error | null = null;
@@ -44,11 +43,6 @@ export class ChatStreamProgressWriter extends ProgressWriter<RepoSearchProgressE
     }
     if (event.kind === 'narration') {
       this.narrationDeltas.pushSnapshot(event.turn, event.narrationText, Date.now());
-      this.emitDueDeltas(false);
-      return;
-    }
-    if (event.kind === 'progress_update') {
-      this.progressDeltas.pushSnapshot(event.turn, event.progressText, Date.now());
       this.emitDueDeltas(false);
       return;
     }
@@ -91,11 +85,10 @@ export class ChatStreamProgressWriter extends ProgressWriter<RepoSearchProgressE
     const now = Date.now();
     this.emitTrackerDeltas(this.thinkingDeltas, 'thinking', now, force);
     this.emitTrackerDeltas(this.narrationDeltas, 'narration', now, force);
-    this.emitTrackerDeltas(this.progressDeltas, 'progress', now, force);
     this.emitTrackerDeltas(this.answerDeltas, 'answer', now, force);
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
-    if (this.thinkingDeltas.hasPending() || this.narrationDeltas.hasPending() || this.progressDeltas.hasPending() || this.answerDeltas.hasPending()) {
+    if (this.thinkingDeltas.hasPending() || this.narrationDeltas.hasPending() || this.answerDeltas.hasPending()) {
       this.flushTimer = setTimeout(() => {
         this.flushTimer = null;
         try { this.emitDueDeltas(true); }

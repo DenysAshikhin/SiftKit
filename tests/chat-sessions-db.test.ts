@@ -692,11 +692,6 @@ test('stopped transcript segments round-trip through the chat database', () => {
           createdAtUtc: savedAt, sourceRunId: null,
         },
         {
-          id: 'stopped-progress', role: 'assistant', kind: 'assistant_progress', content: 'Step 2 of 5',
-          inputTokensEstimate: 0, outputTokensEstimate: 2, thinkingTokens: 0,
-          createdAtUtc: savedAt, sourceRunId: null,
-        },
-        {
           id: 'stopped-tool', role: 'assistant', kind: 'assistant_tool_call', content: 'read path="index.ts"',
           inputTokensEstimate: 0, outputTokensEstimate: 0, thinkingTokens: 0,
           toolCallCommand: 'read path="index.ts"',
@@ -721,7 +716,7 @@ test('stopped transcript segments round-trip through the chat database', () => {
     const loaded = readChatSessionFromPath(getChatSessionPath(runtimeRoot, sessionId));
     assert.deepEqual(
       (loaded?.messages ?? []).map((message) => message.kind),
-      ['user_text', 'assistant_narration', 'assistant_progress', 'assistant_tool_call', 'assistant_answer'],
+      ['user_text', 'assistant_narration', 'assistant_tool_call', 'assistant_answer'],
     );
     const toolMessage = (loaded?.messages ?? []).find((message) => message.kind === 'assistant_tool_call');
     assert.equal(toolMessage?.toolCallStatus, 'stopped');

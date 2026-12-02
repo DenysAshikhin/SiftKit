@@ -68,9 +68,6 @@ export class CliProgressRenderer {
       }
       return `${turnPrefix}${kind}`.trim();
     }
-    if (kind === 'progress_update') {
-      return `${turnPrefix}progress "${reader.optionalString('progressText') || ''}"`.trim();
-    }
     if (kind === 'llm_start' || kind === 'llm_end') {
       const result = LlmProgressEventSchema.safeParse(event);
       if (result.success) {

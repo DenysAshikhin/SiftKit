@@ -11,7 +11,8 @@ const AT = '2026-09-22T10:00:00.000Z';
 const PREFIX = buildChatRunMessageIdPrefix('9a1f6c2e-5d0b-4e47-8a55-2b7f0c1d3e90');
 const HIDDEN_STATUS_ID = buildChatMessageId(PREFIX, { kind: 'narration', turn: 1 });
 const PROMOTED_ID = buildChatMessageId(PREFIX, { kind: 'narration', turn: 2 });
-const PROGRESS_ID = buildChatMessageId(PREFIX, { kind: 'progress' });
+/** The run-wide progress identity builds before schema 103 wrote; the 102 -> 103 step removes its rows. */
+const PROGRESS_ID = `${PREFIX}-progress`;
 
 const KindRowsSchema = z.array(z.object({ id: z.string(), kind: z.string(), content: z.string() }));
 
@@ -34,7 +35,7 @@ function seedMarker75(): string {
   return dbPath;
 }
 
-test('the marker-75 upgrade restores hidden status updates to narration and leaves raw progress and answers alone', () => {
+test('the marker-75 upgrade restores hidden status updates to narration, and the chain then drops raw progress', () => {
   const dbPath = seedMarker75();
   try {
     const database = getRuntimeDatabase(dbPath);
@@ -42,7 +43,6 @@ test('the marker-75 upgrade restores hidden status updates to narration and leav
     const rows = KindRowsSchema.parse(database.prepare('SELECT id, kind, content FROM chat_messages ORDER BY position').all());
     assert.deepEqual(rows, [
       { id: HIDDEN_STATUS_ID, kind: 'assistant_narration', content: 'Reading the config.' },
-      { id: PROGRESS_ID, kind: 'assistant_progress', content: 'Step 2 of 5' },
       { id: PROMOTED_ID, kind: 'assistant_answer', content: 'Done.' },
     ]);
   } finally {

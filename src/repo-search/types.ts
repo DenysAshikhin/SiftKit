@@ -161,7 +161,6 @@ export const RepoSearchProgressEventSchema = z.discriminatedUnion('kind', [
   z.object({ ...turnScopedFields, kind: z.literal('thinking'), thinkingText: z.string() }),
   z.object({ ...turnScopedFields, kind: z.literal('narration'), narrationText: z.string() }),
   z.object({ ...turnScopedFields, kind: z.literal('answer'), answerText: z.string() }),
-  z.object({ ...taskScopedFields, kind: z.literal('progress_update'), progressText: z.string() }),
   StatusUpdateProgressEventSchema,
   // turn comes from the break itself; the remaining task fields are the shared ones.
   PromptCacheBreakSchema.extend({

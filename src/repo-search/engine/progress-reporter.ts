@@ -140,10 +140,6 @@ export class ProgressReporter {
     this.emit({ kind: 'answer', turn, maxTurns: this.maxTurns, answerText });
   }
 
-  progressUpdate(turn: number, progressText: string): void {
-    this.emit({ kind: 'progress_update', taskId: this.taskId, turn, maxTurns: this.maxTurns, progressText, elapsedMs: this.elapsedMs() });
-  }
-
   statusUpdate(turn: number, update: StatusUpdateFields): void {
     this.emit({ kind: 'status_update', taskId: this.taskId, turn, maxTurns: this.maxTurns, ...update, elapsedMs: this.elapsedMs() });
   }

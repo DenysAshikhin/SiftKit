@@ -12,7 +12,6 @@ import { upgradeChatSubmissionsSchema } from './schema-upgrades/chat-submissions
 import { upgradeInferenceThroughputSchema } from './schema-upgrades/inference-throughput.ts';
 import { retireRepoAgentHistoryRepairMarkers, upgradeChatProjectionCheckpoints, upgradeChatRecoverySchema } from './schema-upgrades/chat-recovery.ts';
 import { upgradeChatJournalEventsToVersion2 } from './schema-upgrades/chat-replay-transport.ts';
-import { upgradeChatProgressEventsToDeltas } from './schema-upgrades/chat-progress-delta.ts';
 import { upgradePresetModelRouting } from './schema-upgrades/preset-model-routing.ts';
 import { upgradeOrchestratorPreset } from './schema-upgrades/orchestrator.ts';
 import { upgradeOrchestratorOptions } from './schema-upgrades/orchestrator-options.ts';
@@ -39,6 +38,7 @@ import { upgradeVaultCutoverJobs } from './schema-upgrades/vault-cutover-jobs.ts
 import { upgradeVaultValidation } from './schema-upgrades/vault-validation.ts';
 import { upgradeOrchestratorRunSummary } from './schema-upgrades/orchestrator-run-summary.ts';
 import { upgradeModelPresetDraftMaxRows } from './schema-upgrades/model-preset-draft-max-rows.ts';
+import { upgradeRemoveChatProgress } from './schema-upgrades/chat-progress-removal.ts';
 import type { RuntimeDatabase } from './database-handle.ts';
 export type { RuntimeDatabase } from './database-handle.ts';
 
@@ -49,7 +49,7 @@ const PageCountRowSchema = z.object({ page_count: z.number().nullable() });
 const ObjectCountRowSchema = z.object({ object_count: z.number() });
 const RuntimeSchemaTableRowSchema = z.object({ type: z.literal('table') });
 
-export const CURRENT_SCHEMA_VERSION = 102;
+export const CURRENT_SCHEMA_VERSION = 103;
 const RUNTIME_DATABASE_FILE = 'runtime.sqlite';
 
 type SchemaUpgradeStep = { from: number; apply(database: RuntimeDatabase): void };
@@ -67,7 +67,8 @@ const SCHEMA_UPGRADES: readonly SchemaUpgradeStep[] = [
   { from: 70, apply: upgradeChatJournalEventsToVersion2 },
   { from: 71, apply: upgradeChatSubmissionsSchema },
   { from: 72, apply: upgradeInferenceThroughputSchema },
-  { from: 73, apply: upgradeChatProgressEventsToDeltas },
+  // 73 -> 74 rewrote progress events into deltas; 102 -> 103 removes every progress event, so nothing is left to do.
+  { from: 73, apply: () => {} },
   { from: 74, apply: upgradePresetModelRouting },
   { from: 75, apply: upgradeChatStatusNarration },
   { from: 76, apply: upgradeOrchestratorPreset },
@@ -96,6 +97,7 @@ const SCHEMA_UPGRADES: readonly SchemaUpgradeStep[] = [
   { from: 99, apply: upgradeAdmittedPresetFields },
   { from: 100, apply: upgradeOrchestratorRunSummary },
   { from: 101, apply: upgradeModelPresetDraftMaxRows },
+  { from: 102, apply: upgradeRemoveChatProgress },
 ];
 
 function findUpgradeChain(fromVersion: number): SchemaUpgradeStep[] | null {

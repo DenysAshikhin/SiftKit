@@ -505,7 +505,6 @@ test('buildChatHistoryMessages excludes stopped-stream display rows and stopped 
     messages: [
       { id: 'u1', role: 'user', kind: 'user_text', content: 'Inspect it.' },
       { id: 'n1', role: 'assistant', kind: 'assistant_narration', content: 'Inspecting files.' },
-      { id: 'p1', role: 'assistant', kind: 'assistant_progress', content: 'Step 2 of 5' },
       {
         id: 'tool-running',
         role: 'assistant',
