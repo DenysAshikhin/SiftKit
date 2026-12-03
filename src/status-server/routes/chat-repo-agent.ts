@@ -217,6 +217,7 @@ export async function executeChatRepoAgentOperation(options: {
     requestId: engineRequestId,
     presetId: settings.presetId,
     modelPresetId: settings.modelPresetOverrideId,
+    reasoningEffortOverride: settings.reasoningEffortOverride,
     prompt: options.content,
     repoRoot: options.repoRoot,
     approvalMode: options.approval,

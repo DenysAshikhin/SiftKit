@@ -60,6 +60,7 @@ const SESSION: ChatSession = {
   title: 'Session',
   modelPresetId: 'vision',
   modelPresetOverrideId: null,
+  reasoningEffortOverride: null, reasoningEffort: 'xhigh',
   defaultModelPreset: { id: 'vision', label: 'Vision' },
   modelPreset: {
     ...MANAGED_PRESET,

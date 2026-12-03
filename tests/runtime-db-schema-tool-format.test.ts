@@ -65,7 +65,6 @@ test('the 103 to 104 upgrade lets Tabby detect the tool-call format of every sto
 
   const database = getRuntimeDatabase(dbPath);
   assert.equal(getSchemaVersion(database), CURRENT_SCHEMA_VERSION);
-  assert.equal(CURRENT_SCHEMA_VERSION, 104);
 
   const presets = readConfig(dbPath).Server.ModelPresets.Presets;
   assert.ok(presets.length > 0);

@@ -17,6 +17,8 @@ function seedImplicitRunSelection(corruptDigest = false, explicitChoice?: string
   const row = z.object({ body_json: z.string() }).parse(database.prepare('SELECT body_json FROM chat_run_events WHERE operation_id = ? AND sequence = 1').get(recorder.operationId));
   const body = JsonObjectSchema.parse(JSON.parse(row.body_json));
   const settings = JsonObjectSchema.parse(body.settings);
+  // Schema 81 predates the reasoning effort override (104 -> 105 adds it).
+  delete settings.reasoningEffortOverride;
   if (explicitChoice === undefined) delete settings.modelPresetOverrideId;
   else settings.modelPresetOverrideId = explicitChoice;
   body.settings = settings;
@@ -63,7 +65,14 @@ test('schema 81 preserves an explicit model choice and its journal hash', (t) =>
   before.close();
   const migrated = getRuntimeDatabase(seeded.path);
   assert.equal(new ChatJournalStore(migrated).readRun(seeded.operationId)?.settings?.modelPresetOverrideId, 'chosen-model');
-  assert.deepEqual(rowSchema.parse(migrated.prepare('SELECT body_json, payload_digest FROM chat_run_events WHERE operation_id = ?').get(seeded.operationId)), original);
+  // Only 104 -> 105 touches the body, adding the inherited reasoning effort; schema 81 leaves the explicit choice as it was.
+  const migratedRow = rowSchema.parse(migrated.prepare('SELECT body_json, payload_digest FROM chat_run_events WHERE operation_id = ?').get(seeded.operationId));
+  const body = JsonObjectSchema.parse(JSON.parse(migratedRow.body_json));
+  const settings = JsonObjectSchema.parse(body.settings);
+  assert.equal(settings.reasoningEffortOverride, null);
+  delete settings.reasoningEffortOverride;
+  assert.deepEqual({ ...body, settings }, JSON.parse(original.body_json));
+  assert.equal(migratedRow.payload_digest, digestStableJson(body));
 });
 
 test('schema 80 adds an inherited model choice while preserving the stored session', (t) => {

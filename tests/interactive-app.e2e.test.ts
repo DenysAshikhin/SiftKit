@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { InteractiveApp } from '../src/cli/interactive/app.ts';
+import { CLI_REASONING_EFFORT, InteractiveApp } from '../src/cli/interactive/app.ts';
 import { SessionClient } from '../src/cli/interactive/session-client.ts';
 import { samePath } from '../src/cli/interactive/slash-commands.ts';
 import type { MockPlannerResponseInput } from '../src/planner-protocol/mock-response.ts';
@@ -96,7 +96,7 @@ async function openApp(engineService: ScriptedEngineService, prefix: string, t: 
   // Resolved after the harness enters its temp repo, so runs never touch the real checkout.
   const cwd = repoRoot ?? process.cwd();
   const client = new TestSessionClient(harness.baseUrl);
-  const session = await client.createSession(cwd, 'agent');
+  const session = await client.createSession(cwd, 'agent', CLI_REASONING_EFFORT);
   const terminal = new FakeTuiTerminal();
   const app = new InteractiveApp({ terminal, client, cwd, ownership: 'attached', logPath: null, session });
   async function command(text: string, expected: string): Promise<void> {
@@ -150,7 +150,7 @@ test('interactive app sends, streams, refuses a send during a run, stops on Esc 
   terminal.press(KEYS.ctrlC);
   terminal.type('again');
   terminal.press(KEYS.enter);
-  await terminal.waitFor('A run is active — wait or press Esc to stop.');
+  await terminal.waitFor('A run is active — wait or press Esc or Ctrl-C to stop.');
   terminal.press(KEYS.escape);
   await engineService.aborted.promise;
   engineService.gate.resolve();
@@ -204,6 +204,9 @@ test('interactive app switches modes and navigates sessions with slash commands'
   const before = (await client.listSessions()).length;
   await command('/new', 'SiftKit · New Session');
   assert.equal((await client.listSessions()).length, before + 1);
+  assert.equal(CLI_REASONING_EFFORT, 'xhigh');
+  assert.ok((await client.listSessions()).filter((session) => session.title === 'New Session').every((session) => session.reasoningEffortOverride === 'xhigh'),
+    'a CLI-made session thinks at xhigh whatever its preset says');
 
   await command('/resume', 'Alpha');
   const picked = terminal.text().length;
@@ -284,6 +287,15 @@ test('interactive app applies settings, approval, model, skill and status comman
   terminal.press(KEYS.down);
   terminal.press(KEYS.enter);
   await eventually(async () => ((await session()).thinkingEnabled !== false) !== thinking);
+  // The level opens on the session's xhigh, so one step down is max.
+  assert.equal((await session()).reasoningEffortOverride, 'xhigh');
+  await terminal.waitFor(' · think:xhigh · ');
+  terminal.press(KEYS.down);
+  terminal.press(KEYS.enter);
+  terminal.press(KEYS.down);
+  terminal.press(KEYS.enter);
+  await eventually(async () => (await session()).reasoningEffortOverride === 'max');
+  await terminal.waitFor(' · think:max · ');
   const webSearch = (await session()).webSearchEnabled === true;
   terminal.press(KEYS.down);
   client.failUpdate = true;
@@ -411,7 +423,7 @@ test('interactive app opened to follow its session streams the run another clien
   const harness = await startHarness('siftkit-interactive-app-follow-', t, { engineService });
   const cwd = process.cwd();
   const client = new SessionClient(harness.baseUrl);
-  const session = await client.createSession(cwd, 'agent');
+  const session = await client.createSession(cwd, 'agent', CLI_REASONING_EFFORT);
   const held = holdRunElsewhere(harness.baseUrl, session.session.id, cwd);
   await engineService.entered.promise;
 

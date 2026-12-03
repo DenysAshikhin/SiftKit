@@ -8,7 +8,12 @@ const RATE_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 
 
 /** A token rate rounded to a tenth, in the locale's digits; the dashboard and the CLI footer share it. */
 export function formatTokenRate(rate: number): string {
-  return `${RATE_FORMAT.format(rate)} t/s`;
+  return `${formatRateValue(rate)} t/s`;
+}
+
+/** `formatTokenRate` without its unit, for a compact pair such as `512/32.3 t/s`. */
+export function formatRateValue(rate: number): string {
+  return RATE_FORMAT.format(rate);
 }
 
 /** A 0..1 ratio as a whole percent. */

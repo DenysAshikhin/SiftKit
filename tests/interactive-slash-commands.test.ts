@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 import test from 'node:test';
 
 import { ChatSessionSummarySchema, type SkillSummary } from '@siftkit/contracts';
 
-import { resolveDirectory } from '../src/cli/interactive/directories.ts';
+import { parentFolder, resolveDirectory } from '../src/cli/interactive/directories.ts';
 import { SessionClient } from '../src/cli/interactive/session-client.ts';
 import {
   dashboardOpener, dashboardUrl, modelItems, parseApprovalArgs, parseSettingChange, parseSlashCommand, resumeItems, samePath,
@@ -15,7 +15,7 @@ import { DEAD_BASE_URL } from './helpers/dead-endpoints.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 
 function summary(id: string, planRepoRoot: string, updatedAtUtc: string) {
-  return ChatSessionSummarySchema.parse({ id, title: `Session ${id}`, modelPresetId: 'default', modelPresetOverrideId: null,
+  return ChatSessionSummarySchema.parse({ id, title: `Session ${id}`, modelPresetId: 'default', modelPresetOverrideId: null, reasoningEffortOverride: null,
     planRepoRoot, orchestratorRunId: null, createdAtUtc: updatedAtUtc, updatedAtUtc, lastToolCallExitCode: null });
 }
 
@@ -82,6 +82,9 @@ test('parseSettingChange maps settings values to app state or a session update, 
   assert.deepEqual(parseSettingChange('model', 'qwen-27b'), { kind: 'session', update: { modelPresetOverrideId: 'qwen-27b' } });
   assert.deepEqual(parseSettingChange('maxTurns', '50'), { kind: 'maxTurns', maxTurns: 50 });
   assert.deepEqual(parseSettingChange('maxTurns', 'default'), { kind: 'maxTurns', maxTurns: undefined });
+  assert.deepEqual(parseSettingChange('reasoningEffort', 'max'), { kind: 'session', update: { reasoningEffortOverride: 'max' } });
+  assert.deepEqual(parseSettingChange('reasoningEffort', 'preset'), { kind: 'session', update: { reasoningEffortOverride: null } });
+  assert.throws(() => parseSettingChange('reasoningEffort', 'extreme'));
   assert.throws(() => parseSettingChange('approval', 'bogus'));
   assert.throws(() => parseSettingChange('colour', 'red'));
 });
@@ -151,7 +154,7 @@ test('slash autocomplete completes skill names after /skill and directories afte
   assert.equal(await suggest(client, '/cd setup.txt/'), null, 'a file parent offers nothing');
 });
 
-test('resolveDirectory resolves against the cwd, strips quotes, and rejects files and missing paths', () => {
+test('resolveDirectory resolves against the cwd, strips quotes, and rejects files and missing paths; parentFolder stops at a root', () => {
   const root = createManagedTempDir('siftkit-interactive-cd-');
   mkdirSync(join(root, 'src', 'cli'), { recursive: true });
   writeFileSync(join(root, 'setup.txt'), '');
@@ -160,4 +163,6 @@ test('resolveDirectory resolves against the cwd, strips quotes, and rejects file
   assert.equal(resolveDirectory(join(root, 'src'), '..'), root);
   assert.throws(() => resolveDirectory(root, 'setup.txt'), /Not a directory: .*setup\.txt/u);
   assert.throws(() => resolveDirectory(root, 'missing'), /Not a directory: .*missing/u);
+  assert.equal(parentFolder(join(root, 'src')), root);
+  assert.equal(parentFolder(parse(root).root), null);
 });

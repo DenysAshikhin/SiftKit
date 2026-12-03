@@ -1,12 +1,11 @@
-import { dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import {
   Box, Container, getKeybindings, Input, SelectList, SettingsList, Text, type OverlayHandle, type SettingsListTheme, type TUI,
 } from '@earendil-works/pi-tui';
 import type { ChatQuestionReply, DurableChatApproval, DurableChatQuestion, RepoAgentDecision } from '@siftkit/contracts';
 
-import { getErrorMessage } from '../../lib/errors.ts';
-import { subdirectories, UnlistablePathErrorSchema } from './directories.ts';
+import { parentFolder, subdirectories, UnlistablePathErrorSchema } from './directories.ts';
 import { selectListTheme, theme } from './transcript-view.ts';
 
 const MAX_VISIBLE = 10;
@@ -22,6 +21,13 @@ const settingsListTheme: SettingsListTheme = {
   value: (text, selected) => selected ? theme.cyan(text) : theme.dim(text),
   description: theme.dim, cursor: '› ', hint: theme.dim,
 };
+
+/** The choice a list index names; each list mirrors its choices, so a miss is a bug. */
+function choiceAt<C>(choices: readonly C[], index: number): C {
+  const choice = choices[index];
+  if (choice === undefined) throw new Error(`No choice at index ${index}.`);
+  return choice;
+}
 
 /** A focused overlay: a header over a SelectList; it settles once, hiding itself. */
 abstract class Overlay<T> extends Box {
@@ -171,7 +177,7 @@ export class PickerOverlay<T> extends Overlay<T | null> {
   }
 
   protected picked(index: number): void {
-    this.settle(this.items[index]?.value ?? null);
+    this.settle(choiceAt(this.items, index).value);
   }
 
   protected cancelled(): void {
@@ -183,15 +189,16 @@ const USE_FOLDER = '✓ Use this folder';
 const PARENT_FOLDER = '../';
 const LIST_KEYS = ['tui.select.up', 'tui.select.down', 'tui.select.pageUp', 'tui.select.pageDown', 'tui.select.confirm', 'tui.select.cancel'] as const;
 
-/** `dir`'s choices, label by label with each one's folder: use it, its parent unless it is a root, then its subfolders. */
-function folderChoices(dir: string): { labels: string[]; folders: string[] } {
-  const names = subdirectories(dir);
-  const parent = dirname(dir);
-  const up = parent === dir ? [] : [parent];
-  return {
-    labels: [USE_FOLDER, ...up.map(() => PARENT_FOLDER), ...names.map((name) => `${name}/`)],
-    folders: [dir, ...up, ...names.map((name) => join(dir, name))],
-  };
+type FolderChoice = { label: string; folder: string };
+
+/** Use `dir`, go to its parent unless it is a root, or open a subfolder. */
+function folderChoices(dir: string): FolderChoice[] {
+  const parent = parentFolder(dir);
+  return [
+    { label: USE_FOLDER, folder: dir },
+    ...parent === null ? [] : [{ label: PARENT_FOLDER, folder: parent }],
+    ...subdirectories(dir).map((name) => ({ label: `${name}/`, folder: join(dir, name) })),
+  ];
 }
 
 function folderHeader(dir: string, problem?: string): string {
@@ -199,19 +206,21 @@ function folderHeader(dir: string, problem?: string): string {
 }
 
 /**
- * Browses folders from `start`: typing filters the list, Enter opens a folder or uses the current one,
- * Backspace on an empty filter goes up, Esc clears the filter, then closes; resolves the folder or null.
+ * Browses folders from `start`: typing filters the list, Enter opens a folder or uses the current one, Backspace on an
+ * empty filter goes up; Esc clears the filter, else goes back to the previous folder, else closes. Resolves the folder or null.
  */
 export class DirectoryOverlay extends Overlay<string | null> {
   private readonly filter = new Input({ prompt: 'Filter: ' });
+  /** The folders opened before the current one, for Esc to go back through. */
+  private readonly previous: string[] = [];
   private dir: string;
-  private folders: string[];
+  private choices: FolderChoice[];
 
   constructor(tui: TUI, start: string) {
     const choices = folderChoices(start);
-    super(tui, folderHeader(start), choices.labels);
+    super(tui, folderHeader(start), choices.map((choice) => choice.label));
     this.dir = start;
-    this.folders = choices.folders;
+    this.choices = choices;
     this.filter.focused = true;
     this.addChild(this.filter);
   }
@@ -220,7 +229,8 @@ export class DirectoryOverlay extends Overlay<string | null> {
     const keys = getKeybindings();
     const filter = this.filter.getValue();
     if (keys.matches(data, 'tui.select.cancel') && filter !== '') this.setFilter('');
-    else if (keys.matches(data, 'tui.editor.deleteCharBackward') && filter === '') this.open(dirname(this.dir));
+    else if (keys.matches(data, 'tui.select.cancel') && this.previous.length > 0) this.goBack();
+    else if (keys.matches(data, 'tui.editor.deleteCharBackward') && filter === '') this.goUp();
     else if (LIST_KEYS.some((key) => keys.matches(data, key))) this.list.handleInput(data);
     else {
       this.filter.handleInput(data);
@@ -229,31 +239,48 @@ export class DirectoryOverlay extends Overlay<string | null> {
   }
 
   protected picked(index: number): void {
-    const folder = this.folders[index];
-    if (folder === undefined) throw new Error(`No folder at choice ${index}.`);
+    const { folder } = choiceAt(this.choices, index);
     if (folder === this.dir) this.settle(folder);
-    else this.open(folder);
+    else this.navigate(folder);
   }
 
   protected cancelled(): void {
     this.settle(null);
   }
 
-  /** A folder that cannot be listed keeps the current one open and says why. */
-  private open(dir: string): void {
-    let choices: { labels: string[]; folders: string[] };
+  private goUp(): void {
+    const parent = parentFolder(this.dir);
+    if (parent !== null) this.navigate(parent);
+  }
+
+  private goBack(): void {
+    const folder = this.previous.pop();
+    if (folder !== undefined) this.open(folder);
+  }
+
+  /** Opens `dir`, remembering the folder it leaves for Esc. */
+  private navigate(dir: string): void {
+    const left = this.dir;
+    if (this.open(dir)) this.previous.push(left);
+  }
+
+  /** Shows `dir`'s choices; a folder that cannot be listed keeps the current one open, says why and returns false. */
+  private open(dir: string): boolean {
+    let choices: FolderChoice[];
     try {
       choices = folderChoices(dir);
     } catch (error) {
-      if (!UnlistablePathErrorSchema.safeParse(error).success) throw error;
-      this.header.setText(folderHeader(this.dir, `Cannot open ${dir}: ${getErrorMessage(error)}`));
-      return;
+      const unlistable = UnlistablePathErrorSchema.safeParse(error);
+      if (!unlistable.success) throw error;
+      this.header.setText(folderHeader(this.dir, `Cannot open ${basename(dir)}: ${unlistable.data.code}`));
+      return false;
     }
     this.dir = dir;
-    this.folders = choices.folders;
+    this.choices = choices;
     this.header.setText(folderHeader(dir));
-    this.replaceList(choices.labels);
+    this.replaceList(choices.map((choice) => choice.label));
     this.setFilter('');
+    return true;
   }
 
   private setFilter(value: string): void {

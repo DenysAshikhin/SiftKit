@@ -10,7 +10,7 @@ import type { ServerContext } from './server-types.ts';
 
 /** The config a new session's preset resolves its model through, as a pass-through host reports it. */
 export async function resolveNewSessionModelConfig(ctx: ServerContext, presetId: string): Promise<SiftConfig> {
-  return applyHostEngineRuntimeSettings(previewChatOperationTarget(ctx, { presetId, modelPresetOverrideId: null }).config);
+  return applyHostEngineRuntimeSettings(previewChatOperationTarget(ctx, { presetId, modelPresetOverrideId: null, reasoningEffortOverride: null }).config);
 }
 
 /**
@@ -27,6 +27,7 @@ export function buildNewChatSession(config: SiftConfig, modelConfig: SiftConfig,
     title,
     modelPresetId: modelPreset.id,
     modelPresetOverrideId: null,
+    reasoningEffortOverride: null,
     modelPreset,
     thinkingEnabled: getConfiguredReasoning(modelConfig) !== 'off',
     webSearchEnabled: config.WebSearch.EnabledDefault === true,

@@ -2,7 +2,7 @@ import { ProcessTerminal, type Terminal } from '@earendil-works/pi-tui';
 
 import { getStatusBackendUrl } from '../../config/status-backend.ts';
 import { getErrorMessage } from '../../lib/errors.ts';
-import { InteractiveApp } from './app.ts';
+import { CLI_REASONING_EFFORT, InteractiveApp } from './app.ts';
 import { buildStartDevLaunchSpec, ServerConnection, type PromptIo, type ServerLaunchSpec } from './server-launcher.ts';
 import { SessionClient } from './session-client.ts';
 import type { InteractiveInvocation } from './invocation.ts';
@@ -22,7 +22,7 @@ async function chooseSession(client: SessionClient, cwd: string, continueSession
     const [newest] = sessionsNewestFirst(await client.listSessions(), cwd, false);
     if (newest !== undefined) return { session: await client.getSession(newest.id), notice: undefined, followActiveRun: true };
   }
-  const session = await client.createSession(cwd, 'agent');
+  const session = await client.createSession(cwd, 'agent', CLI_REASONING_EFFORT);
   return { session, notice: continueSession ? 'No previous session here; started a new one.' : undefined, followActiveRun: false };
 }
 

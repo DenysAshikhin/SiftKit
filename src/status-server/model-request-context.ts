@@ -66,7 +66,10 @@ export function resolveModelRequestContext(
   const modelIndex = executionConfig.Server.ModelPresets.Presets
     .findIndex((preset) => preset.id === modelPreset.id);
   if (modelIndex < 0) throw new Error(`Model preset '${modelPreset.id}' does not exist.`);
-  executionConfig.Server.ModelPresets.Presets[modelIndex] = structuredClone(modelPreset);
+  // Effort shapes requests, not the loaded model, so it stays out of the identity that admission compares with the applied preset.
+  const { reasoningEffort } = intent;
+  executionConfig.Server.ModelPresets.Presets[modelIndex] = reasoningEffort === undefined
+    ? structuredClone(modelPreset) : { ...structuredClone(modelPreset), ReasoningEffort: reasoningEffort };
   executionConfig.Server.ModelPresets.ActivePresetId = modelPreset.id;
   return ModelRequestContextSchema.parse({
     operationPreset,

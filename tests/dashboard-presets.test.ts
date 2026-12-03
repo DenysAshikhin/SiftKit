@@ -88,7 +88,7 @@ function createSession(presetId: string, mode: ChatSession['mode'] = 'chat'): Ch
   return {
     id: 'session-1',
     title: 'Session',
-    modelPresetOverrideId: null, defaultModelPreset: { id: 'default', label: 'Test model' }, modelPresetId: 'default',
+    modelPresetOverrideId: null, reasoningEffortOverride: null, reasoningEffort: 'xhigh', defaultModelPreset: { id: 'default', label: 'Test model' }, modelPresetId: 'default',
     model: 'mock-model',
     contextWindowTokens: 150000,
     thinkingEnabled: true,

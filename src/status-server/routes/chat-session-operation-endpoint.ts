@@ -43,7 +43,7 @@ import { serverLogger } from '../server-logger.ts';
 import type { ServerContext } from '../server-types.ts';
 import type { ModelRequestContext } from '../model-request-context.ts';
 import { ModelRequestTargetError, previewModelRequestTarget } from '../server-ops.ts';
-import { buildChatModelRequestIntent } from '../chat-model-selection.ts';
+import { buildChatModelRequestIntent, type ChatModelSelection } from '../chat-model-selection.ts';
 import { type RouteEndpoint, type RouteMatch } from '../route-table.ts';
 import { SseResponseWriter } from '../sse-response-writer.ts';
 import { buildChatSessionResponse } from '../chat-session-response.ts';
@@ -106,7 +106,7 @@ export type ChatSessionOperationRequest<TParsed> = {
 type AdmittedChatOperationRequest<TParsed> = Omit<ChatSessionOperationRequest<TParsed>, 'questionGate'>;
 
 /** Previews the chat's model choice; admission re-resolves and records the executed model. */
-export function previewChatOperationTarget(ctx: ServerContext, selection: Pick<ChatSession, 'presetId' | 'modelPresetOverrideId'>): ModelRequestContext {
+export function previewChatOperationTarget(ctx: ServerContext, selection: ChatModelSelection): ModelRequestContext {
   return previewModelRequestTarget(ctx, buildChatModelRequestIntent(selection));
 }
 

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 
 import { Container, Editor, Loader, matchesKey, Text, TuiMainScreen, type Terminal, type TuiInputListenerResult } from '@earendil-works/pi-tui';
-import type { ApprovalMode, ChatProjectionDelivery, ChatSessionResponse } from '@siftkit/contracts';
+import { ReasoningEffortSchema, type ApprovalMode, type ChatProjectionDelivery, type ChatSessionResponse } from '@siftkit/contracts';
 
 import { getLastTurnTelemetry, getSessionTelemetryStats } from '../../lib/chat-telemetry.ts';
 import { getErrorMessage } from '../../lib/errors.ts';
@@ -17,9 +17,12 @@ import {
 } from './slash-commands.ts';
 import { selectListTheme, theme, TranscriptView } from './transcript-view.ts';
 
+/** CLI sessions think at this level whatever their model preset says; `/settings` changes it per session. */
+export const CLI_REASONING_EFFORT = ReasoningEffortSchema.enum.xhigh;
 const EXIT_CONFIRM_MS = 1_000;
 const RUN_SAFE_COMMANDS: ReadonlySet<SlashCommandName> = new Set(['settings', 'approval', 'status', 'dashboard', 'stop', 'help', 'quit']);
-const RUN_ACTIVE = 'A run is active — wait or press Esc to stop.';
+const STOP_KEYS = 'Esc or Ctrl-C';
+const RUN_ACTIVE = `A run is active — wait or press ${STOP_KEYS} to stop.`;
 const BUSY_NOTICE = 'This session is busy in another client — following its run…';
 
 export type InteractiveAppOptions = {
@@ -227,7 +230,7 @@ export class InteractiveApp {
 
   /** A new session in `root`, which becomes the working directory; `/cd` passes its target. */
   private async newSession(root = this.cwd): Promise<void> {
-    const created = await this.client.createSession(root, this.mode);
+    const created = await this.client.createSession(root, this.mode, CLI_REASONING_EFFORT);
     this.cwd = root;
     this.editor.setAutocompleteProvider(slashCommandAutocomplete(root, this.client));
     this.transcript.clear();
@@ -397,7 +400,7 @@ export class InteractiveApp {
   private setRunning(active: boolean): void {
     this.loader?.stop();
     this.loaderSlot.clear();
-    this.loader = active ? new Loader(this.tui, theme.cyan, theme.dim, 'Working… (Esc or Ctrl-C to stop)') : null;
+    this.loader = active ? new Loader(this.tui, theme.cyan, theme.dim, `Working… (${STOP_KEYS} to stop)`) : null;
     if (this.loader !== null) this.loaderSlot.addChild(this.loader);
     this.tui.requestRender();
   }
@@ -415,6 +418,7 @@ export class InteractiveApp {
     const { session, contextUsage } = this.session;
     const { promptTokensPerSecond, generationTokensPerSecond } = getLastTurnTelemetry(session);
     this.footer.set({ mode: this.mode, approval: this.approval, model: session.model,
+      thinkingEnabled: session.thinkingEnabled !== false, reasoningEffort: session.reasoningEffort,
       usedTokens: contextUsage.totalUsedTokens, windowTokens: contextUsage.contextWindowTokens,
       promptTokensPerSecond, generationTokensPerSecond, cacheHitRate: getSessionTelemetryStats(session).cacheHitRate,
       cwd: this.cwd, ownership: this.ownership });

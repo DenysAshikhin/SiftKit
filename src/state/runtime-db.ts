@@ -18,6 +18,7 @@ import { upgradeOrchestratorOptions } from './schema-upgrades/orchestrator-optio
 import { upgradeOrchestratorRepoKey, upgradeOrchestratorRuns } from './schema-upgrades/orchestrator-runs.ts';
 import { upgradeChatStatusNarration } from './schema-upgrades/chat-status-narration.ts';
 import { upgradeExplicitChatModelSelection } from './schema-upgrades/chat-model-selection.ts';
+import { upgradeChatReasoningEffort } from './schema-upgrades/chat-reasoning-effort.ts';
 import { upgradeOrchestratorSessionLinks } from './schema-upgrades/orchestrator-session-links.ts';
 import { upgradeOrchestratorSingleParent } from './schema-upgrades/orchestrator-single-parent.ts';
 import { upgradeOrchestratorAttemptResults } from './schema-upgrades/orchestrator-attempt-results.ts';
@@ -50,7 +51,7 @@ const PageCountRowSchema = z.object({ page_count: z.number().nullable() });
 const ObjectCountRowSchema = z.object({ object_count: z.number() });
 const RuntimeSchemaTableRowSchema = z.object({ type: z.literal('table') });
 
-export const CURRENT_SCHEMA_VERSION = 104;
+export const CURRENT_SCHEMA_VERSION = 105;
 const RUNTIME_DATABASE_FILE = 'runtime.sqlite';
 
 type SchemaUpgradeStep = { from: number; apply(database: RuntimeDatabase): void };
@@ -100,6 +101,7 @@ const SCHEMA_UPGRADES: readonly SchemaUpgradeStep[] = [
   { from: 101, apply: upgradeModelPresetDraftMaxRows },
   { from: 102, apply: upgradeRemoveChatProgress },
   { from: 103, apply: upgradeModelPresetToolFormat },
+  { from: 104, apply: upgradeChatReasoningEffort },
 ];
 
 function findUpgradeChain(fromVersion: number): SchemaUpgradeStep[] | null {

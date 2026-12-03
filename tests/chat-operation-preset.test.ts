@@ -11,7 +11,7 @@ function createSession(presetId: string, mode: ChatSessionMode = 'chat'): ChatSe
     id: 'session-1',
     title: 'Test session', createdAtUtc: '2026-01-01T00:00:00.000Z', updatedAtUtc: '2026-01-01T00:00:00.000Z',
     messages: [],
-    modelPresetOverrideId: null, modelPresetId: 'default',
+    modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'default',
     modelPreset: mockModelPreset({ id: 'default' }),
     planRepoRoot: 'C:/repo',
     orchestratorRunId: null,

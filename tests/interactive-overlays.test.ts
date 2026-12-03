@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -140,11 +140,12 @@ test('settings overlay opens each setting\'s values, goes back one level on Esc,
   assert.equal(tui.hasOverlay(), false, 'Esc on the settings list closes it');
 });
 
-test('directory overlay lists folders, filters as you type, opens and leaves folders, and resolves the folder picked', async (t) => {
+test('directory overlay lists folders, filters as you type, opens, leaves and goes back through folders, and resolves the folder picked', async (t) => {
   const { terminal, tui } = openScreen(t);
   const root = createManagedTempDir('siftkit-interactive-dirs-');
   mkdirSync(join(root, 'alpha', 'inner'), { recursive: true });
   mkdirSync(join(root, 'beta', 'gamma'), { recursive: true });
+  mkdirSync(join(root, 'gone'));
   writeFileSync(join(root, 'notes.txt'), '');
   /** Presses `key`, then waits for `expected` in the output it causes. */
   async function step(key: string, expected: string): Promise<void> {
@@ -166,14 +167,17 @@ test('directory overlay lists folders, filters as you type, opens and leaves fol
   terminal.type('zz');
   terminal.press(KEYS.escape);
   assert.equal(await settled(picked.result()), 'pending', 'Esc clears the filter first');
-  terminal.type('al');
-  await step(KEYS.enter, 'inner/');
+  await step(KEYS.escape, 'inner/');
   terminal.press(KEYS.enter);
-  assert.equal(await picked.result(), join(root, 'alpha'));
+  assert.equal(await picked.result(), join(root, 'alpha'), 'Esc went back one folder, to the one left by ../');
   assert.equal(tui.hasOverlay(), false);
 
-  const escaped = new DirectoryOverlay(tui, root);
+  const unlistable = new DirectoryOverlay(tui, root);
+  rmSync(join(root, 'gone'), { recursive: true });
+  terminal.type('go');
+  await step(KEYS.enter, 'Cannot open gone: ENOENT');
   terminal.press(KEYS.escape);
-  assert.equal(await escaped.result(), null);
+  terminal.press(KEYS.escape);
+  assert.equal(await unlistable.result(), null, 'a folder that failed to open adds no level to go back to');
   assert.equal(tui.hasOverlay(), false);
 });

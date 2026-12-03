@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { toError } from '../../lib/errors.ts';
 import type { JsonObject } from '../../lib/json-types.ts';
+import { reasoningEffortIntent } from '../../lib/model-request-intent.ts';
 import { readBody, parseJsonBody, sendBodyReadError, sendJson } from '../http-utils.ts';
 import { sendServerErrorJson, recordServerError } from '../error-response.ts';
 import { rejectNestedAgentSelfCall } from '../nested-agent-call-guard.ts';
@@ -30,7 +31,7 @@ import { streamSessionBoundary } from './repo-search.ts';
 import type { RouteEndpoint, RouteMatch } from '../route-table.ts';
 import type { RepoAgentApprovalDelivery, RepoAgentSession } from '../repo-agent-sessions.ts';
 import type { RepoSearchAdmissionRecord } from '../repo-search-admissions.ts';
-import { APPROVAL_MODE_ERROR, OPERATION_STREAM_EVENTS, type ApprovalMode } from '@siftkit/contracts';
+import { APPROVAL_MODE_ERROR, OPERATION_STREAM_EVENTS, type ApprovalMode, type ReasoningEffort } from '@siftkit/contracts';
 import type { RepoSearchExecutionRequest, RepoSearchMockCommandResult } from '../../repo-search/types.ts';
 import type { MockPlannerResponseInput } from '../../planner-protocol/mock-response.ts';
 import type { ChatRunRecorder } from '../chat-run-recorder.ts';
@@ -75,6 +76,7 @@ export class RepoAgentStartEndpoint implements RouteEndpoint {
       taskKind: 'repo-agent',
       repositoryAccess: 'exclusive',
       presetId: 'repo-agent',
+      reasoningEffortOverride: null,
       prompt: input.prompt, repoRoot: input.repoRoot,
       approvalMode: input.approval,
       approvalDelivery: input.approval === 'interactive' ? 'progress' : 'boundary',
@@ -107,6 +109,8 @@ export type StartRepoWorkerRunInput = {
   approvalDelivery: RepoAgentApprovalDelivery;
   model?: string | null;
   modelPresetId?: string | null;
+  /** Chat runs pass their session's override; null keeps the model preset's own effort. */
+  reasoningEffortOverride: ReasoningEffort | null;
   maxTurns?: number;
   logFile?: string;
   images?: string[];
@@ -167,7 +171,7 @@ export function startRepoWorkerRun(ctx: ServerContext, input: StartRepoWorkerRun
     approvalMode: input.approvalMode,
     approvalDelivery: input.approvalDelivery,
     locks: new ServerModelLockAdapter(ctx, input.taskKind === 'repo-search' ? 'repo_search' : 'repo_agent', input.modelQueueTimeout,
-      { presetId: input.presetId, model: repoSearchRequest.model, modelPresetId: input.modelPresetId }),
+      { presetId: input.presetId, model: repoSearchRequest.model, modelPresetId: input.modelPresetId, ...reasoningEffortIntent(input.reasoningEffortOverride) }),
     repository: input.repositoryAccess === null ? null
       : { gate: ctx.orchestratorRuns.repositoryGate, repoRoot: admission.repoRoot, access: input.repositoryAccess },
     approvalGates: ctx.approvalGates,

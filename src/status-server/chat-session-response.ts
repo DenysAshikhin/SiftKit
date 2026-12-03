@@ -35,6 +35,7 @@ function toWireChatSession(config: SiftConfig, runtimeRoot: string, session: Cha
     messages,
     model,
     defaultModelPreset: { id: defaultPreset.id, label: defaultPreset.label },
+    reasoningEffort: selected.ReasoningEffort,
     contextWindowTokens: getConfiguredEngineNumCtx(effectiveConfig),
     sessionThroughput: readSessionThroughputRates(runtimeRoot, session, messages),
   });

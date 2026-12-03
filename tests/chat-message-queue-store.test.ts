@@ -135,7 +135,7 @@ function session(id: string): ChatSession {
     id,
     title: id,
     modelPresetId: 'default',
-    modelPresetOverrideId: null,
+    modelPresetOverrideId: null, reasoningEffortOverride: null,
     modelPreset: mockModelPreset({ id: 'default', Model: 'managed.exl3', NumCtx: 8192 }),
     planRepoRoot: 'C:/repo',
     orchestratorRunId: null,

@@ -484,6 +484,7 @@ export function buildChatRunSettings(input: {
     presetId: input.presetId,
     modelPresetId: input.target.modelPreset.id,
     modelPresetOverrideId: input.session.modelPresetOverrideId,
+    reasoningEffortOverride: input.session.reasoningEffortOverride,
     model: input.target.modelPreset.Model ?? null,
     repoRoot: input.repoRoot,
     approval: input.approval,

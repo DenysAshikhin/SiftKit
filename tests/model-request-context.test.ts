@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { getActiveModelPreset } from '../src/config/getters.ts';
 import type { ModelRuntimePreset, SiftConfig } from '../src/config/types.ts';
+import { buildChatModelRequestIntent } from '../src/status-server/chat-model-selection.ts';
 import {
   resolveModelRequestContext,
 } from '../src/status-server/model-request-context.ts';
@@ -277,4 +278,32 @@ test('model preset overrides need a named model preset and must keep the config 
     presetId: null, model: null, modelPresetId: selected.id, modelPresetOverrides: {},
   });
   assert.deepEqual(unchanged.modelPreset, selected);
+});
+
+test('a reasoning effort shapes the execution config only: the model identity that admission compares stays the saved preset', () => {
+  const config = createPresetRoutingConfig();
+  const applied = findModelPreset(config, PRESET_ROUTING_MODEL_A);
+  const saved = JSON.stringify(config);
+  const effort = applied.ReasoningEffort === 'low' ? 'max' : 'low';
+
+  const inherited = resolveModelRequestContext(config, applied, { presetId: 'chat', model: null, reasoningEffort: effort });
+  assert.deepEqual(inherited.modelPreset, applied, 'the identity is unchanged, so an applied preset still counts as applied');
+  assert.equal(getActiveModelPreset(inherited.config).ReasoningEffort, effort);
+  assert.deepEqual({ ...getActiveModelPreset(inherited.config), ReasoningEffort: applied.ReasoningEffort }, applied, 'nothing else differs');
+
+  const named = resolveModelRequestContext(config, applied, { presetId: null, model: null, modelPresetId: PRESET_ROUTING_MODEL_B, reasoningEffort: effort });
+  assert.equal(named.modelPreset.id, PRESET_ROUTING_MODEL_B);
+  assert.equal(named.modelPreset.ReasoningEffort, findModelPreset(config, PRESET_ROUTING_MODEL_B).ReasoningEffort);
+  assert.equal(getActiveModelPreset(named.config).ReasoningEffort, effort);
+
+  assert.equal(getActiveModelPreset(resolveModelRequestContext(config, applied, { presetId: 'chat', model: null }).config).ReasoningEffort,
+    applied.ReasoningEffort, 'without one the preset keeps its own');
+  assert.equal(JSON.stringify(config), saved);
+});
+
+test('a chat session intent carries its reasoning effort override and omits an inherited one', () => {
+  assert.deepEqual(buildChatModelRequestIntent({ presetId: 'chat', modelPresetOverrideId: null, reasoningEffortOverride: 'xhigh' }),
+    { presetId: 'chat', model: null, modelPresetId: null, reasoningEffort: 'xhigh' });
+  assert.deepEqual(buildChatModelRequestIntent({ presetId: 'chat', modelPresetOverrideId: 'big', reasoningEffortOverride: null }),
+    { presetId: 'chat', model: null, modelPresetId: 'big' });
 });

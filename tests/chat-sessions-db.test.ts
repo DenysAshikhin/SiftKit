@@ -63,7 +63,7 @@ function saveCompactionSession(runtimeRoot: string, messages: ChatMessage[]): Ch
   const session: ChatSession = {
     id: 'compaction-session',
     title: 'Compaction session',
-    modelPresetOverrideId: null, modelPresetId: 'default',
+    modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'default',
     modelPreset: mockModelPreset({ id: 'default' }),
     thinkingEnabled: true,
     presetId: 'chat',
@@ -123,7 +123,7 @@ test('chat sessions are persisted in runtime sqlite instead of JSON files', () =
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'DB Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       thinkingEnabled: true,
       presetId: 'chat',
@@ -191,7 +191,7 @@ test('chat sessions round-trip the full model preset snapshot', () => {
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Snapshot Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({
         id: 'preset-a',
         Model: 'snap-model',
@@ -223,7 +223,7 @@ test('saving a session snapshot taken before a run was linked keeps the run link
     const runtimeRoot = path.join(repoRoot, '.siftkit');
     const runId = '0b9e1c52-8f0a-4a4e-9a51-3c1f2d6b7e10';
     const stale: ChatSession = {
-      id: 'session-stale-link', title: 'Before', modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      id: 'session-stale-link', title: 'Before', modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ id: 'preset-a' }), presetId: 'chat', mode: 'chat', planRepoRoot: repoRoot,
       orchestratorRunId: null, createdAtUtc: new Date().toISOString(), updatedAtUtc: new Date().toISOString(), messages: [],
     };
@@ -246,7 +246,7 @@ test('reading a chat session row without a preset snapshot fails loudly', () => 
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Legacy Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       presetId: 'chat',
       mode: 'chat',
@@ -280,7 +280,7 @@ test('a preset snapshot written before a field existed loads with that field def
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Pre-field Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ id: 'preset-a', Model: 'model-a', NumCtx: 4096 }),
       presetId: 'chat',
       mode: 'chat',
@@ -316,7 +316,7 @@ test('a preset snapshot carrying a field this repo removed still fails loudly', 
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Unsupported Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ id: 'preset-a', Model: 'model-a', NumCtx: 4096 }),
       presetId: 'chat',
       mode: 'chat',
@@ -351,7 +351,7 @@ test('chat sessions persist webSearchEnabled', () => {
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Web Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       thinkingEnabled: true,
       webSearchEnabled: true,
@@ -382,7 +382,7 @@ test('chat timeline bubbles persist typed tool payload fields', () => {
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Timeline Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       thinkingEnabled: true,
       presetId: 'repo-search',
@@ -437,7 +437,7 @@ test('chat session persistence keeps typed tool and timing fields', () => {
     const session: ChatSession = {
       id: 'typed-session',
       title: 'Typed Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       thinkingEnabled: true,
       webSearchEnabled: false,
@@ -514,7 +514,7 @@ test('deleteChatSession removes DB rows and reports existence correctly', () => 
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Delete Me',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: null, NumCtx: 1024 }),
       planRepoRoot: 'C:/repo',
       orchestratorRunId: null,
@@ -538,7 +538,7 @@ test('saveChatSession rejects a missing preset id instead of deriving it from mo
       () => saveChatSession(runtimeRoot, {
         id: 'missing-preset',
         title: 'Missing preset',
-        modelPresetOverrideId: null, modelPresetId: 'preset-a',
+        modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
         modelPreset: mockModelPreset({ Model: null, NumCtx: 1024 }),
         planRepoRoot: 'C:/repo',
         orchestratorRunId: null,
@@ -560,7 +560,7 @@ test('chat messages round-trip their image data URIs', () => {
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Image Session',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       thinkingEnabled: true,
       presetId: 'chat',
@@ -672,7 +672,7 @@ test('stopped transcript segments round-trip through the chat database', () => {
     saveChatSession(runtimeRoot, {
       id: sessionId,
       title: 'Stopped transcript',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       presetId: 'chat',
       mode: 'chat',
@@ -758,7 +758,7 @@ function completedToolRow(requestId: string, toolCallId: string, options: { outp
 
 function stoppedTurnSession(id: string, createdAtUtc: string): ChatSession {
   return {
-    id, title: 'Stopped writer', modelPresetId: 'default', modelPresetOverrideId: null,
+    id, title: 'Stopped writer', modelPresetId: 'default', modelPresetOverrideId: null, reasoningEffortOverride: null,
     modelPreset: mockModelPreset({ id: 'default', Model: 'managed.exl3', NumCtx: 8192 }),
     planRepoRoot: 'C:/repo', presetId: 'chat', mode: 'chat', createdAtUtc, updatedAtUtc: createdAtUtc, messages: [],
     orchestratorRunId: null,
@@ -804,7 +804,7 @@ test('a migrated stale marker-67 database accepts stopped tool rows and keeps it
     saveChatSession(runtimeRoot, {
       id: 'stopped-after-migration',
       title: 'Stopped after migration',
-      modelPresetOverrideId: null, modelPresetId: 'preset-a',
+      modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
       modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }),
       presetId: 'chat',
       mode: 'chat',
@@ -863,7 +863,7 @@ test('a tool row with no recorded execution state is refused instead of inferred
   const runtimeRoot = createManagedTempDir('siftkit-tool-state-required-');
   const at = '2026-09-10T12:19:37.005Z';
   saveChatSession(runtimeRoot, {
-    id: 'state-required', title: 'State required', modelPresetOverrideId: null, modelPresetId: 'preset-a',
+    id: 'state-required', title: 'State required', modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a',
     modelPreset: mockModelPreset({ Model: 'model-a', NumCtx: 4096 }), presetId: 'chat', mode: 'chat',
     planRepoRoot: 'C:/repo', createdAtUtc: at, updatedAtUtc: at,
     orchestratorRunId: null,

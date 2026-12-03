@@ -22,8 +22,12 @@ const EventRowsSchema = z.array(z.object({
 }));
 type EventRow = z.infer<typeof EventRowsSchema>[number];
 
-/** Historical v1 bodies: current events minus the field version 2 introduced. */
+/** Historical v1 bodies: current events minus the field version 2 introduced and the run settings schemas 82 and 105 introduced. */
 function toLegacyBody(event: ChatJournalEvent): JsonValue {
+  if (event.kind === 'run_started') {
+    const { modelPresetOverrideId: _model, reasoningEffortOverride: _effort, ...settings } = event.settings;
+    return JsonValueSchema.parse({ ...event, settings });
+  }
   if (event.kind === 'context_spliced') {
     const { coalescedToolCallIds: _added, ...legacy } = event;
     return JsonValueSchema.parse(legacy);
@@ -46,7 +50,7 @@ function journalFixture(): ChatJournalEvent[] {
       provenance: { sourceKind: 'saved_chat', sourceId: 'legacy', importerVersion: 1, sourceDigest: 'digest' } },
     { kind: 'run_started', sessionId: 's1', operationKind: 'repo-agent', runOrder: 1, userMessageId: 'user-1', content: 'question',
       images: [], imageMeta: [], retainedHistoryRevision: 0,
-      settings: { operationKind: 'repo-agent', mode: 'repo-search', presetId: 'repo-agent', modelPresetOverrideId: null, modelPresetId: 'preset-a', model: 'model-a',
+      settings: { operationKind: 'repo-agent', mode: 'repo-search', presetId: 'repo-agent', modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'preset-a', model: 'model-a',
         repoRoot: 'C:/repo', approval: 'interactive', maxTurns: 10, thinkingEnabled: true, webSearchEnabled: false, contextWindowTokens: 4096 } },
     { kind: 'context_initialized', contextRevision: 0, turnBoundary: 1, messages: [{ role: 'user', content: 'question', chatMessageId: 'user-1' }] },
     { kind: 'tool_proposed', call, toolName: 'read', arguments: { path: 'file' }, command: 'read file', activityKind: 'read',
@@ -125,6 +129,10 @@ test('the marker-70 upgrade converts version-1 journal events to version 2 and a
           message: { id: '11111111-1111-4111-8111-111111111111', turn: 1, boundary: 'post_tool_batch', content: 'queued', images: ['data:image/png;base64,AAAA'],
             imageMeta: [{ width: 8, height: 8, originalWidth: 8, originalHeight: 8, mime: 'image/png', byteLength: 1, tokenEstimate: 1, resized: false, caption: null }] },
         });
+      } else if (row.kind === 'run_started') {
+        const legacyBody = JsonObjectSchema.parse(JSON.parse(legacy.body_json));
+        assert.deepEqual(body, { ...legacyBody, settings: { ...JsonObjectSchema.parse(legacyBody.settings), modelPresetOverrideId: null, reasoningEffortOverride: null } },
+          'schemas 82 and 105 add the inherited model choice and reasoning effort');
       } else {
         assert.equal(row.body_json, legacy.body_json);
         assert.equal(row.payload_digest, legacy.payload_digest);

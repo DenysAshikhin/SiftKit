@@ -135,7 +135,7 @@ function createSession(): ChatSession {
   return mockChatSession({
     id: 'session-1',
     title: 'Session',
-    modelPresetOverrideId: null, modelPresetId: 'default',
+    modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'default',
     presetId: 'chat',
     mode: 'chat',
     modelPreset: mockModelPreset({ id: 'default', Model: 'managed-exl3', NumCtx: 8192 }),
@@ -370,7 +370,7 @@ test('buildContextUsage sums stored session token fields instead of provider pro
   const session: ChatSession = {
     id: 'session-usage', presetId: 'chat',
     title: 'Test session', createdAtUtc: '2026-01-01T00:00:00.000Z', updatedAtUtc: '2026-01-01T00:00:00.000Z',
-    modelPresetOverrideId: null, modelPresetId: 'default',
+    modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'default',
     modelPreset: mockModelPreset({ id: 'default', Model: 'managed-exl3', NumCtx: 75000 }),
     planRepoRoot: 'C:/repo',
     orchestratorRunId: null,
@@ -627,7 +627,7 @@ test('buildContextUsage counts replay-visible context, not internal tool telemet
   const session: ChatSession = {
     id: 'session-replay-usage', presetId: 'chat',
     title: 'Test session', createdAtUtc: '2026-01-01T00:00:00.000Z', updatedAtUtc: '2026-01-01T00:00:00.000Z',
-    modelPresetOverrideId: null, modelPresetId: 'historical-preset',
+    modelPresetOverrideId: null, reasoningEffortOverride: null, modelPresetId: 'historical-preset',
     // The stored snapshot's window is historical; usage measures against the model the next run resolves to.
     modelPreset: mockModelPreset({ id: 'historical-preset', Model: 'historical-model', NumCtx: 30_000 }),
     planRepoRoot: 'C:/repo',

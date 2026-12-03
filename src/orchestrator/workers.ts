@@ -23,6 +23,7 @@ export function startOrchestratorChild(ctx: ServerContext, config: SiftConfig, i
     taskKind: 'repo-agent',
     repositoryAccess: null,
     presetId: preset.id,
+    reasoningEffortOverride: null,
     prompt: request.instruction,
     repoRoot: request.repoRoot,
     approvalMode: 'auto',

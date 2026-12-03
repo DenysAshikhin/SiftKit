@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
 import { z } from '../../lib/zod.ts';
 
@@ -9,6 +9,12 @@ export const UnlistablePathErrorSchema = z.object({ code: z.enum(['ENOENT', 'ENO
 /** The directory names directly under `dir`, sorted. */
 export function subdirectories(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+}
+
+/** The folder above `dir`, or null at a root. */
+export function parentFolder(dir: string): string | null {
+  const parent = dirname(dir);
+  return parent === dir ? null : parent;
 }
 
 /** `/cd`'s target, resolved against `cwd` with surrounding quotes stripped; throws unless it is a directory. */

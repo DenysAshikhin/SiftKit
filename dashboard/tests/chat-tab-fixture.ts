@@ -35,7 +35,7 @@ export function msg(overrides: Partial<ChatMessage>): ChatMessage {
 }
 
 export const SESSION_A = {
-  id: 'session-a', title: 'Session A', modelPresetId: 'test-model', modelPresetOverrideId: null,
+  id: 'session-a', title: 'Session A', modelPresetId: 'test-model', modelPresetOverrideId: null, reasoningEffortOverride: null, reasoningEffort: 'xhigh',
   defaultModelPreset: { id: 'test-model', label: 'Test model' }, model: 'test-model', contextWindowTokens: 100, planRepoRoot: 'C:/repo',
   orchestratorRunId: null,
   thinkingEnabled: true, presetId: PRESET.id, mode: 'chat',  createdAtUtc: '2026-04-16T11:00:00.000Z', updatedAtUtc: '2026-04-16T12:00:00.000Z',

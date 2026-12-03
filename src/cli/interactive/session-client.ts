@@ -29,6 +29,7 @@ import {
   type ChatSessionSummary,
   type ChatSessionUpdateRequest,
   type ModelRuntimePreset,
+  type ReasoningEffort,
   type RepoAgentDecision,
   type SkillSummary,
   type StopChatOperationResponse,
@@ -141,10 +142,11 @@ export class SessionClient {
   }
 
   /** The server's create handler ignores the caller's cwd, so the repo root is set by a follow-up update. */
-  async createSession(planRepoRoot: string, mode: InteractiveMode): Promise<ChatSessionResponse> {
+  /** A null `reasoningEffortOverride` thinks at the model preset's own level. */
+  async createSession(planRepoRoot: string, mode: InteractiveMode, reasoningEffortOverride: ReasoningEffort | null): Promise<ChatSessionResponse> {
     const created = await this.request('POST', '/dashboard/chat/sessions', ChatSessionResponseSchema,
       { title: 'New Session', presetId: presetIdForMode(mode) });
-    return await this.updateSession(created.session.id, { planRepoRoot });
+    return await this.updateSession(created.session.id, { planRepoRoot, reasoningEffortOverride });
   }
 
   getSession(id: string): Promise<ChatSessionResponse> {

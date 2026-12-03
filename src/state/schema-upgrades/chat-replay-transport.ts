@@ -3,6 +3,7 @@ import {
   ChatApprovalOutcomeSchema,
   ChatQueuedMessageIdSchema,
   ChatRecoveryStatusSchema,
+  ChatRunEffectiveSettingsSchema,
   ChatRunPresentationEventSchema,
   ChatRunTerminalCauseSchema,
   ChatStreamUsageEventSchema,
@@ -84,12 +85,17 @@ const LegacyQueueDeliveredEventSchema = z.union([
   LegacyQueueDeliveredNestedEventSchema,
 ]);
 
+/** A v1 run start predates the model choice and reasoning effort overrides, which schemas 82 and 105 add. */
+const LegacyRunStartedEventSchema = ChatRunStartedEventSchema.extend({
+  settings: ChatRunEffectiveSettingsSchema.partial({ modelPresetOverrideId: true, reasoningEffortOverride: true }),
+});
+
 /** Complete v1 event validation stays here; runtime readers never use this schema. */
 const LegacyChatJournalEventSchema = z.union([
   z.strictObject({ kind: z.literal('stop_requested'), requestedAtUtc: z.string().datetime() }),
   z.strictObject({ kind: z.literal('presentation'), event: ChatRunPresentationEventSchema }),
   z.strictObject({ kind: z.literal('submission_cancelled'), userMessageId: z.string().min(1), reason: z.literal('client_disconnected_before_dispatch') }),
-  ChatRunStartedEventSchema,
+  LegacyRunStartedEventSchema,
   z.strictObject({ kind: z.literal('engine_bound'), requestId: z.string().min(1), repoAgentSessionId: z.string().min(1).nullable() }),
   z.strictObject({ kind: z.literal('display'), event: ChatTranscriptEventSchema }),
   ChatContextInitSchema.extend({ kind: z.literal('context_initialized') }),

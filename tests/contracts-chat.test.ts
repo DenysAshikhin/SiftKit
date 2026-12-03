@@ -22,7 +22,7 @@ const message = {
 };
 
 const SESSION_FIXTURE = {
-  id: 's1', title: 't', modelPresetId: 'preset-a', modelPresetOverrideId: null,
+  id: 's1', title: 't', modelPresetId: 'preset-a', modelPresetOverrideId: null, reasoningEffortOverride: null, reasoningEffort: 'xhigh',
   defaultModelPreset: { id: 'preset-a', label: 'Preset A' }, model: 'model-a', contextWindowTokens: 4096,
   planRepoRoot: 'C:/repo', orchestratorRunId: null, createdAtUtc: 'x', updatedAtUtc: 'y', messages: [message], sessionThroughput: NO_SESSION_THROUGHPUT,
 };
@@ -122,8 +122,12 @@ test('ChatSessionSchema requires modelPresetId', () => {
   );
 });
 
-test('ChatSessionSchema requires an explicit model choice and a resolved default', () => {
+test('ChatSessionSchema requires an explicit model choice, an explicit reasoning effort override, and a resolved default', () => {
   assert.throws(() => ChatSessionSchema.parse({ ...SESSION_FIXTURE, modelPresetOverrideId: undefined }));
+  assert.throws(() => ChatSessionSchema.parse({ ...SESSION_FIXTURE, reasoningEffortOverride: undefined }));
+  assert.throws(() => ChatSessionSchema.parse({ ...SESSION_FIXTURE, reasoningEffortOverride: 'extreme' }));
+  assert.throws(() => ChatSessionSchema.parse({ ...SESSION_FIXTURE, reasoningEffort: undefined }), 'the effective level is always resolved');
+  assert.equal(ChatSessionSchema.parse({ ...SESSION_FIXTURE, reasoningEffortOverride: 'xhigh' }).reasoningEffortOverride, 'xhigh');
   assert.throws(() => ChatSessionSchema.parse({ ...SESSION_FIXTURE, defaultModelPreset: undefined }));
   assert.equal(ChatSessionSchema.parse(SESSION_FIXTURE).modelPresetOverrideId, null);
 });

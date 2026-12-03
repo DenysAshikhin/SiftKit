@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 
 import { CombinedAutocompleteProvider, type AutocompleteItem } from '@earendil-works/pi-tui';
 import {
-  ApprovalModeSchema, SkillNameSchema, type ApprovalMode, type ChatSession, type ChatSessionSummary, type ChatSessionUpdateRequest, type ModelRuntimePreset,
+  ApprovalModeSchema, ReasoningEffortSchema, SkillNameSchema, type ApprovalMode, type ChatSession, type ChatSessionSummary, type ChatSessionUpdateRequest, type ModelRuntimePreset,
   type SkillSummary,
 } from '@siftkit/contracts';
 
@@ -135,7 +135,9 @@ const DEFAULT_MODEL = 'Default';
 /** The max-turns value that leaves the server's own limit in place. */
 const DEFAULT_MAX_TURNS = 'default';
 const MAX_TURNS_CHOICES = [DEFAULT_MAX_TURNS, '25', '50', '100', '200', '500'];
-const SettingIdSchema = z.enum(['approval', 'thinking', 'webSearch', 'model', 'maxTurns']);
+/** The thinking-level value that leaves the model preset's own reasoning effort in place. */
+const PRESET_EFFORT = 'preset';
+const SettingIdSchema = z.enum(['approval', 'thinking', 'reasoningEffort', 'webSearch', 'model', 'maxTurns']);
 const OnOffSchema = z.enum(['on', 'off']);
 const MaxTurnsSchema = z.coerce.number().int().positive();
 const DashboardHostSchema = z.union([z.hostname(), z.ipv6()]);
@@ -171,6 +173,8 @@ export function settingsItems(state: SettingsState, presets: readonly Pick<Model
   return [
     { id: 'approval', label: 'Approval', currentValue: approval, choices: plainChoices(ApprovalModeSchema.options) },
     { id: 'thinking', label: 'Thinking', currentValue: onOff(session.thinkingEnabled !== false), choices: plainChoices(OnOffSchema.options) },
+    { id: 'reasoningEffort', label: 'Thinking level', currentValue: session.reasoningEffortOverride ?? PRESET_EFFORT,
+      choices: plainChoices([PRESET_EFFORT, ...ReasoningEffortSchema.options]) },
     { id: 'webSearch', label: 'Web search', currentValue: onOff(session.webSearchEnabled === true), choices: plainChoices(OnOffSchema.options) },
     { id: 'model', label: 'Model preset', currentValue: modelValue(session), choices: modelItems(presets) },
     { id: 'maxTurns', label: 'Max turns', currentValue: String(maxTurns ?? DEFAULT_MAX_TURNS), choices: plainChoices(MAX_TURNS_CHOICES) },
@@ -182,6 +186,8 @@ export function parseSettingChange(id: string, value: string): SettingChange {
   switch (SettingIdSchema.parse(id)) {
     case 'approval': return { kind: 'approval', approval: ApprovalModeSchema.parse(value) };
     case 'thinking': return { kind: 'session', update: { thinkingEnabled: OnOffSchema.parse(value) === OnOffSchema.enum.on } };
+    case 'reasoningEffort':
+      return { kind: 'session', update: { reasoningEffortOverride: value === PRESET_EFFORT ? null : ReasoningEffortSchema.parse(value) } };
     case 'webSearch': return { kind: 'session', update: { webSearchEnabled: OnOffSchema.parse(value) === OnOffSchema.enum.on } };
     case 'model': return { kind: 'session', update: { modelPresetOverrideId: value === DEFAULT_MODEL ? null : value } };
     case 'maxTurns': return { kind: 'maxTurns', maxTurns: value === DEFAULT_MAX_TURNS ? undefined : MaxTurnsSchema.parse(value) };

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ModelPresetReferenceSchema, ModelRuntimePresetSchema } from './config.ts';
+import { ModelPresetReferenceSchema, ModelRuntimePresetSchema, ReasoningEffortSchema } from './config.ts';
 import { ImageDataUrlSchema, ImageMetadataSchema, sumImageTokens } from './image.ts';
 import { InferenceThroughputSchema, ThroughputRatesSchema } from './inference-throughput.ts';
 import { SkillNameSchema } from './skills.ts';
@@ -341,6 +341,10 @@ export type ChatSessionMode = z.infer<typeof ChatSessionModeSchema>;
 export const ChatSessionSchema = z.object({
   id: z.string(), title: z.string(), modelPresetId: z.string().trim().min(1),
   modelPresetOverrideId: ModelPresetReferenceSchema,
+  /** Replaces the model preset's reasoning effort for this session; null keeps the preset's. */
+  reasoningEffortOverride: ReasoningEffortSchema.nullable(),
+  /** The level the session's requests think at: its override, else its model preset's own. Config-resolved. */
+  reasoningEffort: ReasoningEffortSchema,
   defaultModelPreset: ModelRuntimePresetSchema.pick({ id: true, label: true }),
   modelPreset: ModelRuntimePresetSchema.optional(),
   model: z.string().nullable(), contextWindowTokens: z.number(),
@@ -355,7 +359,7 @@ export const ChatSessionSchema = z.object({
 export type ChatSession = z.infer<typeof ChatSessionSchema>;
 
 export const ChatSessionUpdateRequestSchema = ChatSessionSchema.pick({
-  title: true, thinkingEnabled: true, webSearchEnabled: true, presetId: true, planRepoRoot: true, modelPresetOverrideId: true,
+  title: true, thinkingEnabled: true, webSearchEnabled: true, presetId: true, planRepoRoot: true, modelPresetOverrideId: true, reasoningEffortOverride: true,
 }).extend({
   title: z.string().trim().min(1), presetId: z.string().trim().min(1), planRepoRoot: z.string().trim().min(1),
 }).partial().strict();
@@ -367,7 +371,10 @@ export type ChatSessionUpdateRequest = z.infer<typeof ChatSessionUpdateRequestSc
  * they are rendered; a summary therefore never needs the config.
  */
 export const ChatSessionSummarySchema = ChatSessionSchema
-  .omit({ messages: true, promptContext: true, sessionThroughput: true, modelPreset: true, model: true, contextWindowTokens: true, defaultModelPreset: true })
+  .omit({
+    messages: true, promptContext: true, sessionThroughput: true, modelPreset: true, model: true, contextWindowTokens: true, defaultModelPreset: true,
+    reasoningEffort: true,
+  })
   .extend({ lastToolCallExitCode: z.number().int().nullable() });
 export type ChatSessionSummary = z.infer<typeof ChatSessionSummarySchema>;
 

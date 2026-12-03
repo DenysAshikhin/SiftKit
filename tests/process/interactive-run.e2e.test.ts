@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { CLI_REASONING_EFFORT } from '../../src/cli/interactive/app.ts';
 import { runInteractive } from '../../src/cli/interactive/run-interactive.ts';
 import type { ServerLaunchSpec } from '../../src/cli/interactive/server-launcher.ts';
 import { SessionClient } from '../../src/cli/interactive/session-client.ts';
@@ -142,7 +143,7 @@ test('-c resumes the newest session of the cwd, or starts one with a notice', { 
     { repoRoot: join(server.cwd, 'elsewhere'), title: 'Newest elsewhere' },
   ];
   for (const { repoRoot, title } of seeds) {
-    const created = await server.client.createSession(repoRoot, 'agent');
+    const created = await server.client.createSession(repoRoot, 'agent', CLI_REASONING_EFFORT);
     await delay(20);
     await server.client.updateSession(created.session.id, { title });
   }

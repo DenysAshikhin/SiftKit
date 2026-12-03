@@ -207,6 +207,7 @@ export class StatusPresetRunner {
       title: preset.label,
       modelPresetId: modelPreset.id,
       modelPresetOverrideId: null,
+      reasoningEffortOverride: null,
       modelPreset,
       thinkingEnabled,
       presetId: preset.id,

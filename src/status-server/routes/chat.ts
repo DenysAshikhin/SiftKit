@@ -501,6 +501,9 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
     if (updateRequest.webSearchEnabled !== undefined) {
       updated.webSearchEnabled = updateRequest.webSearchEnabled;
     }
+    if (updateRequest.reasoningEffortOverride !== undefined) {
+      updated.reasoningEffortOverride = updateRequest.reasoningEffortOverride;
+    }
     const currentConfig = readConfig(ctx.configPath);
     if (updateRequest.modelPresetOverrideId !== undefined) {
       if (ctx.chatSessionOperations.getActive(sessionId) !== undefined) {
