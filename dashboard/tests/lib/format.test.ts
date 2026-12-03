@@ -1,7 +1,8 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 
-import { getLastTurnTelemetry, plural } from '../../src/lib/format.ts';
+import { getLastTurnTelemetry } from '../../../src/lib/chat-telemetry.ts';
+import { plural } from '../../src/lib/format.ts';
 import type { ChatMessage, ChatSession } from '../../src/types.ts';
 
 const BASE_MESSAGE: ChatMessage = {

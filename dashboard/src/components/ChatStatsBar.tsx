@@ -2,7 +2,7 @@ import React from 'react';
 
 import { formatLiveContextTokens, type LiveContextUsage } from '../lib/contextBar.ts';
 import { formatNumber } from '../lib/format.ts';
-import type { LastTurnTelemetry } from '../lib/format.ts';
+import { formatPercent, formatTokenRate, type LastTurnTelemetry } from '../../../src/lib/chat-telemetry.ts';
 
 export type ChatSessionStats = {
   cacheHitRate: number | null;
@@ -17,24 +17,20 @@ export type ChatSessionStats = {
 
 const PLACEHOLDER = '—';
 
-function roundToTenth(value: number): number {
-  return Math.round(value * 10) / 10;
-}
-
 function formatRate(value: number | null): string {
-  return value === null ? PLACEHOLDER : `${formatNumber(roundToTenth(value))} t/s`;
+  return value === null ? PLACEHOLDER : formatTokenRate(value);
 }
 
 function formatMs(value: number | null): string {
   return value === null ? PLACEHOLDER : `${formatNumber(Math.round(value))} ms`;
 }
 
-function formatPercent(value: number | null): string {
-  return value === null ? PLACEHOLDER : `${Math.round(value * 100)}%`;
+function formatRatio(value: number | null): string {
+  return value === null ? PLACEHOLDER : formatPercent(value);
 }
 
 function formatSessionRate(value: number | null): string {
-  return value === null ? 'not measured yet' : `${formatNumber(roundToTenth(value))} t/s`;
+  return value === null ? 'not measured yet' : formatTokenRate(value);
 }
 
 function StatChip({ icon, value, tip }: { icon: string; value: string; tip: string }) {
@@ -71,12 +67,12 @@ export function ChatStatsBar({ lastTurn, sessionStats, liveContextUsage, streami
       />
       <StatChip
         icon="⛁"
-        value={formatPercent(sessionStats.cacheHitRate)}
+        value={formatRatio(sessionStats.cacheHitRate)}
         tip={`Share of prompt tokens served from the prompt cache across this session (${formatNumber(sessionStats.promptCacheTokens)} cached of ${formatNumber(sessionStats.promptCacheTokens + sessionStats.promptEvalTokens)}).`}
       />
       <StatChip
         icon="✦"
-        value={formatPercent(sessionStats.acceptanceRate)}
+        value={formatRatio(sessionStats.acceptanceRate)}
         tip="Speculative-decoding acceptance rate across this session. Higher means the draft model is guessing well."
       />
       <StatChip

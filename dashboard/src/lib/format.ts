@@ -1,21 +1,14 @@
 import { syncDerivedSettingsFields } from '../settings-runtime.ts';
-import telemetryMetrics from '../../../src/lib/telemetry-metrics.ts';
 import type { JsonValue, JsonObject, OptionalJsonValue } from '../../../src/lib/json-types.ts';
 import { sumContextImageTokens } from '@siftkit/contracts';
 import type {
   ChatMessage,
-  ChatSession,
   DashboardConfig,
   RunDetailResponse,
   RunGroupFilter,
   RunRecord,
 } from '../types.ts';
 import type { ChatTurn } from './chatTurns.ts';
-
-const {
-  getAcceptanceRate,
-  getPromptCacheHitRate,
-} = telemetryMetrics;
 
 export type RunGroupKey = Exclude<RunGroupFilter, ''>;
 
@@ -182,102 +175,6 @@ export function getTurnTokenDisplay(turn: ChatTurn, displays: ReadonlyMap<string
   return sumLiveTokenDisplays(turn.messages.map((message) => turn.isLive
     ? requireLiveTokenDisplay(displays, message.id)
     : getLiveMessageTokenDisplay(message)));
-}
-
-export function getSessionTelemetryStats(session: ChatSession | null): {
-  promptCacheTokens: number;
-  promptEvalTokens: number;
-  cacheHitRate: number | null;
-  speculativeAcceptedTokens: number;
-  speculativeGeneratedTokens: number;
-  acceptanceRate: number | null;
-  promptTokensPerSecond: number | null;
-  generationTokensPerSecond: number | null;
-} {
-  if (!session || !Array.isArray(session.messages)) {
-    return {
-      promptCacheTokens: 0,
-      promptEvalTokens: 0,
-      cacheHitRate: null,
-      speculativeAcceptedTokens: 0,
-      speculativeGeneratedTokens: 0,
-      acceptanceRate: null,
-      promptTokensPerSecond: null,
-      generationTokensPerSecond: null,
-    };
-  }
-  const promptCacheTokens = session.messages.reduce((sum, message) => (
-    Number.isFinite(message.promptCacheTokens) && Number(message.promptCacheTokens) >= 0
-      ? sum + Number(message.promptCacheTokens)
-      : sum
-  ), 0);
-  const promptEvalTokens = session.messages.reduce((sum, message) => (
-    Number.isFinite(message.promptEvalTokens) && Number(message.promptEvalTokens) >= 0
-      ? sum + Number(message.promptEvalTokens)
-      : sum
-  ), 0);
-  const speculativeAcceptedTokens = session.messages.reduce((sum, message) => (
-    Number.isFinite(message.speculativeAcceptedTokens) && Number(message.speculativeAcceptedTokens) >= 0
-      ? sum + Number(message.speculativeAcceptedTokens)
-      : sum
-  ), 0);
-  const speculativeGeneratedTokens = session.messages.reduce((sum, message) => (
-    Number.isFinite(message.speculativeGeneratedTokens) && Number(message.speculativeGeneratedTokens) >= 0
-      ? sum + Number(message.speculativeGeneratedTokens)
-      : sum
-  ), 0);
-  return {
-    promptCacheTokens,
-    promptEvalTokens,
-    cacheHitRate: getPromptCacheHitRate(promptCacheTokens, promptEvalTokens),
-    speculativeAcceptedTokens,
-    speculativeGeneratedTokens,
-    acceptanceRate: getAcceptanceRate(speculativeAcceptedTokens, speculativeGeneratedTokens),
-    promptTokensPerSecond: session.sessionThroughput.promptTokensPerSecond,
-    generationTokensPerSecond: session.sessionThroughput.generationTokensPerSecond,
-  };
-}
-
-export type LastTurnTelemetry = {
-  promptTokensPerSecond: number | null;
-  generationTokensPerSecond: number | null;
-  ttftMs: number | null;
-};
-
-function readPositiveTokenRate(value: OptionalJsonValue): number | null {
-  const numberValue = Number(value);
-  return Number.isFinite(numberValue) && numberValue > 0 ? numberValue : null;
-}
-
-/**
- * The HUD reports the newest completed turn, not the running average, so a slow prompt
- * shows up the moment it happens. Rates only ride the terminal `done` payload, so this
- * never sees an in-flight turn.
- */
-export function getLastTurnTelemetry(session: ChatSession | null): LastTurnTelemetry {
-  const empty: LastTurnTelemetry = {
-    promptTokensPerSecond: null,
-    generationTokensPerSecond: null,
-    ttftMs: null,
-  };
-  if (!session || !Array.isArray(session.messages)) {
-    return empty;
-  }
-  for (let index = session.messages.length - 1; index >= 0; index -= 1) {
-    const message = session.messages[index];
-    if (!message || message.role !== 'assistant') {
-      continue;
-    }
-    const promptTokensPerSecond = readPositiveTokenRate(message.promptTokensPerSecond);
-    const generationTokensPerSecond = readPositiveTokenRate(message.generationTokensPerSecond);
-    const ttftMs = readPositiveTokenRate(message.promptEvalDurationMs);
-    if (promptTokensPerSecond === null && generationTokensPerSecond === null && ttftMs === null) {
-      continue;
-    }
-    return { promptTokensPerSecond, generationTokensPerSecond, ttftMs };
-  }
-  // No measured turn (an orchestrator run's session never has one): show the session's own rates.
-  return { ...session.sessionThroughput, ttftMs: null };
 }
 
 export function classifyRunGroup(kind: string): RunGroupKey {

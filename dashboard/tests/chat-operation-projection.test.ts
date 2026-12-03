@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { CHAT_PROJECTION_PROTOCOL_VERSION, ChatTextRowMetadataSchema, ChatTranscriptMessageSchema, ChatSessionResponseSchema, ChatRecoveryReportSchema, DurableChatQuestionSchema, type ChatProjectionRecord, type ChatProjectionFrame } from '@siftkit/contracts';
+import { CHAT_PROJECTION_PROTOCOL_VERSION, ChatOperationProjection, ChatTextRowMetadataSchema, ChatTranscriptMessageSchema, ChatSessionResponseSchema, ChatRecoveryReportSchema, DurableChatQuestionSchema, type ChatProjectionRecord, type ChatProjectionFrame, type ChatStreamEvent } from '@siftkit/contracts';
 import { createChatSnapshotRecords, createChatUpdateRecords, encodeChatProjectionRecords } from '../../src/status-server/chat-projection-encoder.ts';
-import { ChatOperationProjection } from '../src/lib/chat-operation-projection.ts';
 import { ChatSessionRuntimeStore } from '../src/lib/chat-session-runtime-store.ts';
 import { toRuntimeTransitions } from '../src/lib/chat-stream-transitions.ts';
-import type { ChatStreamEvent } from '../src/lib/chat-stream-parser.ts';
 import { CHAT_SESSION_RESPONSE } from './fixtures.ts';
 import {
   chatProjectionCapture, chatQueueState, chatSnapshotFrames, errorRecord, fragmentedFrames, nextTransferId, singleRecordFrames, terminalRecord,

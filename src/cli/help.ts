@@ -6,6 +6,7 @@ export function showHelp(stdout: NodeJS.WritableStream): void {
     'SiftKit CLI',
     '',
     'Usage:',
+    '  siftkit            Interactive session (TTY); -c resumes the last session here',
     '  siftkit "question"',
     '  siftkit summary --question "..." [--text "..."] [--file path]',
     `  ${REPO_SEARCH_SYNOPSIS}`,

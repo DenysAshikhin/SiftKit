@@ -69,8 +69,7 @@ import {
   type ModelLifecycleAction,
   type ModelLifecycleResponse,
 } from '@siftkit/contracts';
-import { ChatStreamReader } from './lib/chat-stream-parser.ts';
-import type { ChatStreamEvent } from './lib/chat-stream-parser.ts';
+import { ChatStreamReader, type ChatStreamEvent } from '@siftkit/contracts';
 import { type JsonValue, type JsonSerializable } from '../../src/lib/json-types.ts';
 
 export async function parseJsonResponse<S extends z.ZodTypeAny>(response: Response, schema: S): Promise<z.infer<S>> {

@@ -5,6 +5,7 @@ import {
 } from './args.ts';
 import { CLI_COMMAND_CATALOG } from './command-catalog.ts';
 import { showHelp } from './help.ts';
+import { resolveInteractiveInvocation } from './interactive/invocation.ts';
 import { detectRepoAgentHelpInvocation, showRepoAgentHelp } from './repo-agent-help.ts';
 import { parseRepoAgentInvocation } from './repo-agent-args.ts';
 import { runCaptureInternalCli } from './run-capture.ts';
@@ -39,6 +40,15 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   if (repoAgentHelp !== null) {
     showRepoAgentHelp({ stdout, invocation: repoAgentHelp });
     return 0;
+  }
+
+  if (options.stdin) {
+    const interactive = resolveInteractiveInvocation(options.argv, options.stdin.isTTY === true, stdout.isTTY === true);
+    if (interactive !== null) {
+      // Loaded lazily: the TUI stack must not slow down one-shot commands.
+      const { runInteractiveCli } = await import('./interactive/run-interactive.ts');
+      return await runInteractiveCli(interactive, options.stdin, stdout, stderr);
+    }
   }
 
   if (options.argv.length === 0 || ['help', '--help', '--h', '-h', '-help'].includes(options.argv[0])) {

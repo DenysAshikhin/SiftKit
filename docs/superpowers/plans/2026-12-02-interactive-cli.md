@@ -12,7 +12,7 @@
 
 The SSE reader and the projection decoder move from the dashboard into `@siftkit/contracts`, so the dashboard and the CLI share them. `start-dev` gains IPC shutdown, parent-disconnect, and SIGHUP triggers.
 
-**Tech Stack:** TypeScript on Node 26, `@mariozechner/pi-tui@0.73.1` (pinned exactly), zod 4, node:test, vitest (dashboard).
+**Tech Stack:** TypeScript on Node 26, `@earendil-works/pi-tui@1.7.0` (pinned exactly; successor of the deprecated `@mariozechner/pi-tui`), zod 4, node:test, vitest (dashboard).
 
 **Spec:** [docs/superpowers/specs/2026-12-02-interactive-cli-design.md](../specs/2026-12-02-interactive-cli-design.md)
 
@@ -31,7 +31,8 @@ The SSE reader and the projection decoder move from the dashboard into `@siftkit
 | `src/cli/interactive/transcript-view.ts` | pi-tui `Component` rendering persisted messages + live snapshot |
 | `src/cli/interactive/footer-view.ts` | pi-tui `Component` for the footer line |
 | `src/cli/interactive/overlays.ts` | approval / question / picker / settings overlays |
-| `src/cli/interactive/slash-commands.ts` | command table, parsing, autocomplete items |
+| `src/cli/interactive/prompt-overlays.ts` | `PromptOverlays`: approval/question overlay state and answer posting |
+| `src/cli/interactive/slash-commands.ts` | command table, parsing, autocomplete items, pure item builders (`resumeItems`, `samePath`) |
 | `src/cli/interactive/app.ts` | `InteractiveApp`: TUI layout, editor, keys, run lifecycle, command execution |
 | `src/cli/interactive/run-interactive.ts` | `runInteractive` (testable core) and `runInteractiveCli` (process wiring) |
 | `src/cli/dispatch.ts` | routes no-arg / `-c` TTY invocations to `runInteractiveCli` |
@@ -206,7 +207,7 @@ export type SendRequest = { mode: InteractiveMode; content: string; skill?: Skil
 export class SessionClient {
   constructor(baseUrl: string);
   listSessions(): Promise<ChatSessionSummary[]>;
-  createSession(planRepoRoot: string): Promise<ChatSessionResponse>;   // POST then PUT { planRepoRoot }
+  createSession(planRepoRoot: string, mode: InteractiveMode): Promise<ChatSessionResponse>;   // POST then PUT { planRepoRoot }
   getSession(id: string): Promise<ChatSessionResponse>;
   updateSession(id: string, update: ChatSessionUpdateRequest): Promise<ChatSessionResponse>;
   deleteSession(id: string): Promise<void>;
@@ -222,6 +223,15 @@ export class SessionClient {
 }
 ```
 
+- Mode is persisted as the session's `presetId` (the server derives session mode from `presetId` and rejects direct mode updates, `src/status-server/routes/chat.ts:485`). Builtin preset ids (`src/preset-catalog.ts:14`) map 1:1:
+
+  ```ts
+  export function presetIdForMode(mode: InteractiveMode): 'repo-agent' | 'chat' | 'plan' | 'repo-search';
+  export function modeForSession(session: Pick<ChatSession, 'presetId' | 'mode'>): InteractiveMode;
+  ```
+
+  `modeForSession` maps a builtin `presetId` back; for a custom preset id it falls back to `session.mode` (`plan`/`repo-search`/`chat` → `plan`/`search`/`chat`), and to `chat` when `mode` is absent.
+- `createSession(planRepoRoot, mode)` posts `{ title, presetId: presetIdForMode(mode) }`, then PUTs `{ planRepoRoot }`. The server's create handler ignores the client's cwd (`src/status-server/new-chat-session.ts:20`).
 - `baseUrl` is the status-server origin (`new URL(getStatusBackendUrl()).origin`).
 - JSON calls go through `httpClient.requestJson` (`src/lib/http-client.ts:228`). Streams go through `httpClient.fetch` (`:209`), and the body is read with contracts `ChatStreamReader` + `ChatOperationProjection`. `queue` events are ignored.
 - `send` mints `submissionId`/`operationId` with `randomUUID()`. Only `repo-agent/stream` carries `approval`. `repoRoot` is sent for agent/plan/search and omitted for chat. The current `operationId` is readable via `get activeOperationId(): string | null`.
@@ -229,7 +239,7 @@ export class SessionClient {
 - `InteractiveServerStatus` is a zod schema in this file, picking only the fields `/status` shows. There is no `any` and no casts.
 
 **Failing test:** `tests/interactive-session-client.test.ts` uses `startHarness('siftkit-interactive-client-', t, { engineService })` (`tests/helpers/streamed-op-harness.ts:58`) with a `ScriptedEngineService` (`tests/helpers/scripted-engine-service.ts:29`) whose `children` hold `repoAgentFinishResponses('agent done')` (`tests/helpers/repo-agent-mock-responses.ts`). One cohesive test:
-- `createSession(tmpRepo)` → `planRepoRoot === tmpRepo`; `listSessions()` contains it.
+- `createSession(tmpRepo, 'agent')` → `planRepoRoot === tmpRepo`, `presetId === 'repo-agent'`; `listSessions()` contains it. `modeForSession` returns `agent` for it, and `search` for `{ presetId: 'custom-x', mode: 'repo-search' }`.
 - `send({ mode:'agent', approval:'off', content:'do it', repoRoot: tmpRepo })` → the last `view` delivery has an `assistant_answer` with content `agent done`, followed by a `terminal` delivery.
 - `getSession` → the persisted messages include the answer.
 - `updateSession(id, { title: 'Renamed' })` → title updated.
@@ -253,7 +263,7 @@ Run `node --test tests/interactive-session-client.test.ts`.
 
 **Files:**
 - Create: `src/cli/interactive/transcript-view.ts`, `src/cli/interactive/footer-view.ts`
-- Modify: `package.json` (add `"@mariozechner/pi-tui": "0.73.1"` to dependencies, exact pin; run `npm install`)
+- Modify: `package.json` (add `"@earendil-works/pi-tui": "1.7.0"` to dependencies, exact pin; run `npm install`)
 - Test: `tests/interactive-views.test.ts`
 
 **Decisions:**
@@ -303,7 +313,7 @@ Run `node --test tests/interactive-views.test.ts`.
 
 **Acceptance:**
 - [ ] The tests pass.
-- [ ] `package.json` pins `0.73.1` exactly.
+- [ ] `package.json` pins `@earendil-works/pi-tui` `1.7.0` exactly.
 - [ ] `npm run typecheck` passes.
 - [ ] `npm run lint` passes.
 
@@ -332,7 +342,7 @@ export class InteractiveApp {
 ```
 
 - Layout children in order: header `Text` (`SiftKit · <title> · <cwd>`), `TranscriptView`, `Loader` (added only while a run is active), `Editor`, `FooterView`. The editor is focused.
-- The initial mode is `agent` and the initial approval is `auto`. `maxTurns` is held in app state, unset by default.
+- The initial mode is `modeForSession(session)` and the initial approval is `auto`. `maxTurns` is held in app state, unset by default.
 - On submit:
   - Empty text is ignored.
   - Text starting with `/` goes to the command handler (Task 9 fills the table; this task supports `/quit` only, plus `Unknown command /x. Type /help.`).
@@ -430,8 +440,8 @@ export function parseSlashCommand(text: string): ParsedSlashCommand;
 
   | Command | Behaviour |
   |---|---|
-  | `/agent` `/chat` `/plan` `/search` | set the mode; update the footer; notice `Mode: <mode>` |
-  | `/new` | `client.createSession(cwd)`; transcript `clear()`; header title updated |
+  | `/agent` `/chat` `/plan` `/search` | `updateSession({ presetId: presetIdForMode(mode) })`, then set the mode; update the footer; notice `Mode: <mode>` |
+  | `/new` | `client.createSession(cwd, currentMode)`; transcript `clear()`; header title updated |
   | `/resume` | `PickerOverlay` of `listSessions()` filtered by `planRepoRoot === cwd`, sorted by `updatedAtUtc` descending, labelled `<title> · <updatedAtUtc local>`. `/resume all` skips the filter. Picking one: `getSession` → `setHistory`, then `client.attach` once (an idle 404 is ignored, a live one streams). Esc cancels. |
   | `/rename <title>` | `updateSession`; an empty title shows `Usage: /rename <title>` |
   | `/delete` | confirm picker `Delete "<title>"?` Yes/No; Yes → `deleteSession`, then `/new` behaviour |
@@ -473,8 +483,8 @@ Run `node --test tests/interactive-slash-commands.test.ts tests/interactive-app.
 
 | Command | Behaviour |
 |---|---|
-| `/settings` | `SettingsOverlay` wrapping pi-tui `SettingsList`, with items:<br>• approval (`interactive`/`auto`/`off`) → `setApprovalMode` + app state<br>• thinking (on/off) → `updateSession({thinkingEnabled})`<br>• web search (on/off) → `updateSession({webSearchEnabled})`<br>• model preset → `PickerOverlay` of `listModelPresets()` plus "Default" → `updateSession({modelPresetOverrideId})`<br>• max turns (`default`, 25, 50, 100, 200, 500) → app state only<br>Each change applies immediately; a failure shows an error notice and reverts the item. |
-| `/approval <mode>` | validates with `ApprovalModeSchema`; otherwise `Usage: /approval interactive\|auto\|off` |
+| `/settings` | `SettingsOverlay` wrapping pi-tui `SettingsList`, with items:<br>• approval (`interactive`/`auto`/`off`) → app state (sent with every agent request); also `setApprovalMode` only while an agent run is active (the endpoint requires an active run, `src/status-server/routes/chat-repo-agent.ts:381`)<br>• thinking (on/off) → `updateSession({thinkingEnabled})`<br>• web search (on/off) → `updateSession({webSearchEnabled})`<br>• model preset → `PickerOverlay` of `listModelPresets()` plus "Default" → `updateSession({modelPresetOverrideId})`<br>• max turns (`default`, 25, 50, 100, 200, 500) → app state only<br>Each change applies immediately; a failure shows an error notice and reverts the item. |
+| `/approval <mode>` | validates with `ApprovalModeSchema`, then same effect as the settings item; otherwise `Usage: /approval interactive\|auto\|off` |
 | `/model` | the same picker as the settings item |
 | `/skill <name> <prompt>` | `SkillNameSchema` validates the name; sends `prompt` in the current mode with `skill` set; a missing prompt shows `Usage: /skill <name> <prompt>` |
 | `/status` | notice with server ownership, log path (owned), and `readStatus()` fields |
@@ -523,7 +533,7 @@ export async function runInteractiveCli(invocation: { continueSession: boolean }
 
 - `runInteractive`:
   1. `ServerConnection.open`; `null` → return 1.
-  2. Choose the session: `continueSession` → newest `planRepoRoot === cwd` from `listSessions`. If there is none, `createSession` plus the notice `No previous session here; started a new one.`
+  2. Choose the session: `continueSession` → newest `planRepoRoot === cwd` from `listSessions`. If there is none, `createSession(cwd, 'agent')` plus the notice `No previous session here; started a new one.`
   3. Build the `InteractiveApp`. Wire `connection.on('exit')` → `app.serverExited`.
   4. `await app.run()`, then `connection.stop()` in `finally`, and return 0.
   5. Launch errors → write the message to stderr and return 1.

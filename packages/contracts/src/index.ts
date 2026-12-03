@@ -10,6 +10,8 @@ export * from './status-update.ts';
 export * from './chat-transcript-reducer.ts';
 export * from './chat-recovery.ts';
 export * from './chat-projection.ts';
+export * from './chat-stream-reader.ts';
+export * from './chat-operation-projection.ts';
 export * from './benchmark.ts';
 export * from './bench.ts';
 export * from './system.ts';

@@ -15,7 +15,7 @@ export type CliRunOptions = {
   argv: string[];
   stdinText?: string | Buffer;
   stdin?: NodeJS.ReadableStream & { isTTY?: boolean };
-  stdout?: NodeJS.WritableStream;
+  stdout?: NodeJS.WritableStream & { isTTY?: boolean };
   stderr?: NodeJS.WritableStream;
   timing?: {
     processStartedAtMs?: number | null;

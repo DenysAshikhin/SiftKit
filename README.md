@@ -21,6 +21,10 @@ SiftKit intercepts those flows and routes them through a local model first. The 
 
 `siftkit` works from PowerShell, cmd, and Git Bash. `npm run refresh-global` builds the dashboard, links this checkout as the global package, and smoke-checks that Git Bash's sh shim runs (`src/cli/main.ts` carries `#!/usr/bin/env node`) and that embedded double quotes survive shell argument passing. Quote prompts per your shell — `'task "quoted"'` in PowerShell or Git Bash, `"task \"quoted\""` in cmd.
 
+## Interactive session
+
+Run `siftkit` with no arguments in a terminal to open an interactive session on the current directory; `siftkit -c` (`--continue`) resumes the newest session for it. If the status server is down, SiftKit offers to start it (`scripts/start-dev.ts --stable`) and stops it again on exit — `/quit`, Ctrl-D, double Ctrl-C, or closing the window. Type `/help` for the slash commands. Piped or redirected invocations keep the one-shot CLI.
+
 ## What SiftKit does
 
 ### `siftkit summary` — compress command output

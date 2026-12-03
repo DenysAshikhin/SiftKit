@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { getDefaultWebPresetId, getPresetById, getPresetFamily, getSurfacePresets } from '../dashboard-presets.ts';
-import { getLastTurnTelemetry, getSessionTelemetryStats, readSearchParams } from '../lib/format.ts';
+import { getLastTurnTelemetry, getSessionTelemetryStats } from '../../../src/lib/chat-telemetry.ts';
+import { readSearchParams } from '../lib/format.ts';
 import { getErrorMessage } from '../../../src/lib/errors.ts';
 import { useChatSessions } from './useChatSessions.ts';
 import type { PendingImage } from '../lib/downscale-image.ts';

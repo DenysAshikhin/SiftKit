@@ -40,7 +40,7 @@ import { OrchestratorRunPanel } from '../components/OrchestratorRunPanel.tsx';
 import { StatusUpdates } from '../components/StatusUpdates.tsx';
 import { useOrchestratorRun } from '../hooks/useOrchestratorRun.ts';
 import { PlanMaxTurnsOverrideSchema, resolveRepoRoot } from '../lib/chat-composer-inputs.ts';
-import type { LastTurnTelemetry } from '../lib/format.ts';
+import type { LastTurnTelemetry } from '../../../src/lib/chat-telemetry.ts';
 import { downscaleDataUrl, type PendingImage } from '../lib/downscale-image.ts';
 import { extractClipboardImageFiles } from '../lib/clipboard-images.ts';
 import { useChatScroll } from '../hooks/useChatScroll.ts';

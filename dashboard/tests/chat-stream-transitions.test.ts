@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { ownedStreamTransitions, toRuntimeTransitions } from '../src/lib/chat-stream-transitions.ts';
 import { ChatSessionRuntimeStore } from '../src/lib/chat-session-runtime-store.ts';
 import { ChatSessionBusyError, ChatStreamHttpError } from '../src/api.ts';
-import type { ChatStreamEvent } from '../src/lib/chat-stream-parser.ts';
+import type { ChatStreamEvent } from '@siftkit/contracts';
 import type { ChatSessionRuntimeTransition } from '../src/lib/chat-session-runtime-store.ts';
 import type { ChatSessionOperationKind } from '../src/types.ts';
 import { buildLiveTokenDisplays } from '../src/lib/chat-live-token-display.ts';

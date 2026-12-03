@@ -17,9 +17,8 @@ import { HoldingCaptureEngineService } from './helpers/holding-capture-engine-se
 import { buildUsageFrame } from '../dashboard/tests/usage-frame.ts';
 import { ChatJournalStore } from '../src/state/chat-journal.ts';
 import { getRuntimeDatabasePath } from '../src/state/runtime-db.ts';
-import { ChatProjectionFrameSchema, type ChatOperationSnapshot } from '@siftkit/contracts';
+import { ChatOperationProjection, ChatProjectionFrameSchema, type ChatOperationSnapshot } from '@siftkit/contracts';
 import { SseFrameParser } from '../src/lib/sse-frame-parser.ts';
-import { ChatOperationProjection } from '../dashboard/src/lib/chat-operation-projection.ts';
 import { readChatStream, readSettledChatSession } from './helpers/chat-stream-views.ts';
 
 test('HTTP stop retains completed thinking usage and partial answer usage with a separate terminal outcome', async (t) => {

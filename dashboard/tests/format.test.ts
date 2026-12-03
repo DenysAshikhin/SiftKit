@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {
   formatLiveMessageTokenLabel,
   getLiveMessageTokenDisplay,
-  getSessionTelemetryStats,
   getTurnTokenDisplay,
   runLogsHref,
 } from '../src/lib/format.ts';
+import { getSessionTelemetryStats } from '../../src/lib/chat-telemetry.ts';
 import type { ChatTurn } from '../src/lib/chatTurns.ts';
 import type { ChatMessage, ChatSession } from '../src/types.ts';
 

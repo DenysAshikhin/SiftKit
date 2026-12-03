@@ -3,7 +3,7 @@ import { test } from 'vitest';
 
 import { ChatOperationIdleError } from '../src/api.ts';
 import { toRuntimeTransitions } from '../src/lib/chat-stream-transitions.ts';
-import type { ChatStreamEvent } from '../src/lib/chat-stream-parser.ts';
+import type { ChatStreamEvent } from '@siftkit/contracts';
 import type { ChatSessionRuntimeTransition } from '../src/lib/chat-session-runtime-store.ts';
 import {
   FIXTURE_OPERATION_ID, chatProjectionCapture, chatQueueState, chatSnapshotFrames, errorRecord, projectionEvents, singleRecordFrames, terminalRecord,

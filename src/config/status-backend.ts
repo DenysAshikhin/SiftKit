@@ -25,7 +25,7 @@ const StatusSnapshotResponseSchema = z.object({
   activeRuns: z.array(ActiveStatusRunSchema),
 }).loose();
 
-const HealthResponseSchema = z.object({ ok: z.boolean().optional() }).loose();
+export const HealthResponseSchema = z.object({ ok: z.boolean().optional() }).loose();
 const StatusAckResponseSchema = z.object({ ok: z.boolean().optional(), busy: z.boolean().optional() }).loose();
 
 export type StatusMetricsSnapshot = z.infer<typeof StatusMetricsSnapshotSchema>;

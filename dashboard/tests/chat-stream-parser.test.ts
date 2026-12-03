@@ -1,8 +1,9 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { CHAT_PROJECTION_MAX_FRAME_BYTES, CHAT_PROJECTION_PROTOCOL_VERSION, ChatTranscriptMessageSchema, type ChatProjectionFrame } from '@siftkit/contracts';
-import { parseChatStreamPacket, ChatStreamReader, type ChatStreamEvent } from '../src/lib/chat-stream-parser.ts';
-import { ChatOperationProjection } from '../src/lib/chat-operation-projection.ts';
+import {
+  CHAT_PROJECTION_MAX_FRAME_BYTES, CHAT_PROJECTION_PROTOCOL_VERSION, ChatOperationProjection, ChatStreamReader, ChatTranscriptMessageSchema,
+  parseChatStreamPacket, type ChatProjectionFrame, type ChatStreamEvent,
+} from '@siftkit/contracts';
 import { chatProjectionCapture, chatQueueState, chatSnapshotFrames, nextTransferId, projectionPackets } from './chat-snapshot-fixture.ts';
 
 const encoder = new TextEncoder();
@@ -94,10 +95,11 @@ test('a packet that outgrows the frame bound fails before more of it is buffered
   await assert.rejects(collect(readerOf(chunks), null), /Malformed/u);
 });
 
-test('invalid and truncated UTF-8 fail explicitly', async () => {
-  await assert.rejects(collect(readerOf([new Uint8Array([0xff, 0xfe, 0x0a])])), /(?:decode|invalid|encoded)/iu);
+test('invalid and truncated UTF-8 fail explicitly, never as the TypeError a network drop raises', async () => {
+  const notNetworkError = (error: Error) => !(error instanceof TypeError) && /not valid UTF-8/u.test(error.message);
+  await assert.rejects(collect(readerOf([new Uint8Array([0xff, 0xfe, 0x0a])])), notNetworkError);
   const truncated = encoder.encode('event: queue\ndata: {"sessionId":"s1","revision":0,"messages":[],"paused":false,"force":null}\n\n😀').slice(0, -2);
-  await assert.rejects(collect(readerOf([truncated])), /(?:decode|invalid|encoded)/iu);
+  await assert.rejects(collect(readerOf([truncated])), notNetworkError);
 });
 
 test('a trailing packet without a blank line is flushed at end of body', async () => {

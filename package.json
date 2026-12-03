@@ -78,6 +78,7 @@
     "dashboard"
   ],
   "dependencies": {
+    "@earendil-works/pi-tui": "1.7.0",
     "@mozilla/readability": "^0.6.0",
     "@napi-rs/image": "1.14.0",
     "@siftkit/contracts": "*",

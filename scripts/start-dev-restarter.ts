@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { raiseOwnPriority } from '../src/lib/process-priority.ts';
 import { BUSY_QUERY_MESSAGE, BusyReplyMessageSchema, ShutdownMessageSchema } from '../src/status-server/shutdown-message.ts';
-import { stopChildProcessTree, stopStatusChild } from './start-dev-process.ts';
+import { stopChildProcessTree, stopStatusChild } from '../src/lib/child-process-stop.ts';
 
 export type FileStamp = { mtimeMs: number; size: number };
 export type RestarterOptions = { entry: string; args: string[]; roots: string[]; extensions: string[] };

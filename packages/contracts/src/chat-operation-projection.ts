@@ -1,21 +1,21 @@
+import { z } from 'zod';
+import { ChatTextRowKindSchema, type ChatMessageQueueState, type ChatTextRowMetadata } from './chat.ts';
 import {
   ChatProjectionRecordSchema,
-  ChatTextRowKindSchema,
   advancesChatProjectionCursor,
-  type ChatMessageQueueState,
-  type ChatOperationSnapshot,
   type ChatProjectionCommitCounts,
   type ChatProjectionCursor,
   type ChatProjectionDelivery,
   type ChatProjectionFrame,
   type ChatProjectionRecord,
-  type ChatRecoveredTool,
-  type ChatSnapshotTokenTurn,
-  type ChatTextRowMetadata,
-  type DurableChatApproval,
-  type DurableChatQuestion,
-} from '@siftkit/contracts';
-import { parseJsonValueText } from '../../../src/lib/json.ts';
+} from './chat-projection.ts';
+import type {
+  ChatOperationSnapshot,
+  ChatRecoveredTool,
+  ChatSnapshotTokenTurn,
+  DurableChatApproval,
+  DurableChatQuestion,
+} from './chat-recovery.ts';
 
 type BeginRecord = Extract<ChatProjectionRecord, { kind: 'begin' }>;
 
@@ -99,7 +99,7 @@ export class ChatOperationProjection {
     this.pending = null;
     let record: ChatProjectionRecord;
     try {
-      record = ChatProjectionRecordSchema.parse(parseJsonValueText(complete.parts.join('')));
+      record = ChatProjectionRecordSchema.parse(z.json().parse(JSON.parse(complete.parts.join(''))));
     } catch {
       fail('malformed record');
     }

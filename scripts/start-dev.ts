@@ -12,10 +12,11 @@ import {
 } from './start-dev-assistant-shell.ts';
 import { resolveDashboardLaunch } from './start-dev-dashboard.ts';
 import { isBackendReadyStatusCode } from './start-dev-health.ts';
-import {
-  buildStartupPortChecks, getStatusServerConnectHost, getStatusServerPort, isPortInUse, waitForPortListening,
-} from './start-dev-ports.ts';
-import { raiseChildTreePriority, stopChildProcessTree, stopStatusChild } from './start-dev-process.ts';
+import { isPortInUse, waitForPortListening } from './start-dev-ports.ts';
+import { stopChildProcessTree, stopStatusChild } from '../src/lib/child-process-stop.ts';
+import { buildStartupPortChecks, getStatusServerPort } from '../src/lib/dev-ports.ts';
+import { getStatusServerConnectHost } from '../src/lib/status-host.ts';
+import { bindShutdownTriggers, raiseChildTreePriority } from './start-dev-process.ts';
 
 type SpawnOptions = { cwd?: string; env?: NodeJS.ProcessEnv; ipc?: boolean };
 
@@ -225,5 +226,4 @@ void (async () => {
   });
 })();
 
-process.on('SIGINT', () => { void shutdown('SIGINT'); });
-process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
+bindShutdownTriggers(process, { shutdown });

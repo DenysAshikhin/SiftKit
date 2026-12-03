@@ -19,8 +19,8 @@ const DEFAULT_BIND_HOST = '0.0.0.0';
 // Wildcard / unspecified addresses are bind-only — they can never be dialed.
 const WILDCARD_HOSTS = new Set(['0.0.0.0', '::', '[::]', '*']);
 
-function readConfiguredStatusHost(): string {
-  return (process.env.SIFTKIT_STATUS_HOST ?? '').trim();
+function readConfiguredStatusHost(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.SIFTKIT_STATUS_HOST ?? '').trim();
 }
 
 /**
@@ -37,8 +37,8 @@ export function getStatusServerBindHost(): string {
  * `SIFTKIT_STATUS_HOST=0.0.0.0` (or the default) still yields working
  * client → server calls.
  */
-export function getStatusServerConnectHost(): string {
-  const configured = readConfiguredStatusHost();
+export function getStatusServerConnectHost(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = readConfiguredStatusHost(env);
   if (!configured || WILDCARD_HOSTS.has(configured)) {
     return LOOPBACK_HOST;
   }

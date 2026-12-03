@@ -5,8 +5,9 @@ import net from 'node:net';
 import path from 'node:path';
 
 import { isBackendReadyStatusCode } from '../../scripts/start-dev-health.ts';
-import { buildStartupPortChecks, getStatusServerPort, waitForPortListening } from '../../scripts/start-dev-ports.ts';
-import { stopChildProcessTree } from '../../scripts/start-dev-process.ts';
+import { waitForPortListening } from '../../scripts/start-dev-ports.ts';
+import { stopChildProcessTree } from '../../src/lib/child-process-stop.ts';
+import { buildStartupPortChecks, getStatusServerPort } from '../../src/lib/dev-ports.ts';
 import { readPackageJson } from '../helpers/package-json.ts';
 import { makeProcessObject, makeSpawnImpl, STALE_PARENT_SNAPSHOT } from '../helpers/process-tree-stubs.ts';
 import { createManagedTempDir } from '../helpers/temp-dirs.ts';

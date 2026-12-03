@@ -1,18 +1,14 @@
-import type { JsonValue, JsonObject } from '../../../src/lib/json-types.ts';
-import { parseJsonValueText } from '../../../src/lib/json.ts';
-import {
-  CHAT_PROJECTION_MAX_FRAME_BYTES,
-  ChatMessageQueueStateSchema,
-  ChatProjectionFrameSchema,
-  type ChatMessageQueueState,
-  type ChatProjectionFrame,
-} from '@siftkit/contracts';
+import { z } from 'zod';
+import { ChatMessageQueueStateSchema, type ChatMessageQueueState } from './chat.ts';
+import { CHAT_PROJECTION_MAX_FRAME_BYTES, ChatProjectionFrameSchema, type ChatProjectionFrame } from './chat-projection.ts';
 
 /** What a chat SSE body carries: bounded projection frames, or queue state on the queue-only stream. */
 export type ChatStreamEvent =
   | { kind: 'projection'; frame: ChatProjectionFrame }
   | { kind: 'queue'; queue: ChatMessageQueueState };
 
+type JsonValue = z.infer<ReturnType<typeof z.json>>;
+type JsonObject = Record<string, JsonValue>;
 type ParsedPacket = { eventName: string; data: JsonValue } | null;
 
 function invalidFrame(): never { throw new Error('Malformed chat stream frame. Reconnect to recover the conversation.'); }
@@ -24,7 +20,7 @@ function readPacket(packet: string): ParsedPacket {
   if (dataLines.length === 0) return eventLine ? invalidFrame() : null;
   const eventName = eventLine ? eventLine.slice(6).trim() : 'message';
   try {
-    return { eventName, data: parseJsonValueText(dataLines.map(line => line.slice(5).trim()).join('\n')) };
+    return { eventName, data: z.json().parse(JSON.parse(dataLines.map(line => line.slice(5).trim()).join('\n'))) };
   } catch {
     return invalidFrame();
   }
@@ -81,11 +77,11 @@ export class ChatStreamReader {
       for (;;) {
         const next = await this.reader.read();
         if (next.done) break;
-        this.buffer += this.decoder.decode(next.value, { stream: true });
+        this.buffer += this.decode(next.value);
         yield* this.drainPackets();
         this.requireBounded(this.buffer);
       }
-      this.buffer += this.decoder.decode();
+      this.buffer += this.decode();
       yield* this.drainPackets();
       if (this.buffer.length > 0) {
         const finalEvent = this.parsePacket(this.buffer);
@@ -94,6 +90,15 @@ export class ChatStreamReader {
       }
     } finally {
       this.reader.releaseLock();
+    }
+  }
+
+  /** The decoder's TypeError would read as a network drop to callers, so bad bytes fail as a plain Error. */
+  private decode(bytes?: Uint8Array): string {
+    try {
+      return bytes === undefined ? this.decoder.decode() : this.decoder.decode(bytes, { stream: true });
+    } catch {
+      throw new Error('Chat stream is not valid UTF-8. Reconnect to recover the conversation.');
     }
   }
 

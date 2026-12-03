@@ -54,7 +54,7 @@ import { ChatRuntimeHub } from '../lib/chat-runtime-hub.ts';
 import { hasActiveRepoAgentRun, isSessionBusy } from '../lib/chat-session-state.ts';
 import { useLatest } from '../lib/use-latest.ts';
 import { ownedStreamTransitions, toRuntimeTransitions } from '../lib/chat-stream-transitions.ts';
-import type { ChatStreamEvent } from '../lib/chat-stream-parser.ts';
+import type { ChatStreamEvent } from '@siftkit/contracts';
 import { ChatSessionSummarySchema } from '../types.ts';
 import type { ChatSession, ChatSessionResponse, ChatSessionSummary } from '../types.ts';
 import type { ToastLevel } from './useToasts.ts';
