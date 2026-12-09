@@ -176,7 +176,8 @@ export class AutoApprovalVerdictProbe {
       logger: null,
     });
 
-    await gate.request(payload.action);
+    // A replayed probe action is never an escalation: a call the agent escalated to a person skips the reviewer.
+    await gate.request({ ...payload.action, manualReview: false });
     const event = progressWriter.getEvent();
     return {
       submittedMessages: requester.submittedMessages,

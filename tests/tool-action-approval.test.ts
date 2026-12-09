@@ -12,7 +12,8 @@ import { ProgressWriter } from '../src/lib/progress-writer.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import type { MockPlannerResponseInput } from '../src/planner-protocol/mock-response.ts';
 import { INTERACTIVE_REPO_TOOL_NAMES } from '../src/planner-protocol/repo-search.ts';
-import type { ApprovalRequestProgressEvent, RepoSearchProgressEvent } from '../src/repo-search/types.ts';
+import { buildRepoToolRequestedCommand } from '../src/repo-search/engine/repo-tools.ts';
+import type { ApprovalRequestProgressEvent, RepoSearchMockCommandResult, RepoSearchProgressEvent } from '../src/repo-search/types.ts';
 import { createEmptyPresetSystemContext } from './helpers/empty-preset-system-context.ts';
 import { mockOfflineSiftConfig } from './helpers/mock-config.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
@@ -25,6 +26,8 @@ const RUNTIME_PROFILE = new RepoSearchRuntimeProfile('repo-search');
 
 class AutoRespondingWriter extends ProgressWriter<RepoSearchProgressEvent> {
   public readonly approvalEvents: ApprovalRequestProgressEvent[] = [];
+  /** Every auto-reviewer verdict, so a test can prove the reviewer was never consulted. */
+  public readonly autoVerdictEvents: RepoSearchProgressEvent[] = [];
   public gate: ApprovalGate | null = null;
   private readonly decide: (event: ApprovalRequestProgressEvent) => ApprovalDecision;
 
@@ -34,6 +37,10 @@ class AutoRespondingWriter extends ProgressWriter<RepoSearchProgressEvent> {
   }
   get enabled(): boolean { return true; }
   write(event: RepoSearchProgressEvent): void {
+    if (event.kind === 'approval_auto') {
+      this.autoVerdictEvents.push(event);
+      return;
+    }
     if (event.kind !== 'approval_request') return;
     this.approvalEvents.push(event);
     // Resolve asynchronously, as the real endpoint would.
@@ -45,7 +52,7 @@ function makeTask(prompt: string) {
   return { id: 'task-1', question: prompt };
 }
 
-function makeLoopOptions(tempRoot: string, mockResponses: MockPlannerResponseInput[], writer: AutoRespondingWriter, gate: ApprovalGate) {
+function makeLoopOptions(tempRoot: string, mockResponses: MockPlannerResponseInput[], writer: AutoRespondingWriter, gate: ApprovalGate | null, mockCommandResults: Record<string, RepoSearchMockCommandResult> = {}) {
   return {
     repoRoot: tempRoot,
     model: 'mock-model',
@@ -56,9 +63,9 @@ function makeLoopOptions(tempRoot: string, mockResponses: MockPlannerResponseInp
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
     maxTurns: 4,
     mockResponses,
-    mockCommandResults: {},
+    mockCommandResults,
     progressWriter: writer,
-    approvalGate: gate,
+    ...(gate === null ? {} : { approvalGate: gate }),
     plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions([...INTERACTIVE_REPO_TOOL_NAMES]),
   };
 }
@@ -207,6 +214,121 @@ test('a run reaching outside the repository or cutting check output is refused b
     assert.match(refused[0] ?? '', /`\/c\/elsewhere\/repo` is outside the repository root/u);
     assert.match(refused[1] ?? '', /`tail` cuts the output of a test, build, lint, or typecheck command/u);
     assert.equal(result.safetyRejects, 2);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('a refusal names escalate as the way to put the command in front of a person', async () => {
+  const tempRoot = createManagedTempDir('siftkit-approval-refusal-hint-');
+  try {
+    const writer = new AutoRespondingWriter(() => ({ kind: 'approve' }));
+    const gate = new ApprovalGateHarness(writer, { mode: 'interactive' }).gate;
+    writer.gate = gate;
+    const result = await runTaskLoop(makeTask('read the global skills'), makeLoopOptions(tempRoot, [
+      { toolCalls: [{ name: 'run', arguments: { command: 'ls $HOME/.claude/skills' } }] },
+      { content: 'stopped' },
+    ], writer, gate));
+
+    const refused = result.commands.filter((command) => command.safe === false).map((command) => String(command.reason));
+    assert.equal(refused.length, 1);
+    assert.match(refused[0] ?? '', /is outside the repository root/u);
+    assert.match(refused[0] ?? '', /escalate: true/u);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+// The real case: an agent needs the globally installed skill under the person's home profile, which no
+// repository-scoped tool can reach. `escalate: true` trades the automatic refusal for a person's decision.
+test('an escalated run goes to the person instead of being refused, and runs once they approve', async () => {
+  const tempRoot = createManagedTempDir('siftkit-approval-escalate-');
+  const command = 'ls $HOME/.claude/skills';
+  try {
+    const writer = new AutoRespondingWriter(() => ({ kind: 'approve' }));
+    const gate = new ApprovalGateHarness(writer, { mode: 'interactive' }).gate;
+    writer.gate = gate;
+    const result = await runTaskLoop(makeTask('list the global skills'), makeLoopOptions(tempRoot, [
+      { toolCalls: [{ name: 'run', arguments: { command, escalate: true } }] },
+      { content: 'found drift-session' },
+    ], writer, gate, {
+      [buildRepoToolRequestedCommand('run', { command, escalate: true })]: { exitCode: 0, stdout: 'drift-session\n', stderr: '' },
+    }));
+
+    assert.equal(result.finalOutput, 'found drift-session');
+    assert.equal(result.safetyRejects, 0);
+    assert.equal(writer.approvalEvents.length, 1);
+    assert.equal(writer.approvalEvents[0].toolName, 'run');
+    // The person is told what the automatic refusal objected to, not only what to run.
+    assert.match(String(writer.approvalEvents[0].reviewPayload), /is outside the repository root/u);
+    assert.equal(result.commands[0]?.safe, true);
+    assert.match(String(result.commands[0]?.output), /drift-session/u);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('an escalated run waits for the person even while the run auto-reviews its other commands', async () => {
+  const tempRoot = createManagedTempDir('siftkit-approval-escalate-auto-');
+  const command = 'ls $HOME/.claude/skills';
+  try {
+    const writer = new AutoRespondingWriter(() => ({ kind: 'approve' }));
+    const gate = new ApprovalGateHarness(writer, { mode: 'auto' }).gate;
+    writer.gate = gate;
+    const result = await runTaskLoop(makeTask('list the global skills'), makeLoopOptions(tempRoot, [
+      { toolCalls: [{ name: 'run', arguments: { command, escalate: true } }] },
+      { content: 'found drift-session' },
+    ], writer, gate, {
+      [buildRepoToolRequestedCommand('run', { command, escalate: true })]: { exitCode: 0, stdout: 'drift-session\n', stderr: '' },
+    }));
+
+    assert.equal(result.finalOutput, 'found drift-session');
+    assert.equal(writer.approvalEvents.length, 1);
+    assert.equal(writer.autoVerdictEvents.length, 0);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('a denied escalation never executes the escalated command', async () => {
+  const tempRoot = createManagedTempDir('siftkit-approval-escalate-deny-');
+  const command = 'ls $HOME/.claude/skills';
+  try {
+    const writer = new AutoRespondingWriter(() => ({ kind: 'deny', reason: 'stay inside the repository' }));
+    const gate = new ApprovalGateHarness(writer, { mode: 'interactive' }).gate;
+    writer.gate = gate;
+    const result = await runTaskLoop(makeTask('list the global skills'), makeLoopOptions(tempRoot, [
+      { toolCalls: [{ name: 'run', arguments: { command, escalate: true } }] },
+      { content: 'asked and blocked' },
+    ], writer, gate, {
+      [buildRepoToolRequestedCommand('run', { command, escalate: true })]: { exitCode: 0, stdout: 'drift-session\n', stderr: '' },
+    }));
+
+    assert.equal(result.finalOutput, 'asked and blocked');
+    assert.equal(writer.approvalEvents.length, 1);
+    assert.equal(result.safetyRejects, 1);
+    assert.match(String(result.commands[0]?.reason), /user denied — stay inside the repository/u);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('escalate with no approver on the run refuses the command instead of running it unchecked', async () => {
+  const tempRoot = createManagedTempDir('siftkit-approval-escalate-no-gate-');
+  const command = 'ls $HOME/.claude/skills';
+  try {
+    const writer = new AutoRespondingWriter(() => ({ kind: 'approve' }));
+    const result = await runTaskLoop(makeTask('list the global skills'), makeLoopOptions(tempRoot, [
+      { toolCalls: [{ name: 'run', arguments: { command, escalate: true } }] },
+      { content: 'no approver' },
+    ], writer, null, {
+      [buildRepoToolRequestedCommand('run', { command, escalate: true })]: { exitCode: 0, stdout: 'drift-session\n', stderr: '' },
+    }));
+
+    assert.equal(result.finalOutput, 'no approver');
+    assert.equal(writer.approvalEvents.length, 0);
+    assert.equal(result.safetyRejects, 1);
+    assert.match(String(result.commands[0]?.reason), /no approver/u);
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }

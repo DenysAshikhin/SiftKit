@@ -439,6 +439,11 @@ export function findPathsOutsideRepo(text: string, repoRoot: string): string[] {
   return [...new Set(named)].filter((candidate) => resolveInside(repoRoot, repoRoot, candidate) === null);
 }
 
+/** The agent asked a person to decide this `run` call, so its command skips the pre-approval refusals below. */
+export function requiresManualReview(call: RepoNativeToolCall): boolean {
+  return call.toolName === 'run' && call.args.escalate === true;
+}
+
 /** Why a run or run_check command may not run, judged before approval so no reviewer call is spent on it. */
 export function findShellCommandProblem(call: RepoNativeToolCall, repoRoot: string): string | null {
   if (call.toolName !== 'run' && call.toolName !== 'run_check') return null;

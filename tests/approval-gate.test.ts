@@ -32,7 +32,7 @@ test('request emits approval_request and resolves with the submitted decision', 
     turn: 2,
     toolName: 'write',
     command: 'write path=src/x.ts',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
   assert.equal(writer.events.length, 1);
   const event = writer.events[0];
@@ -53,7 +53,7 @@ test('deny decision carries its reason', async () => {
     turn: 1,
     toolName: 'git',
     command: 'git log',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
   gate.submit(writer.approvals[0].approvalId, { kind: 'deny', reason: 'wrong branch' });
   assert.deepEqual(await pending, { kind: 'deny', reason: 'wrong branch' });
@@ -67,7 +67,7 @@ test('unknown or already-resolved approvalId returns false', async () => {
     turn: 1,
     toolName: 'ls',
     command: 'ls',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
   const approvalId = writer.approvals[0].approvalId;
   assert.equal(gate.submit(approvalId, { kind: 'approve' }), true);
@@ -79,7 +79,7 @@ test('a decision at the persisted deadline is rejected even before the timeout c
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-09-10T00:00:00.000Z') });
   const writer = new CollectingWriter();
   const gate = new ApprovalGateHarness(writer, { mode: 'interactive' }).gate;
-  const pending = gate.request({ turn: 1, toolName: 'write', command: 'write file', reviewPayload: null });
+  const pending = gate.request({ turn: 1, toolName: 'write', command: 'write file', reviewPayload: null, manualReview: false });
   t.mock.timers.tick(DEFAULT_DECISION_TIMEOUT_MS);
   const accepted = gate.submit(writer.approvals[0].approvalId, { kind: 'approve' });
   assert.equal(accepted, false);
@@ -93,7 +93,7 @@ test('pending approval remains live until an explicit decision', async () => {
     turn: 1,
     toolName: 'write',
     command: 'write path=a.ts',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
   await delay(50);
   assert.equal(
@@ -118,7 +118,7 @@ test('an unanswered approval aborts the run once the decision timeout elapses', 
     turn: 1,
     toolName: 'git',
     command: 'git operation="grep" path="src1" pattern="x"',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
 
   t.mock.timers.tick(DEFAULT_DECISION_TIMEOUT_MS);
@@ -139,7 +139,7 @@ test('a submitted decision cancels the pending timeout', async (t) => {
     turn: 1,
     toolName: 'write',
     command: 'write path=a.ts',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
 
   assert.equal(gate.submit(writer.approvals[0].approvalId, { kind: 'approve' }), true);
@@ -156,7 +156,7 @@ test('approval publication failure clears the pending approval and timeout', asy
     turn: 1,
     toolName: 'write',
     command: 'write path=a.ts',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
   const approvalId = writer.approvals[0].approvalId;
 
@@ -173,7 +173,7 @@ test('abort clears the timeout so it cannot resolve an already-rejected approval
     turn: 1,
     toolName: 'write',
     command: 'write path=a.ts',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
   const reason = new Error('client disconnected');
   harness.controller.abort(reason);
@@ -187,10 +187,10 @@ test('abort rejects every pending approval and makes their IDs stale', async () 
   const writer = new CollectingWriter();
   const harness = new ApprovalGateHarness(writer, { mode: 'interactive' });
   const first = harness.gate.request({
-    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null,
+    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null, manualReview: false,
   });
   const second = harness.gate.request({
-    turn: 2, toolName: 'edit', command: 'edit path=b.ts', reviewPayload: null,
+    turn: 2, toolName: 'edit', command: 'edit path=b.ts', reviewPayload: null, manualReview: false,
   });
   const firstId = writer.approvals[0].approvalId;
   const secondId = writer.approvals[1].approvalId;
@@ -209,7 +209,7 @@ test('an already-aborted signal rejects without emitting approval_request', asyn
   harness.controller.abort(new Error('stream already closed'));
   await assert.rejects(
     harness.gate.request({
-      turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null,
+      turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null, manualReview: false,
     }),
     /stream already closed/u,
   );
@@ -220,7 +220,7 @@ test('submission removes abort handling from the resolved approval', async () =>
   const writer = new CollectingWriter();
   const harness = new ApprovalGateHarness(writer, { mode: 'interactive' });
   const pending = harness.gate.request({
-    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null,
+    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null, manualReview: false,
   });
   assert.equal(
     harness.gate.submit(writer.approvals[0].approvalId, { kind: 'approve' }),
@@ -235,7 +235,7 @@ test('read-only bypass still approves when the signal is already aborted', async
   const harness = new ApprovalGateHarness(writer, { mode: 'interactive', bypassReadOnlyTools: true });
   harness.controller.abort(new Error('closed'));
   assert.deepEqual(await harness.gate.request({
-    turn: 1, toolName: 'read', command: 'read path=a.ts', reviewPayload: null,
+    turn: 1, toolName: 'read', command: 'read path=a.ts', reviewPayload: null, manualReview: false,
   }), { kind: 'approve' });
   assert.equal(writer.events.length, 0);
 });
@@ -248,7 +248,7 @@ for (const toolName of ['read', 'grep', 'find', 'ls']) {
       turn: 1,
       toolName,
       command: `${toolName} path=test`,
-      reviewPayload: null,
+      reviewPayload: null, manualReview: false,
     });
     const event = writer.approvals[0];
     if (event) {
@@ -270,7 +270,7 @@ for (const { toolName, command } of [
       turn: 1,
       toolName,
       command,
-      reviewPayload: null,
+      reviewPayload: null, manualReview: false,
     });
     assert.equal(writer.events.length, 1);
     assert.equal(writer.events[0].kind, 'approval_request');
@@ -288,6 +288,7 @@ test('manual approval event carries the transient review payload but the decisio
     toolName: 'write',
     command: 'write path="src/x.ts" bytes=22',
     reviewPayload,
+    manualReview: false,
   });
 
   assert.equal(writer.events.length, 1);
@@ -305,7 +306,7 @@ test('the gate logs a park line and a decision line around an approval wait', as
     turn: 3,
     toolName: 'write',
     command: 'write path=src/x.ts bytes=12',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
   const approvalId = writer.approvals[0].approvalId;
   assert.equal(harness.logLines.length, 1);
@@ -328,7 +329,7 @@ test('an expired approval logs approval_timeout', async (t) => {
   const writer = new CollectingWriter();
   const harness = new ApprovalGateHarness(writer, { mode: 'interactive' });
   const pending = harness.gate.request({
-    turn: 1, toolName: 'run', command: 'npm test', reviewPayload: null,
+    turn: 1, toolName: 'run', command: 'npm test', reviewPayload: null, manualReview: false,
   });
   t.mock.timers.tick(DEFAULT_DECISION_TIMEOUT_MS);
   await pending;
@@ -342,7 +343,7 @@ test('a client disconnect while parked logs approval_abandoned, an immediate abo
   const writer = new CollectingWriter();
   const parked = new ApprovalGateHarness(writer, { mode: 'interactive' });
   const pending = parked.gate.request({
-    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null,
+    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null, manualReview: false,
   });
   parked.controller.abort(new Error('client disconnected'));
   await assert.rejects(pending, /client disconnected/u);
@@ -352,7 +353,7 @@ test('a client disconnect while parked logs approval_abandoned, an immediate abo
   const preAborted = new ApprovalGateHarness(new CollectingWriter(), { mode: 'interactive' });
   preAborted.controller.abort(new Error('stream already closed'));
   await assert.rejects(preAborted.gate.request({
-    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null,
+    turn: 1, toolName: 'write', command: 'write path=a.ts', reviewPayload: null, manualReview: false,
   }), /stream already closed/u);
   assert.equal(preAborted.logLines.length, 0);
 });
@@ -398,7 +399,7 @@ test('observer.onDecision fires with the submitted decision', async () => {
     bypassReadOnlyTools: false,
     observer,
   });
-  const pending = gate.request({ turn: 1, toolName: 'run', command: 'echo hi', reviewPayload: null });
+  const pending = gate.request({ turn: 1, toolName: 'run', command: 'echo hi', reviewPayload: null, manualReview: false });
   const approvalId = String(writer.events.find((e) => e.kind === 'approval_request')?.approvalId ?? '');
   assert.ok(approvalId);
   assert.equal(gate.submit(approvalId, { kind: 'deny', reason: 'nope' }), true);
@@ -420,7 +421,7 @@ test('observer.onTimeout fires when the decision timer expires', async () => {
     decisionTimeoutMs: 25,
     observer,
   });
-  const decision = await gate.request({ turn: 1, toolName: 'run', command: 'echo hi', reviewPayload: null });
+  const decision = await gate.request({ turn: 1, toolName: 'run', command: 'echo hi', reviewPayload: null, manualReview: false });
   assert.equal(decision.kind, 'abort');
   assert.equal(observer.timeouts, 1);
   assert.deepEqual(observer.decisions, []);
@@ -436,7 +437,7 @@ test('an onDecision observer failure aborts instead of leaving the request unset
     bypassReadOnlyTools: false,
     observer: new ThrowingObserver('decision'),
   });
-  const pending = gate.request({ turn: 1, toolName: 'run', command: 'echo hi', reviewPayload: null });
+  const pending = gate.request({ turn: 1, toolName: 'run', command: 'echo hi', reviewPayload: null, manualReview: false });
   const approvalId = String(writer.events.find((event) => event.kind === 'approval_request')?.approvalId ?? '');
 
   assert.ok(approvalId);
@@ -462,7 +463,7 @@ test('an onTimeout observer failure aborts instead of throwing from the timer', 
     turn: 1,
     toolName: 'run',
     command: 'echo hi',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   }), {
     kind: 'abort',
     reason: 'Approval observer failed: timeout observer failed',
@@ -481,7 +482,7 @@ test('gate exposes its live mode and setMode replaces it', () => {
 test('setMode does not settle a parked approval by itself', async () => {
   const writer = new CollectingWriter();
   const gate = new ApprovalGateHarness(writer, { mode: 'interactive' }).gate;
-  const pending = gate.request({ turn: 1, toolName: 'write', command: 'write x', reviewPayload: null });
+  const pending = gate.request({ turn: 1, toolName: 'write', command: 'write x', reviewPayload: null, manualReview: false });
   gate.setMode('off');
   const settled = await Promise.race([pending.then(() => true), delay(20).then(() => false)]);
   assert.equal(settled, false);

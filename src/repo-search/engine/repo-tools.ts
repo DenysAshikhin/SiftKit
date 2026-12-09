@@ -283,6 +283,8 @@ export function buildRepoToolRequestedCommand(toolName: string, args: JsonObject
       ['outputMode', optionalString(args.outputMode)],
       ['timeoutMs', args.background === true ? resolveRunTimeoutMs({ background: true, timeoutMs: parsePositiveInteger(args.timeoutMs) }) : parsePositiveInteger(args.timeoutMs)],
       ['background', args.background === true ? true : undefined],
+      // Kept in the recorded command so the transcript shows why a person was asked about this one.
+      ['escalate', args.escalate === true ? true : undefined],
     ]);
   }
   if (toolName === 'job') {

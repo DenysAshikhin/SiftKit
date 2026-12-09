@@ -107,7 +107,7 @@ class ParkingEngine implements RepoAgentEngine {
       throw new Error('ParkingEngine requires an approval gate.');
     }
     const decision = await gate.request({
-      turn: 1, toolName: 'run', command: 'npm install left-pad', reviewPayload: null,
+      turn: 1, toolName: 'run', command: 'npm install left-pad', reviewPayload: null, manualReview: false,
     });
     if (decision.kind === 'abort') {
       throw new Error(decision.reason);
@@ -155,7 +155,7 @@ class TwoStepParkingEngine implements RepoAgentEngine {
       }
       modes.push(gate.mode);
       const decision = await requester.request({
-        turn: modes.length + 1, toolName: 'write', command, reviewPayload: null,
+        turn: modes.length + 1, toolName: 'write', command, reviewPayload: null, manualReview: false,
       });
       if (decision.kind !== 'approve') {
         throw new Error(`unexpected ${decision.kind}`);

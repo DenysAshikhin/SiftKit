@@ -25,6 +25,9 @@ export class ModeSwitchedApprovalRequester implements ApprovalRequester {
   }
 
   request(input: ApprovalRequestInput): Promise<ApprovalDecision> {
+    // `escalate: true` is the agent naming a person, so `off` and `auto` never answer for them; the call
+    // parks on the human gate even where the run otherwise approves or auto-reviews everything.
+    if (input.manualReview) return this.humanGate.request(input);
     switch (this.liveMode.mode) {
       case 'off':
         return Promise.resolve({ kind: 'approve' });

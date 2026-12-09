@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { UNFILTERED_CHECK_OUTPUT_RULE } from '../src/output-digest/types.ts';
 import {
-  commandNames, findPathsOutsideRepo, findRunScripts, findShellCommandProblem, findShellReadCommand,
+  commandNames, findPathsOutsideRepo, findRunScripts, findShellCommandProblem, findShellReadCommand, requiresManualReview,
 } from '../src/repo-search/engine/shell-command-policy.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
@@ -17,6 +17,22 @@ function makeRoot(): string {
 }
 
 const run = (command: string) => ({ toolName: 'run' as const, args: { command } });
+
+// `escalate: true` is the agent asking a person instead of being refused; only a `run` call can ask.
+test('requiresManualReview reads only the escalate flag on a run call', () => {
+  assert.equal(requiresManualReview(run('npm test')), false);
+  assert.equal(requiresManualReview({ toolName: 'run', args: { command: 'npm test', escalate: false } }), false);
+  assert.equal(requiresManualReview({ toolName: 'run', args: { command: 'npm test', escalate: true } }), true);
+  assert.equal(requiresManualReview({ toolName: 'run_check', args: { command: 'npm test', cwd: '.' } }), false);
+});
+
+// The flag moves who decides, never what the guard reports: the person must see the objection it raised.
+test('the guard judgements ignore escalate so the person still sees the objection', () => {
+  const root = makeRoot();
+  const escalated = { toolName: 'run' as const, args: { command: 'ls $HOME', escalate: true } };
+  assert.match(findShellCommandProblem(escalated, root) ?? '', /`\$HOME` is outside the repository root/u);
+  assert.match(findShellReadCommand({ toolName: 'run', args: { command: 'cat a.ts', escalate: true } }) ?? '', /`cat` only reads/u);
+});
 
 test('a run command may not reach outside the repository root', () => {
   const root = makeRoot();

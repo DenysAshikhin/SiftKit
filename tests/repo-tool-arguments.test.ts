@@ -40,6 +40,25 @@ test('git schema accepts all supported typed read-only operations', () => {
   }
 });
 
+// The escape hatch an agent uses when a command guard refuses the exact command its task needs.
+test('run accepts escalate as a request for manual review', () => {
+  for (const args of [{ command: 'ls $HOME', escalate: true }, { command: 'npm test', escalate: false }, { command: 'npm test' }]) {
+    assert.deepEqual(REPO_TOOL_ARGUMENT_SCHEMAS.run.parse(args), args);
+    assert.deepEqual(RepoNativeToolCallSchema.parse({ toolName: 'run', args }), { toolName: 'run', args });
+  }
+  assert.equal(REPO_TOOL_ARGUMENT_SCHEMAS.run.safeParse({ command: 'npm test', escalate: 'yes' }).success, false);
+});
+
+test('the run tool documents escalate as going to a person for approval', () => {
+  const definition = resolveRepoSearchPlannerToolDefinitions(['run']).find((candidate) => candidate.function.name === 'run');
+  if (!definition) {
+    throw new Error('Missing planner definition for run.');
+  }
+  const escalate = asObject(asObject(definition.function.parameters).properties).escalate;
+  assert.match(String(asObject(escalate).description), /a person/u);
+  assert.match(String(asObject(escalate).description), /approve/u);
+});
+
 test('git schema rejects malformed and legacy arguments', () => {
   const cases = [
     { command: 'git status' },

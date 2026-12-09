@@ -46,7 +46,7 @@ class JobEngine implements RepoAgentEngine {
       await new Promise((_resolve, reject) => { request.abortSignal?.addEventListener('abort', () => { reject(getAbortError(request.abortSignal)); }, { once: true }); });
     }
     if (this.ending === 'approval denied' || this.ending === 'approval timeout') {
-      const decision = await request.approvalGate?.request({ turn: 1, toolName: 'run', command: 'npm test', reviewPayload: null });
+      const decision = await request.approvalGate?.request({ turn: 1, toolName: 'run', command: 'npm test', reviewPayload: null, manualReview: false });
       if (decision?.kind === 'abort') throw new Error(decision.reason);
     }
     if (this.ending === 'shutdown') while (jobs.running().length > 0) await delay(50);

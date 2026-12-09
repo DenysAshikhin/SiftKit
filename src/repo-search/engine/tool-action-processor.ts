@@ -78,7 +78,7 @@ import {
 } from '../repo-tool-arguments.ts';
 import { getAbortError, throwIfAborted } from '../../lib/abort.ts';
 import { resolveToolActionIdentity } from './tool-call-identity.ts';
-import { findShellCommandProblem, findShellReadCommand } from './shell-command-policy.ts';
+import { findShellCommandProblem, findShellReadCommand, requiresManualReview } from './shell-command-policy.ts';
 import type { RepoSearchRuntimeProfile } from './runtime-profile.ts';
 import type { OrchestratorToolHost } from './orchestrator-tool-host.ts';
 import type { BackgroundJobs, JobReply } from './background-jobs.ts';
@@ -90,6 +90,13 @@ import { TurnCommandResultFinalizedEventSchema } from '../live-snapshot/schemas.
 type RunOutputDecision = ReturnType<RepoSearchRuntimeProfile['beginRun']>;
 
 type ToolActionOutcome = 'next' | 'stop_batch';
+
+/** The way back from a command guard's refusal, offered only on a run where a person can actually answer. */
+const ESCALATION_HINT = 'If this exact command is what the task needs, reissue it with escalate: true to put it in front of a person for approval.';
+/** Escalation has no one to escalate to, so the command stays refused rather than running unchecked. */
+const ESCALATION_WITHOUT_APPROVER_REASON = '`escalate: true` asks a person to decide, and this run has no approver, so the command did not run. Work with the repository tools, or ask the person who started the run.';
+/** An escalation over a command no guard objected to: the person is asked about the command itself. */
+const ESCALATION_REQUESTED_REASON = 'the agent asked for a person to review this exact command';
 
 /** A batch outcome that keeps the identity it was recorded under; filtering never re-derives it. */
 type RecordedBatchOutcome = ToolBatchOutcome & { call: ChatToolCallIdentity };
@@ -462,7 +469,9 @@ export class ToolActionProcessor {
     }
 
     const commandProblem = findShellCommandProblem(nativeCall, this.deps.repoRoot) ?? findShellReadCommand(nativeCall);
-    if (commandProblem !== null) {
+    const manualReview = requiresManualReview(nativeCall);
+    const refusal = this.findPreApprovalRefusal(commandProblem, manualReview);
+    if (refusal !== null) {
       counters.safetyRejects += 1;
       this.recordRejectedToolCall(turn, state, {
         progressToolCallId,
@@ -470,7 +479,7 @@ export class ToolActionProcessor {
         rawArgs: toolAction.args,
         recordedCommand: command,
         transcriptCommand: command,
-        reason: commandProblem,
+        reason: refusal,
         rejectionKind: 'safety',
         followUp: 'resend',
       });
@@ -501,10 +510,13 @@ export class ToolActionProcessor {
         turn,
         toolName: normalizedToolName,
         command,
+        manualReview,
         reviewPayload: buildApprovalReviewPayload({
           toolName: normalizedToolName,
           args: toolAction.args,
           repoRoot: this.deps.repoRoot,
+          // The escalated call carries the objection it escaped, so the person judges the same thing the guard did.
+          escalationReason: manualReview ? commandProblem ?? ESCALATION_REQUESTED_REASON : null,
         }),
       });
       if (decision.kind === 'abort') {
@@ -537,6 +549,18 @@ export class ToolActionProcessor {
       progressToolCallId,
     };
     return this.executeAcceptedTool(turn, context, prospectiveToolType, state, promptTokenCount);
+  }
+
+  /**
+   * Why a `run` call is refused before anyone is asked: the command guard's own reason, or an escalation
+   * naming a person this run has not got. Escalating trades the automatic refusal for a human decision, so
+   * where no approver exists the command must not fall through to running unchecked. The way back to a
+   * person is only offered where one can actually answer.
+   */
+  private findPreApprovalRefusal(commandProblem: string | null, manualReview: boolean): string | null {
+    if (manualReview) return this.deps.approvalGate === null ? ESCALATION_WITHOUT_APPROVER_REASON : null;
+    if (commandProblem === null) return null;
+    return this.deps.approvalGate === null ? commandProblem : `${commandProblem} ${ESCALATION_HINT}`;
   }
 
   private validateToolAction(

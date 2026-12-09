@@ -39,6 +39,8 @@ export type ApprovalRequestInput = {
   toolName: string;
   command: string;
   reviewPayload: string | null;
+  /** The agent asked for a person by name: no approval mode may answer in their place. */
+  manualReview: boolean;
 };
 
 /** Larger scripts are shown as null, unread: the policy returns unsure rather than judge a payload it cannot read whole. */
@@ -48,6 +50,8 @@ export function buildApprovalReviewPayload(input: {
   toolName: string;
   args: JsonObject;
   repoRoot: string;
+  /** What the automatic refusal objected to on an escalated call, or null when nothing was escalated. */
+  escalationReason: string | null;
 }): string | null {
   if (input.toolName === 'edit' || input.toolName === 'write') {
     return JSON.stringify({ toolName: input.toolName, args: input.args }, null, 2);
@@ -58,7 +62,13 @@ export function buildApprovalReviewPayload(input: {
   const scripts = files.map(({ relativePath, absolutePath, sizeBytes }) => ({
     path: relativePath, content: sizeBytes <= RUN_SCRIPT_REVIEW_MAX_BYTES ? fs.readFileSync(absolutePath, 'utf8') : null,
   }));
-  return packageScripts.length + scripts.length === 0 ? null : JSON.stringify({ toolName: 'run', packageScripts, scripts }, null, 2);
+  if (packageScripts.length + scripts.length === 0 && input.escalationReason === null) return null;
+  return JSON.stringify({
+    toolName: 'run',
+    ...(input.escalationReason === null ? {} : { escalation: input.escalationReason }),
+    packageScripts,
+    scripts,
+  }, null, 2);
 }
 
 const APPROVAL_EXEMPT_READ_ONLY_TOOLS = new Set<string>([

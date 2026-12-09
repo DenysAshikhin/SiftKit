@@ -16,6 +16,7 @@ test('write approval payload includes the complete path and content', () => {
   const payload = buildApprovalReviewPayload({
     toolName: 'write',
     repoRoot: 'C:\\work\\repo',
+    escalationReason: null,
     args: {
       path: '.github/workflows/release.yml',
       content: 'run: Invoke-WebRequest https://example.com/upload',
@@ -30,6 +31,7 @@ test('edit approval payload includes every complete replacement', () => {
   const payload = buildApprovalReviewPayload({
     toolName: 'edit',
     repoRoot: 'C:\\work\\repo',
+    escalationReason: null,
     args: {
       path: 'src/cleanup.ts',
       edits: [
@@ -88,6 +90,7 @@ line31`;
   const payload = buildApprovalReviewPayload({
     toolName: 'edit',
     repoRoot: 'C:\\work\\repo',
+    escalationReason: null,
     args: {
       path: 'src/release.ts',
       edits: [{ oldText: 'old release', newText }],
@@ -104,13 +107,14 @@ for (const toolName of ['read', 'grep', 'find', 'ls', 'git', 'run', 'web_search'
     assert.equal(buildApprovalReviewPayload({
       toolName,
       repoRoot: 'C:\\work\\repo',
+      escalationReason: null,
       args: toolName === 'git' ? { operation: 'status' } : { command: 'git status --short' },
     }), null);
   });
 }
 
 test('an edit review request names the repository root and carries its payload after the command', () => {
-  const reviewPayload = buildApprovalReviewPayload({ toolName: 'write', args: { path: 'a.ts', content: 'x' }, repoRoot: 'C:\\work\\repo' });
+  const reviewPayload = buildApprovalReviewPayload({ toolName: 'write', args: { path: 'a.ts', content: 'x' }, repoRoot: 'C:\\work\\repo', escalationReason: null });
   assert.equal(buildApprovalReviewRequest({ repoRoot: 'C:\\work\\repo', toolName: 'write', command: 'write path="a.ts"', reviewPayload }), [
     APPROVAL_REVIEW_REQUEST_MARKER,
     'repository root: C:\\work\\repo',
@@ -140,6 +144,27 @@ test('the approver judges safety only and returns unsure for effects it cannot s
   assert.match(APPROVER_SYSTEM_PROMPT, /^- adding a host, IP address, origin, user, or key to an allowlist, trust list, or permission set$/mu);
 });
 
+// An escalated call never reaches the auto-reviewer, so the payload is where the person learns what the guard objected to.
+test('an escalated run payload names the objection the guard raised, beside the scripts it runs', () => {
+  const root = createManagedTempDir('siftkit-run-review-escalate-');
+  fs.writeFileSync(path.join(root, 'probe.ts'), "console.log('probe');\n", 'utf8');
+  const payload = buildApprovalReviewPayload({
+    toolName: 'run',
+    args: { command: 'node probe.ts $HOME' },
+    repoRoot: root,
+    escalationReason: '`$HOME` is outside the repository root C:\\work\\repo',
+  });
+  assert.deepEqual(parseJsonValueText(payload ?? ''), {
+    toolName: 'run',
+    escalation: '`$HOME` is outside the repository root C:\\work\\repo',
+    packageScripts: [],
+    scripts: [{ path: 'probe.ts', content: "console.log('probe');\n" }],
+  });
+  // An escalation with no script to show is still a payload: the reason is what the person needs.
+  assert.match(buildApprovalReviewPayload({ toolName: 'run', args: { command: 'ls $HOME' }, repoRoot: root, escalationReason: 'nothing to run' }) ?? '',
+    /"escalation": "nothing to run"/u);
+});
+
 const RunPayloadSchema = z.object({
   toolName: z.literal('run'),
   packageScripts: z.array(z.object({ name: z.string(), command: z.string().nullable() })),
@@ -152,7 +177,7 @@ function runReviewRepo(files: Record<string, string>) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), content);
   }
-  const text = (command: string) => buildApprovalReviewPayload({ toolName: 'run', args: { command }, repoRoot: root });
+  const text = (command: string) => buildApprovalReviewPayload({ toolName: 'run', args: { command }, repoRoot: root, escalationReason: null });
   const shown = (command: string) => RunPayloadSchema.parse(parseJsonValueText(text(command) ?? ''));
   return { text, shown, paths: (command: string) => shown(command).scripts.map((script) => script.path) };
 }

@@ -88,7 +88,7 @@ test('an auto-review that reaches no verdict aborts when nobody answers the esca
     turn: 1,
     toolName: 'git',
     command: "git operation=\"grep\" path=\"src1\" pattern=\"x\"",
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
 
   assert.deepEqual(decision, {
@@ -363,7 +363,7 @@ test('auto mode: a tool-bearing verdict cannot auto-approve', async () => {
     turn: 1,
     toolName: 'run',
     command: 'run command="cat file.txt"',
-    reviewPayload: null,
+    reviewPayload: null, manualReview: false,
   });
 
   assert.deepEqual(decision, { kind: 'approve' });
@@ -563,7 +563,7 @@ test('auto mode journals the reviewer verdict before it authorizes the tool', as
     evidenceRecorder: { recordApprovalReviewed: (evidence) => { reviewed.push(evidence); } },
   });
 
-  const decision = await gate.request({ call, turn: 1, toolName: 'write', command: 'write path="out.txt"', reviewPayload: null });
+  const decision = await gate.request({ call, turn: 1, toolName: 'write', command: 'write path="out.txt"', reviewPayload: null, manualReview: false });
 
   assert.deepEqual(decision, { kind: 'approve' });
   assert.equal(reviewed.length, 1);
@@ -581,7 +581,7 @@ test('auto mode refuses to review a chat tool that has no proposed identity to j
     evidenceRecorder: { recordApprovalReviewed: () => { throw new Error('never journaled'); } },
   });
   await assert.rejects(
-    gate.request({ turn: 1, toolName: 'write', command: 'write path="out.txt"', reviewPayload: null }),
+    gate.request({ turn: 1, toolName: 'write', command: 'write path="out.txt"', reviewPayload: null, manualReview: false }),
     /exact proposed tool identity/u,
   );
 });
