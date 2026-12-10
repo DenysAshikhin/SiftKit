@@ -102,6 +102,10 @@ import { AssistantRouteGuard, AssistantTokenStore } from './assistant-auth.ts';
 import { AssistantRateLimiter } from './assistant-rate-limiter.ts';
 import { StatusServerIdleGate } from './assistant-idle-gate.ts';
 import { StatusServerResidencyGate } from './assistant-residency-gate.ts';
+import { GmailService } from '../gmail/service.ts';
+import { GoogleOAuthTransport } from '../gmail/oauth.ts';
+import { releaseGmailCallbackListener } from './routes/gmail-callback-listener.ts';
+import { HttpClient } from '../lib/http-client.ts';
 
 // ---------------------------------------------------------------------------
 // Re-exports (preserves the public API expected by consumers & tests)
@@ -265,6 +269,29 @@ export function startStatusServer(options: StartStatusServerOptions = {}): Exten
     inferenceRunFlushQueue,
     options.managedEngineHost ?? createSystemManagedEngineHost(),
   );
+  // The one OS secret protector this process uses, shared by both things that seal secrets: the
+  // assistant's backup keys and the Gmail credential files.
+  const dataProtector = options.dataProtector ?? new DpapiDataProtector();
+  // The base URL the routes hand out. `host` may be a wildcard bind address (0.0.0.0); a base URL
+  // must be dialable, so resolve the connect host instead. `getServiceBaseUrl` below reports this same
+  // value until the server is listening, which is when the listening port replaces the requested one.
+  const requestedBaseUrl = `http://${getStatusServerConnectHost()}:${requestedPort}`;
+  // One Gmail service for the whole process, so the Settings routes and the mail tools ask the same
+  // sealed store about the same mailboxes. It owns no origin: the call that starts a consent carries the
+  // base URL the caller is answering for. `Gmail` can change at runtime, so a route takes a
+  // `withConfig` view per request; no second store, flow or token cache is ever built.
+  const gmailHttp = new HttpClient();
+  // `options.gmail` is the test seam the route suite drives a real consent through, exactly like
+  // `options.engineService`; production always composes the real one over the store and Google above.
+  const gmail = options.gmail ?? new GmailService({
+    config: initialConfig.Gmail,
+    privateModeActive: initialConfig.Assistant.PrivateMode.Active,
+    runtimeRoot: getRuntimeRoot(),
+    clock: new SystemClock(),
+    http: gmailHttp,
+    dataProtector,
+    transport: new GoogleOAuthTransport(gmailHttp),
+  });
   const ctx: ServerContext = {
     configPath,
     statusPath,
@@ -273,6 +300,7 @@ export function startStatusServer(options: StartStatusServerOptions = {}): Exten
     disableManagedEngineStartup,
     engineService,
     gpuMemoryProbe: options.gpuMemoryProbe ?? new NvidiaSmiGpuMemoryProbe(GPU_MEMORY_STATUS_CACHE_MS),
+    gmail,
     repoAgentRunStore,
     repoAgentSessions: new RepoAgentSessionManager({ store: repoAgentRunStore, engine: engineService }),
     orchestratorRunStore,
@@ -286,10 +314,10 @@ export function startStatusServer(options: StartStatusServerOptions = {}): Exten
     server: null,
     getServiceBaseUrl() {
       const address = ctx.server?.address?.();
-      const port = typeof address === 'object' && address ? address.port : requestedPort;
-      // `host` may be a wildcard bind address (0.0.0.0); a base URL must be
-      // dialable, so resolve the connect host instead.
-      return `http://${getStatusServerConnectHost()}:${port}`;
+      // Once the server is listening its own port is the dialable one; before that, the requested one.
+      return typeof address === 'object' && address
+        ? `http://${getStatusServerConnectHost()}:${address.port}`
+        : requestedBaseUrl;
     },
     metrics,
     statusRuns: new StatusRunRegistry(),
@@ -405,7 +433,7 @@ export function startStatusServer(options: StartStatusServerOptions = {}): Exten
         ),
         config: initialConfig.Assistant,
         configWriter: new StatusServerAssistantConfigWriter(configPath),
-        dataProtector: options.dataProtector ?? new DpapiDataProtector(),
+        dataProtector,
         imageCapability: new ManagedRuntimeImageCapabilityProvider(
           presetRuntimeCoordinator, ctx.appliedModelPresetState,
         ),
@@ -506,6 +534,9 @@ export function startStatusServer(options: StartStatusServerOptions = {}): Exten
       return server;
     }
     closeRequested = true;
+    // A `Gmail.CallbackPort` consent listener nobody arrived at is this process's to hand back; the port
+    // it holds is the one thing a restarting server cannot share.
+    releaseGmailCallbackListener(gmail);
     // Stop scheduling and abort owned children first; the close handler awaits their settlement.
     void orchestratorRuns.shutdown().catch(() => {});
     void ctx.repoAgentSessions.disposeBackgroundJobs();
@@ -534,6 +565,16 @@ export function startStatusServer(options: StartStatusServerOptions = {}): Exten
         } finally {
           ctx.engineBootstrap.inProgress = false;
         }
+      }
+      // The mail tools and the connected addresses are answered from a cache, so it is warmed once here.
+      // An unreadable credential file is a degraded start, never a crash: the reason rides the ordinary
+      // startup warning and the mail tools simply stay off.
+      try {
+        await gmail.refresh();
+      } catch (error) {
+        const message = `Gmail startup refresh failed; no mailbox is read until it is fixed: ${getErrorMessage(error)}`;
+        startupWarning = startupWarning === null ? message : `${startupWarning}; ${message}`;
+        process.stderr.write(`[siftKitStatus] ${message}\n`);
       }
       publishStatus(ctx);
       const address = server.address();

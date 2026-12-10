@@ -24,6 +24,7 @@ import { ContextWarningProgressEventSchema, type LockWaitProgressEvent } from '.
 import { ActivitySummaryProgressEventSchema } from './engine/activity-summary-collector.ts';
 import type { RepoSearchTaskKind } from './task-kind.ts';
 import type { MockPlannerResponseInput } from '../planner-protocol/mock-response.ts';
+import type { GmailTools } from '../gmail/tools-types.ts';
 import { ChatStreamQueuedUserMessageSchema } from '@siftkit/contracts';
 
 export type { ActivitySummaryCategory, ActivitySummaryEntry, ActivitySummaryProgressEvent } from './engine/activity-summary-collector.ts';
@@ -235,6 +236,13 @@ export type RepoSearchExecutionRequest = {
    * Chat sets it from the session toggle; repo-search and repo-agent leave it unset.
    */
   webToolsEnabled?: boolean;
+  /**
+   * The Gmail extension this run may read, threaded along the same chain as the run's web tools: the
+   * surface that has a mail capability hands the object over, and its ABSENCE is the honest answer to
+   * "this run has no mail capability". `offersTools()` answers the rest — extension off, private mode
+   * on, or no mailbox connected — and the mail tool descriptions name only what that reports.
+   */
+  gmail?: GmailTools;
   history?: ChatMessage[];
   systemPrompt?: string;
   thinkingEnabled?: boolean;

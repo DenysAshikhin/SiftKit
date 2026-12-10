@@ -180,6 +180,7 @@ test('fresh schema carries current backend, web-search, timeline, and assistant 
     assert.equal(appConfigColumns.includes('server_exl3_json'), true);
     assert.equal(appConfigColumns.includes('web_search_json'), true);
     assert.equal(appConfigColumns.includes('assistant_json'), true);
+    assert.equal(appConfigColumns.includes('gmail_json'), true);
     assert.equal(appConfigColumns.includes('backend'), false);
     assert.equal(appConfigColumns.some((name) => name.startsWith(REMOVED_BACKEND_COLUMN_PREFIX)), false);
     assert.deepEqual(appConfigColumns.filter((name) => name.startsWith('server_')).sort(), [

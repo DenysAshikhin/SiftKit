@@ -2,12 +2,14 @@ import type { PlannerToolDefinition } from '../planner-protocol/json-schema.ts';
 import { BACKGROUND_JOB_TOOL_NAME, ORCHESTRATOR_TOOL_NAMES, WEB_CHAT_TOOL_NAMES } from '../planner-protocol/repo-search.ts';
 import type { PresetSystemContext } from '../preset-system-context.ts';
 import { PresetSystemPromptComposer } from '../preset-system-prompt.ts';
+import { applyGmailToolPolicy } from '../gmail/tool-policy.ts';
 import { applyWebToolPolicy, resolveWebToolPolicy } from '../web-search/tool-policy.ts';
 import type { WebSearchConfig } from '../web-search/types.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from './planner-protocol.ts';
 import {
   buildAgentSystemPrompt,
   buildBackgroundJobInstructions,
+  buildGmailToolInstructions,
   buildOrchestratorSystemPrompt,
   buildTaskSystemPrompt,
   buildWebChatToolInstructions,
@@ -20,6 +22,13 @@ type RunSystemPromptBase = {
   webSearch: WebSearchConfig;
   /** Explicit per-run web intent; `undefined` defers to `WebSearch.EnabledDefault`. */
   webToolsEnabled: boolean | undefined;
+  /**
+   * The mailboxes this surface can read, named in the mail tool descriptions. Its ABSENCE is the honest
+   * answer to "this surface has no mail capability": the three mail tools are then dropped from the
+   * offered set exactly as a disabled web policy drops the web tools, so no run is told it can read a
+   * mailbox it cannot reach.
+   */
+  gmailAccounts?: readonly string[];
   visionEnabled: boolean;
   /** True only for runs bound to a durable web chat. */
   webChatTools: boolean;
@@ -54,11 +63,15 @@ export function resolveRunSystemPrompt(request: RunSystemPromptRequest): Resolve
     ...(request.orchestratorTools ? ORCHESTRATOR_TOOL_NAMES : []),
   ];
   const toolDefinitions = resolveRepoSearchPlannerToolDefinitions(
-    applyWebToolPolicy(
-      allowedTools,
-      resolveWebToolPolicy(request.webSearch, request.webToolsEnabled),
+    applyGmailToolPolicy(
+      applyWebToolPolicy(
+        allowedTools,
+        resolveWebToolPolicy(request.webSearch, request.webToolsEnabled),
+      ),
+      request.gmailAccounts,
     ),
     request.visionEnabled,
+    request.gmailAccounts,
   );
   const baseSystemPrompt = request.promptKind === 'chat'
     ? request.chatSystemPrompt
@@ -69,7 +82,7 @@ export function resolveRunSystemPrompt(request: RunSystemPromptRequest): Resolve
         : buildTaskSystemPrompt(request.systemContext, toolDefinitions);
   // Shared guidance blocks for tools that ride on a surface, whatever base prompt the run kind uses.
   const toolNames = toolDefinitions.map(({ function: definition }) => definition.name);
-  const systemPrompt = [baseSystemPrompt, buildBackgroundJobInstructions(toolNames), buildWebChatToolInstructions(toolNames)].filter((section) => section.length > 0).join('\n\n');
+  const systemPrompt = [baseSystemPrompt, buildBackgroundJobInstructions(toolNames), buildWebChatToolInstructions(toolNames), buildGmailToolInstructions(toolNames)].filter((section) => section.length > 0).join('\n\n');
   return {
     systemPrompt: new PresetSystemPromptComposer(request.promptPrefix, request.systemContext)
       .compose(systemPrompt, request.additionalPromptPrefix),

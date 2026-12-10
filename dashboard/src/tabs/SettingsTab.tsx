@@ -10,6 +10,7 @@ import {
   type SettingsSectionId,
 } from '../settings-sections.ts';
 import { SettingsSectionField } from '../settings/SettingsFields.tsx';
+import { ExtensionsGmailCard } from '../settings/ExtensionsGmailCard.tsx';
 import { useInferenceRuntimeStatus } from '../hooks/useInferenceRuntimeStatus.ts';
 import type {
   DashboardConfig,
@@ -383,6 +384,9 @@ export function SettingsTab(props: SettingsTabProps) {
   };
 
   const renderSettingsSection = (): ReactNode => {
+    // The extensions card answers for itself: it reads /dashboard/gmail and polls its own consent, so
+    // it needs no part of the settings draft controller.
+    if (activeSettingsSection === 'extensions') return <ExtensionsGmailCard />;
     if (!dashboardConfig) return null;
     if (activeSettingsSection === 'general') return renderGeneralSection();
     if (activeSettingsSection === 'tool-policy') return renderToolPolicySection();

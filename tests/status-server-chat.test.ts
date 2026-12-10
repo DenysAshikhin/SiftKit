@@ -19,7 +19,7 @@ import {
 import { getDefaultConfigObject } from '../src/config/defaults.ts';
 import { mergeConfig } from '../src/config/normalization.ts';
 import { buildChatPromptContext } from '../src/status-server/chat-prompt-context.ts';
-import { resolveChatRunAllowedTools } from '../src/status-server/chat-operation-preset.ts';
+import { NO_CHAT_GMAIL, resolveChatRunAllowedTools } from '../src/status-server/chat-operation-preset.ts';
 import { INTERACTIVE_REPO_TOOL_NAMES } from '../src/planner-protocol/repo-search.ts';
 import { normalizeConfig } from '../src/status-server/config-store.ts';
 import { estimateTokenCount, StoredChatSessionSchema, type ChatSession } from '../src/state/chat-sessions.ts';
@@ -240,7 +240,7 @@ test('buildChatSystemContent contains only system prompt and explicit web instru
   chatPreset.promptPrefix = 'custom system prompt';
 
   const systemContent = buildChatSystemContent(config, session);
-  const promptContext = buildChatPromptContext(config, session);
+  const promptContext = buildChatPromptContext(config, session, NO_CHAT_GMAIL);
 
   assert.match(systemContent, /coder friendly assistant/u);
   assert.doesNotMatch(systemContent, /custom system prompt/u);
@@ -252,7 +252,7 @@ test('buildChatPromptContext shows a plain chat session the web chat tools it is
   const session = createSession();
   session.webSearchEnabled = false;
 
-  const context = buildChatPromptContext(createConfig(), session);
+  const context = buildChatPromptContext(createConfig(), session, NO_CHAT_GMAIL);
 
   assert.equal(context.label, 'System prompt and tool schema');
   assert.match(context.content, /coder friendly assistant/u);
@@ -270,6 +270,7 @@ test('buildChatPromptContext rejects a session without an exact preset id', () =
     () => buildChatPromptContext(
       createConfig(),
       session,
+      NO_CHAT_GMAIL,
     ),
     /Chat session presetId is required\./u,
   );
@@ -288,7 +289,7 @@ test('buildChatPromptContext exposes repo-search tool schema', () => {
   }
   repoSearchPreset.allowedTools = ['grep'];
   repoSearchPreset.promptPrefix = 'extra repo instruction';
-  const context = buildChatPromptContext(config, session);
+  const context = buildChatPromptContext(config, session, NO_CHAT_GMAIL);
 
   assert.match(context.content, /System prompt/u);
   assert.match(context.content, /You are a repo-search planner/u);
@@ -305,7 +306,7 @@ test('buildChatPromptContext exposes the repo-agent system prompt and interactiv
   session.planRepoRoot = process.cwd();
   session.webSearchEnabled = false;
 
-  const context = buildChatPromptContext(createConfig(), session);
+  const context = buildChatPromptContext(createConfig(), session, NO_CHAT_GMAIL);
 
   assert.equal(context.label, 'System prompt and tool schema');
   assert.match(context.content, /repository coding agent/u);
@@ -328,12 +329,12 @@ test('buildChatPromptContext follows the session web-search toggle for repo-agen
   session.planRepoRoot = process.cwd();
 
   session.webSearchEnabled = true;
-  const withWeb = buildChatPromptContext(config, session);
+  const withWeb = buildChatPromptContext(config, session, NO_CHAT_GMAIL);
   assert.match(withWeb.content, /expert coding assistant operating inside SiftKit/u);
   assert.match(withWeb.content.split('## Tool schema')[1] || '', /"web_search"/u);
 
   session.webSearchEnabled = false;
-  const withoutWeb = buildChatPromptContext(config, session);
+  const withoutWeb = buildChatPromptContext(config, session, NO_CHAT_GMAIL);
   const offlineSchema = withoutWeb.content.split('## Tool schema')[1] || '';
   assert.doesNotMatch(offlineSchema, /"web_search"/u);
   assert.doesNotMatch(offlineSchema, /"web_fetch"/u);
@@ -887,7 +888,7 @@ test('buildChatSessionResponse mirrors the stored repo root onto the wire sessio
   const config = createConfig();
   const session = createSession();
 
-  const response = buildChatSessionResponse(config, createManagedTempDir('chat-response-root-'), mockChatSession({ ...session, planRepoRoot: 'C:/srv/pinned' }));
+  const response = buildChatSessionResponse(config, createManagedTempDir('chat-response-root-'), mockChatSession({ ...session, planRepoRoot: 'C:/srv/pinned' }), NO_CHAT_GMAIL);
 
   assert.equal(response.session.planRepoRoot, 'C:/srv/pinned');
 });
@@ -898,8 +899,14 @@ test('every web chat launch path takes its tool surface from one resolver', () =
   if (!preset) throw new Error('Default repo-search preset is missing.');
   preset.allowedTools = ['grep'];
   assert.deepEqual(resolveChatRunAllowedTools({ operation: 'repo-agent' }), [...INTERACTIVE_REPO_TOOL_NAMES]);
-  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: true }), ['web_search', 'web_fetch']);
-  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: false }), []);
+  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: true, gmailEnabled: false }), ['web_search', 'web_fetch']);
+  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: false, gmailEnabled: false }), []);
+  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: false, gmailEnabled: true }), [
+    'gmail_search', 'gmail_read', 'gmail_labels',
+  ]);
+  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: true, gmailEnabled: true }), [
+    'web_search', 'web_fetch', 'gmail_search', 'gmail_read', 'gmail_labels',
+  ]);
   const repoSearch = resolveChatRunAllowedTools({ operation: 'repo-search', config, preset });
   assert.ok(repoSearch.includes('grep') && repoSearch.includes('web_search'));
   assert.equal(repoSearch.includes('read'), false);

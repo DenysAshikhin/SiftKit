@@ -886,7 +886,8 @@ export function insertChatMessages(
         ? ToolActivityKindSchema.parse(message.toolCallActivityKind)
         : null,
       activitySubject?.kind ?? null,
-      activitySubject?.kind === 'file' || activitySubject?.kind === 'host'
+      // Every subject kind but `none` carries its value, so a new kind cannot be persisted nameless.
+      activitySubject !== null && activitySubject.kind !== 'none'
         ? activitySubject.value
         : null,
       toNullableNonNegativeInteger(message.toolCallTurn),

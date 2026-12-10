@@ -14,7 +14,7 @@ import {
   type MutableJsonObject,
 } from '../../src/lib/json-types.ts';
 import type { Exl3EngineConfig, InferenceConfig, SiftConfig } from '../../src/config/types.ts';
-import { DEFAULT_ASSISTANT_CONFIG } from '../../src/config/defaults.ts';
+import { DEFAULT_ASSISTANT_CONFIG, DEFAULT_GMAIL_CONFIG } from '../../src/config/defaults.ts';
 import { UPGRADED_PRESET_FIELDS } from './stored-preset-fields.ts';
 
 // Chat-request view types are derived from runtime schemas so the JSON catchall
@@ -152,6 +152,7 @@ export function getDefaultConfig(): SiftConfig {
       FetchMaxCharacters: 12000,
     },
     Assistant: DEFAULT_ASSISTANT_CONFIG,
+    Gmail: DEFAULT_GMAIL_CONFIG,
   };
 }
 

@@ -32,6 +32,7 @@ import type { QuestionGate } from './question-gate.ts';
 import type { SubmissionGate } from './submission-gate.ts';
 import type { OrchestratorToolHost } from './orchestrator-tool-host.ts';
 import type { BackgroundJobs } from './background-jobs.ts';
+import type { GmailTools } from '../../gmail/tools-types.ts';
 import { InferenceThroughputSchema, type ThroughputAuditOperation } from '@siftkit/contracts';
 
 // ---------------------------------------------------------------------------
@@ -289,6 +290,12 @@ export type RunTaskLoopOptions = {
   orchestratorTools?: OrchestratorToolHost;
   /** The run's background jobs; absent wherever `job` is not offered. */
   backgroundJobs?: BackgroundJobs;
+  /**
+   * The Gmail extension this run may read, from the run request. Its ABSENCE is the honest answer to
+   * "this run has no mail capability": the mail tools then refuse with the Settings pointer, and the
+   * run's `Gmail.RequestsPerRun` budget they would have shared is never spent.
+   */
+  gmail?: GmailTools;
   statusUpdates?: boolean;
 };
 

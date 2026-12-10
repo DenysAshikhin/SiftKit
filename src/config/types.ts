@@ -3,6 +3,7 @@ import type {
   AssistantConfig as ContractAssistantConfig,
   Exl3EngineConfig as ContractExl3EngineConfig,
   Exl3RamDiskConfig as ContractExl3RamDiskConfig,
+  GmailConfig as ContractGmailConfig,
   InferenceBackendId as ContractInferenceBackendId,
   InferenceConfig as ContractInferenceConfig,
   InferenceProcessState as ContractInferenceProcessState,
@@ -39,6 +40,7 @@ export type ServerModelPresetsConfig = ContractServerModelPresetsConfig;
 export type SiftConfig = ContractSiftConfig;
 export type DashboardConfig = ContractDashboardConfig;
 export type AssistantConfig = ContractAssistantConfig;
+export type GmailConfig = ContractGmailConfig;
 
 export type {
   WebSearchProviderId,

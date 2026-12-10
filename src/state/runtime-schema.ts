@@ -348,6 +348,7 @@ export function initializeRuntimeSchema(database: RuntimeDatabase): void {
       presets_json TEXT NOT NULL,
       web_search_json TEXT NOT NULL DEFAULT '{}',
       assistant_json TEXT NOT NULL DEFAULT '{}',
+      gmail_json TEXT NOT NULL DEFAULT '{}',
       updated_at_utc TEXT NOT NULL
     );
 

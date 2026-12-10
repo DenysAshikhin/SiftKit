@@ -154,6 +154,7 @@ export type TestConfig = Dict & {
 export function getDefaultConfig(): TestConfig {
   return {
     Assistant: getDefaultConfigObject().Assistant,
+    Gmail: getDefaultConfigObject().Gmail,
     Version: '0.1.0',
     PolicyMode: 'conservative',
     RawLogRetention: true,

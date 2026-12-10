@@ -51,6 +51,7 @@ import type { QuestionGate } from './engine/question-gate.ts';
 import type { SubmissionGate } from './engine/submission-gate.ts';
 import type { OrchestratorToolHost } from './engine/orchestrator-tool-host.ts';
 import type { BackgroundJobs } from './engine/background-jobs.ts';
+import type { GmailTools } from '../gmail/tools-types.ts';
 
 export { type RunTaskLoopOptions, type TaskDefinition, type TaskResult } from './engine/task-loop.ts';
 
@@ -177,6 +178,8 @@ export async function runRepoSearch(options: {
   submissionGate?: SubmissionGate;
   orchestratorTools?: OrchestratorToolHost;
   backgroundJobs?: BackgroundJobs;
+  /** The Gmail extension this run may read; absent means the mail tools cannot be offered or answered. */
+  gmail?: GmailTools;
   statusUpdates?: boolean;
 }): Promise<{ scorecard: Scorecard; turnRecords: TurnTokenRecord[] }> {
   throwIfAborted(options.abortSignal);
@@ -266,6 +269,7 @@ export async function runRepoSearch(options: {
       submissionGate: options.submissionGate,
       orchestratorTools: options.orchestratorTools,
       backgroundJobs: options.backgroundJobs,
+      gmail: options.gmail,
       statusUpdates: options.statusUpdates,
     });
     const result = await loop.run();

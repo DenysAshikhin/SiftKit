@@ -47,6 +47,9 @@ const SUMMARY_TOOL_OPTIONS: DashboardPresetToolName[] = ['find_text', 'read_line
 const REPO_TOOL_OPTIONS: DashboardPresetToolName[] = ['read', 'grep', 'find', 'ls', 'git'];
 const WEB_TOOL_OPTIONS: DashboardPresetToolName[] = ['web_search', 'web_fetch'];
 const AGENT_TOOL_OPTIONS: DashboardPresetToolName[] = ['write', 'edit', 'run'];
+// The mail tools are nameable by a preset yet granted by no operation-mode tier, so they join the editor
+// surface after the tiers instead of joining one of them.
+const GMAIL_TOOL_OPTIONS: DashboardPresetToolName[] = ['gmail_search', 'gmail_read', 'gmail_labels'];
 const FULL_TOOL_OPTIONS: DashboardPresetToolName[] = [...REPO_TOOL_OPTIONS, ...WEB_TOOL_OPTIONS, ...AGENT_TOOL_OPTIONS];
 
 test('PRESET_TOOL_OPTIONS exposes every supported tool exactly once', () => {
@@ -56,6 +59,7 @@ test('PRESET_TOOL_OPTIONS exposes every supported tool exactly once', () => {
     ...REPO_TOOL_OPTIONS,
     ...WEB_TOOL_OPTIONS,
     ...AGENT_TOOL_OPTIONS,
+    ...GMAIL_TOOL_OPTIONS,
   ] satisfies DashboardPresetToolName[]);
 });
 

@@ -31,7 +31,6 @@ test('schema 104 gives sessions and recorded runs an inherited reasoning effort,
   const seeded = seedSchema104();
 
   const database = getRuntimeDatabase(seeded.path);
-  assert.equal(CURRENT_SCHEMA_VERSION, 105);
   assert.equal(getSchemaVersion(database), CURRENT_SCHEMA_VERSION);
   const store = new ChatJournalStore(database);
   assert.equal(store.readRun(seeded.operationId)?.settings?.reasoningEffortOverride, null);

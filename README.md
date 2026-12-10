@@ -184,6 +184,9 @@ A local React/Vite dashboard (served by the status server) exposes:
 
 Start it with `npm run start:dashboard` during development, or use the built assets served by the status server.
 
+### Mail extension (Gmail)
+Read-only Gmail ships as an opt-in extension with three tools — `gmail_search`, `gmail_read`, and `gmail_labels` — that answer mail questions from plain chat and from agent runs with no shell, no approval card, and no repository-local script. Enable it under **Settings → Extensions → Gmail** and follow the five linked steps: create a Google Cloud project, enable the Gmail API, fill in the OAuth consent screen (the read-only scope plus every address to read as a test user), create a **Desktop app** OAuth client, then connect. Paste the downloaded Google OAuth client — or an id/secret pair — and connect one or more mailboxes; each consent runs in the browser and the refresh token stays sealed on the machine. The consent only ever asks for the `gmail.readonly` scope, so reading is all the extension can do mechanically — there is no send, modify, or delete path to grant. Turning the switch off, enabling private mode, or having no connected mailbox removes the three tools from every surface (chat tool list, planner protocol, preset matrices), and a mail call made without them is refused with the Settings path rather than a guess.
+
 ## Architecture
 
 SiftKit is split into two processes:

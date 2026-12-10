@@ -76,6 +76,7 @@ function createConfig(): DashboardConfig {
       FetchMaxCharacters: 12000,
     },
     Assistant: getDefaultConfigObject().Assistant,
+    Gmail: getDefaultConfigObject().Gmail,
     Server: {
       ModelPresets: {
         Presets: [defaultPreset, qwenPreset],

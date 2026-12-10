@@ -1,6 +1,7 @@
 import { z } from '../../lib/zod.ts';
 import { JsonRecordReader } from '../../lib/json-record-reader.ts';
 import type { AgentLoopToolAction } from '../../agent-loop/types.ts';
+import { GMAIL_TOOL_OPERATIONS, isGmailToolName, type GmailToolName } from '../../planner-protocol/repo-search.ts';
 import type { TaskCommand } from '../prompts.ts';
 
 export const ActivitySummaryCategorySchema = z.enum([
@@ -10,6 +11,7 @@ export const ActivitySummaryCategorySchema = z.enum([
   'edited_files',
   'tests',
   'web',
+  'mail',
 ]);
 
 export const ActivitySummaryEntrySchema = z.object({
@@ -46,6 +48,11 @@ function isTestCommand(command: string): boolean {
 }
 
 function classifyToolName(toolName: string): ActivitySummaryCategory | null {
+  // The mail tools are one list (`GMAIL_TOOL_NAMES`), so the category is decided by that list, not by
+  // a second copy of its names.
+  if (isGmailToolName(toolName)) {
+    return 'mail';
+  }
   switch (toolName) {
     case 'read':
       return 'read_files';
@@ -66,8 +73,22 @@ function classifyToolName(toolName: string): ActivitySummaryCategory | null {
   }
 }
 
+/**
+ * A mail label is an arguments digest: which mailbox was asked and how many hits were wanted. Message
+ * text, subject lines, and message ids stay in the tool result — an activity summary survives a run.
+ */
+function extractMailLabel(toolName: GmailToolName, reader: JsonRecordReader): string {
+  const mailbox = reader.optionalString('account') ?? 'all mailboxes';
+  const max = reader.number('max');
+  const count = max === null ? '' : ` max=${max}`;
+  return `${GMAIL_TOOL_OPERATIONS[toolName]} ${mailbox}${count}`;
+}
+
 function extractLabel(toolName: string, action: AgentLoopToolAction): string {
   const reader = new JsonRecordReader(action.args);
+  if (isGmailToolName(toolName)) {
+    return extractMailLabel(toolName, reader);
+  }
   if (toolName === 'read' || toolName === 'edit' || toolName === 'write') {
     return reader.optionalString('path') || 'unknown';
   }

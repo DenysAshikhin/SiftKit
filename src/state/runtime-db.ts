@@ -41,6 +41,7 @@ import { upgradeOrchestratorRunSummary } from './schema-upgrades/orchestrator-ru
 import { upgradeModelPresetDraftMaxRows } from './schema-upgrades/model-preset-draft-max-rows.ts';
 import { upgradeRemoveChatProgress } from './schema-upgrades/chat-progress-removal.ts';
 import { upgradeModelPresetToolFormat } from './schema-upgrades/model-preset-tool-format.ts';
+import { upgradeGmailConfig } from './schema-upgrades/gmail-config.ts';
 import type { RuntimeDatabase } from './database-handle.ts';
 export type { RuntimeDatabase } from './database-handle.ts';
 
@@ -51,7 +52,7 @@ const PageCountRowSchema = z.object({ page_count: z.number().nullable() });
 const ObjectCountRowSchema = z.object({ object_count: z.number() });
 const RuntimeSchemaTableRowSchema = z.object({ type: z.literal('table') });
 
-export const CURRENT_SCHEMA_VERSION = 105;
+export const CURRENT_SCHEMA_VERSION = 106;
 const RUNTIME_DATABASE_FILE = 'runtime.sqlite';
 
 type SchemaUpgradeStep = { from: number; apply(database: RuntimeDatabase): void };
@@ -102,6 +103,7 @@ const SCHEMA_UPGRADES: readonly SchemaUpgradeStep[] = [
   { from: 102, apply: upgradeRemoveChatProgress },
   { from: 103, apply: upgradeModelPresetToolFormat },
   { from: 104, apply: upgradeChatReasoningEffort },
+  { from: 105, apply: upgradeGmailConfig },
 ];
 
 function findUpgradeChain(fromVersion: number): SchemaUpgradeStep[] | null {

@@ -45,9 +45,16 @@ function Composer({ initialSkill, events }: { initialSkill: string | null; event
         onClose={() => setCaret(null)} />
       <textarea aria-label="Message" value={draft}
         onChange={(event) => { setDraft(event.target.value); setCaret(event.target.selectionStart); }}
+        onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
         onKeyDown={(event) => { if (palette.current?.handleKey(event.key)) event.preventDefault(); }} />
     </>
   );
+}
+
+function optionOf(skill: string): HTMLElement {
+  const option = screen.getAllByRole('option').find((entry) => entry.querySelector('.n')?.textContent === `/${skill}`);
+  if (option === undefined) throw new Error(`No palette option for /${skill}`);
+  return option;
 }
 
 function renderComposer(initialSkill: string | null = null): Events {
@@ -76,6 +83,32 @@ test('typing a slash query lists matching valid skills and the keyboard picks on
   fireEvent.change(input, { target: { value: 'again /' } });
   await screen.findByText('/deploy');
   assert.equal(counter.requests, 2, 'each opening re-reads the folder');
+});
+
+test('Tab picks without moving focus out of the composer', async () => {
+  serveSkills(() => new Response(JSON.stringify(SKILLS)));
+  const events = renderComposer();
+  const input = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(input, { target: { value: 'use /re' } });
+  await screen.findByText('/review');
+  const tab = fireEvent.keyDown(input, { key: 'Tab' });
+  assert.equal(tab, false, 'the pick consumes Tab so focus stays in the composer');
+  assert.deepEqual(events.picks, [['read-logs', 'use ']]);
+});
+
+test('pressing a mouse button on an option picks it', async () => {
+  serveSkills(() => new Response(JSON.stringify(SKILLS)));
+  const events = renderComposer();
+  const input = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(input, { target: { value: '/re' } });
+  await screen.findByText('/review');
+  fireEvent.mouseDown(screen.getByRole('option', { selected: true }));
+  assert.deepEqual(events.picks, [['read-logs', '']], 'mouse-down picks the highlighted option');
+
+  fireEvent.change(input, { target: { value: 'see /re' } });
+  await screen.findByText('/review');
+  fireEvent.mouseDown(optionOf('review'));
+  assert.deepEqual(events.picks.slice(1), [['review', 'see ']], 'mouse-down picks the option under the pointer, not the highlighted one');
 });
 
 test('Esc closes the palette, and typing reopens it', async () => {

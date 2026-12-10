@@ -59,6 +59,7 @@ import {
   ChatGroundingPolicy,
 } from '../chat-grounding-policy.ts';
 import { WebResearchTools } from '../../web-search/web-research-tools.ts';
+import { GmailRequestBudget } from '../../gmail/client.ts';
 import { throwIfAborted } from '../../lib/abort.ts';
 import { toError } from '../../lib/errors.ts';
 import { SilentProgressWriter } from '../../lib/progress-writer.ts';
@@ -164,6 +165,8 @@ export class TaskLoop {
   private readonly maxTurns: number;
   private readonly maxInvalidResponses: number;
   private readonly webTools: WebResearchTools;
+  /** The run's single `Gmail.RequestsPerRun` budget, charged by every mail call the run makes. */
+  private readonly gmailBudget: GmailRequestBudget;
   private readonly tokenUsage: TokenUsageTracker;
   private readonly toolStats: ToolStatsRecorder;
   private readonly budget: TurnBudget;
@@ -233,6 +236,9 @@ export class TaskLoop {
     this.maxTurns = Math.max(1, Number(options.maxTurns || DEFAULT_MAX_TURNS));
     this.maxInvalidResponses = Math.max(1, Number(options.maxInvalidResponses || DEFAULT_MAX_INVALID_RESPONSES));
     this.webTools = buildWebToolsForTaskLoop(options.config);
+    // Built once for the run, like the web tools above: a runaway mail loop stops at the configured
+    // `Gmail.RequestsPerRun` instead of at an arbitrary call count, and the next run starts fresh.
+    this.gmailBudget = new GmailRequestBudget(options.config.Gmail.RequestsPerRun);
     this.useEstimatedTokensOnly = Array.isArray(options.mockResponses);
     this.tokenUsage = new TokenUsageTracker(options.config, this.useEstimatedTokensOnly);
     this.toolStats = new ToolStatsRecorder();
@@ -358,6 +364,8 @@ export class TaskLoop {
       chatWebGroundingPolicy: this.chatWebGroundingPolicy,
       ignorePolicy: this.ignorePolicy,
       webTools: this.webTools,
+      gmail: options.gmail,
+      gmailBudget: this.gmailBudget,
       budget: this.budget,
       tokenUsage: this.tokenUsage,
       toolStats: this.toolStats,

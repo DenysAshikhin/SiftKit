@@ -205,6 +205,29 @@ export const ShowImageToolArgsSchema = z.object({
   path: PathSchema,
 }).strict();
 
+/**
+ * The three mail tools. The `Gmail.MaxMessages` ceiling on `max` is deliberately absent: it is runtime
+ * config the client clamps against (`src/gmail/client.ts`), so naming it here would be a second copy of
+ * a limit that can move in Settings. `GmailSearchArgs`, `GmailReadArgs` and `GmailLabelsArgs` in
+ * `src/gmail/tools-types.ts` are the shapes these parse into.
+ */
+export const GmailSearchToolArgsSchema = z.object({
+  q: RequiredTrimmedTextSchema.describe("Gmail's own search query, e.g. 'from:ana@example.com is:unread'").optional(),
+  label: RequiredTrimmedTextSchema.describe('One label id or name to search within').optional(),
+  account: RequiredTrimmedTextSchema.describe('One connected mailbox; omitted asks every connected one').optional(),
+  max: PositiveIntegerSchema.describe('Maximum hits per mailbox, clamped to Gmail.MaxMessages').optional(),
+}).strict();
+
+export const GmailReadToolArgsSchema = z.object({
+  id: RequiredTrimmedTextSchema.describe('The message id a gmail_search row returned'),
+  account: RequiredTrimmedTextSchema.describe('The mailbox holding the id; omitted asks the connected ones in order').optional(),
+  full: z.boolean().describe('Ask for more of the body than the default truncation').optional(),
+}).strict();
+
+export const GmailLabelsToolArgsSchema = z.object({
+  account: RequiredTrimmedTextSchema.describe('One connected mailbox; omitted asks every connected one').optional(),
+}).strict();
+
 export const REPO_TOOL_ARGUMENT_SCHEMAS = {
   read: ReadToolArgsSchema,
   grep: GrepToolArgsSchema,
@@ -219,6 +242,9 @@ export const REPO_TOOL_ARGUMENT_SCHEMAS = {
   web_fetch: WebFetchToolArgsSchema,
   ask_user: AskUserToolArgsSchema,
   show_image: ShowImageToolArgsSchema,
+  gmail_search: GmailSearchToolArgsSchema,
+  gmail_read: GmailReadToolArgsSchema,
+  gmail_labels: GmailLabelsToolArgsSchema,
   save_plan: OrchestratorSavePlanArgsSchema,
   update_tasks: OrchestratorUpdateTasksArgsSchema,
   change_approach: OrchestratorChangeApproachArgsSchema,
@@ -242,6 +268,9 @@ const REPO_EXECUTABLE_TOOL_CALLS = [
   z.object({ toolName: z.literal('web_search'), args: WebSearchToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('web_fetch'), args: WebFetchToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('show_image'), args: ShowImageToolArgsSchema }).strict(),
+  z.object({ toolName: z.literal('gmail_search'), args: GmailSearchToolArgsSchema }).strict(),
+  z.object({ toolName: z.literal('gmail_read'), args: GmailReadToolArgsSchema }).strict(),
+  z.object({ toolName: z.literal('gmail_labels'), args: GmailLabelsToolArgsSchema }).strict(),
 ] as const;
 
 /** What the repository executes; ask_user is answered by the person in the chat, never run here. */
@@ -289,3 +318,6 @@ export type GitToolArgs = z.infer<typeof GitToolArgsSchema>;
 export type WebSearchToolArgs = z.infer<typeof WebSearchToolArgsSchema>;
 export type WebFetchToolArgs = z.infer<typeof WebFetchToolArgsSchema>;
 export type AskUserToolArgs = z.infer<typeof AskUserToolArgsSchema>;
+export type GmailSearchToolArgs = z.infer<typeof GmailSearchToolArgsSchema>;
+export type GmailReadToolArgs = z.infer<typeof GmailReadToolArgsSchema>;
+export type GmailLabelsToolArgs = z.infer<typeof GmailLabelsToolArgsSchema>;

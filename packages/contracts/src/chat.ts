@@ -23,6 +23,7 @@ export const ToolActivityKindSchema = z.enum([
   'validate',
   'web_search',
   'web_fetch',
+  'mail',
   'command',
   'ask',
   'image',
@@ -33,6 +34,9 @@ export type ToolActivityKind = z.infer<typeof ToolActivityKindSchema>;
 export const ToolActivitySubjectSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('file'), value: z.string().trim().min(1) }),
   z.strictObject({ kind: z.literal('host'), value: z.string().trim().min(1) }),
+  // The mail operation a call performs (`gmail·search`), so a row can tell the three apart without ever
+  // carrying a mailbox address, a subject line, or a message id — the arguments a mail read is given.
+  z.strictObject({ kind: z.literal('mail'), value: z.string().trim().min(1) }),
   z.strictObject({ kind: z.literal('none') }),
 ]);
 export type ToolActivitySubject = z.infer<typeof ToolActivitySubjectSchema>;

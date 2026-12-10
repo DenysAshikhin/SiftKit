@@ -2,7 +2,7 @@ import { JsonRecordReader } from '../lib/json-record-reader.ts';
 import type { JsonObject } from '../lib/json-types.ts';
 import { z } from '../lib/zod.ts';
 import { formatInteger, formatPromptTokensField, formatTimestamp } from '../lib/text-format.ts';
-import { ActivitySummaryProgressEventSchema } from '../repo-search/engine/activity-summary-collector.ts';
+import { ActivitySummaryCategorySchema, ActivitySummaryProgressEventSchema } from '../repo-search/engine/activity-summary-collector.ts';
 import {
   LlmEndProgressEventSchema,
   LlmStartProgressEventSchema,
@@ -98,7 +98,8 @@ export class CliProgressRenderer {
       bucket.push({ label: entry.label, failed: entry.failed });
       grouped.set(entry.category, bucket);
     }
-    const categoryOrder = ['read_files', 'repository_searches', 'commands', 'edited_files', 'tests', 'web'];
+    // The schema's own option order is the display order, so a new category can never be dropped here.
+    const categoryOrder: readonly string[] = ActivitySummaryCategorySchema.options;
     for (const category of categoryOrder) {
       const items = grouped.get(category);
       if (!items || items.length === 0) {

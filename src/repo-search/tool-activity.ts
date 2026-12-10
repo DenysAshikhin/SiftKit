@@ -1,6 +1,7 @@
 import { ToolActivitySchema, type ToolActivity, type ToolActivityKind, type ToolActivitySubject } from '@siftkit/contracts';
 
 import type { RepoNativeToolCall } from './repo-tool-arguments.ts';
+import { GMAIL_TOOL_OPERATIONS } from '../planner-protocol/repo-search.ts';
 import { isValidationCommand } from './engine/validation-command-output-policy.ts';
 
 function deriveActivityKind(call: RepoNativeToolCall): ToolActivityKind {
@@ -12,6 +13,11 @@ function deriveActivityKind(call: RepoNativeToolCall): ToolActivityKind {
     case 'ls':
     case 'git':
       return 'search';
+    // Reading a mailbox is its own activity: a mail row must never look like a code search.
+    case 'gmail_search':
+    case 'gmail_read':
+    case 'gmail_labels':
+      return 'mail';
     case 'write':
     case 'edit':
       return 'edit';
@@ -60,6 +66,12 @@ function getActivitySubject(call: RepoNativeToolCall): ToolActivitySubject {
       } catch {
         return { kind: 'none' };
       }
+    case 'gmail_search':
+    case 'gmail_read':
+    case 'gmail_labels':
+      // The operation is the whole subject: a mailbox address or a message id belongs to the arguments,
+      // not to a row that outlives the run.
+      return { kind: 'mail', value: GMAIL_TOOL_OPERATIONS[call.toolName] };
     case 'grep':
     case 'find':
     case 'ls':

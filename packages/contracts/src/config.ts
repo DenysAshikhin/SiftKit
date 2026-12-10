@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { KeyCustodySchema } from './assistant-desktop.ts';
+import { GmailConfigSchema } from './gmail.ts';
 
 /** KV cache quantizations the EXL3 engine can express as TabbyAPI cache modes. */
 export const ModelKvCacheQuantizationSchema = z.enum([
@@ -288,6 +289,7 @@ export const PresetToolNameSchema = z.enum([
   'read', 'grep', 'find', 'ls', 'git',
   'web_search', 'web_fetch',
   'write', 'edit', 'run',
+  'gmail_search', 'gmail_read', 'gmail_labels',
 ]);
 export type PresetToolName = z.infer<typeof PresetToolNameSchema>;
 
@@ -297,6 +299,12 @@ export const SUMMARY_PRESET_TOOLS = ['find_text', 'read_lines', 'json_filter', '
 export const READ_ONLY_PRESET_TOOLS = ['read', 'grep', 'find', 'ls', 'git'] as const;
 export const WEB_RESEARCH_PRESET_TOOLS = ['web_search', 'web_fetch'] as const;
 export const FULL_PRESET_TOOLS = [...READ_ONLY_PRESET_TOOLS, ...WEB_RESEARCH_PRESET_TOOLS, 'write', 'edit', 'run'] as const;
+/**
+ * The mail tools the Gmail extension offers. They join no capability tier — reading someone's mailbox is
+ * not a stronger version of reading a repository — so no preset default grants them and no operation mode
+ * allows them out of the box: each preset names them explicitly, and Settings grants the mode its allowlist.
+ */
+export const GMAIL_PRESET_TOOLS = ['gmail_search', 'gmail_read', 'gmail_labels'] as const;
 export const REPO_AGENT_DEFAULT_MAX_TURNS = 100;
 export const RepoAgentTurnsInputSchema = z.string().trim()
   .regex(/^\d+$/u)
@@ -306,6 +314,7 @@ SUMMARY_PRESET_TOOLS satisfies readonly PresetToolName[];
 READ_ONLY_PRESET_TOOLS satisfies readonly PresetToolName[];
 WEB_RESEARCH_PRESET_TOOLS satisfies readonly PresetToolName[];
 FULL_PRESET_TOOLS satisfies readonly PresetToolName[];
+GMAIL_PRESET_TOOLS satisfies readonly PresetToolName[];
 
 export const SiftPresetSchema = z.object({
   id: z.string().trim().min(1).regex(PRESET_ID_PATTERN),
@@ -382,6 +391,7 @@ export const SiftConfigSchema = z.object({
   Presets: SiftPresetCollectionSchema,
   WebSearch: WebSearchConfigSchema,
   Assistant: AssistantConfigSchema,
+  Gmail: GmailConfigSchema,
   Paths: z.object({
     RuntimeRoot: z.string(), Logs: z.string(), EvalFixtures: z.string(), EvalResults: z.string(),
   }).strict().optional(),

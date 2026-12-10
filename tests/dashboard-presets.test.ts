@@ -9,7 +9,7 @@ import {
 } from '../dashboard/src/dashboard-presets.ts';
 import type { ChatSession, DashboardConfig, DashboardPreset } from '../dashboard/src/types.ts';
 import { getTestExl3Engine, getTestInferenceConfig } from './helpers/runtime-config.ts';
-import { DEFAULT_ASSISTANT_CONFIG } from '../src/config/defaults.ts';
+import { DEFAULT_ASSISTANT_CONFIG, DEFAULT_GMAIL_CONFIG } from '../src/config/defaults.ts';
 
 function createPreset(id: string, overrides: Partial<DashboardPreset> = {}): DashboardPreset {
   return {
@@ -74,6 +74,7 @@ function createConfig(presets: DashboardPreset[]): DashboardConfig {
       FetchMaxCharacters: 12000,
     },
     Assistant: DEFAULT_ASSISTANT_CONFIG,
+    Gmail: DEFAULT_GMAIL_CONFIG,
     Server: {
       ModelPresets: {
         Presets: [],

@@ -27,12 +27,12 @@ import {
   SIFT_DEFAULT_NUM_CTX,
   SIFT_DEFAULT_PROMPT_PREFIX,
 } from './constants.ts';
-import { DEFAULT_REASONING_EFFORT, TOOL_FORMAT_AUTO } from '@siftkit/contracts';
+import { DEFAULT_REASONING_EFFORT, GmailConfigSchema, TOOL_FORMAT_AUTO } from '@siftkit/contracts';
 import { getRuntimePaths } from './paths.ts';
 import { PROMPT_COMPACTION_RESERVE_TOKENS } from '../lib/context-token-budget.ts';
 import { PresetCatalog } from '../preset-catalog.ts';
 import { getDefaultOperationModeAllowedTools } from '../presets.ts';
-import type { AssistantConfig, ModelRuntimePreset, SiftConfig } from './types.ts';
+import type { AssistantConfig, GmailConfig, ModelRuntimePreset, SiftConfig } from './types.ts';
 
 export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
   Enabled: false,
@@ -69,6 +69,9 @@ export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
   Vault: { CaptureImageMaxAgeDays: 0 },
   KeyCustody: 'file',
 };
+
+/** Read back from the schema, so the Gmail defaults live in exactly one place. */
+export const DEFAULT_GMAIL_CONFIG: GmailConfig = GmailConfigSchema.parse({});
 
 export function getDefaultConfigObject(): SiftConfig {
   const runtimePaths = getRuntimePaths();
@@ -188,6 +191,7 @@ export function getDefaultConfigObject(): SiftConfig {
       FetchMaxCharacters: 12000,
     },
     Assistant: DEFAULT_ASSISTANT_CONFIG,
+    Gmail: DEFAULT_GMAIL_CONFIG,
     Paths: runtimePaths,
   };
 }

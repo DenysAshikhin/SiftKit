@@ -9,12 +9,14 @@ import {
   SUMMARY_PRESET_TOOLS,
   READ_ONLY_PRESET_TOOLS,
   FULL_PRESET_TOOLS,
+  GMAIL_PRESET_TOOLS,
   REPO_AGENT_DEFAULT_MAX_TURNS,
 } from '@siftkit/contracts';
 
 // Derived from the canonical @siftkit/contracts groupings so the editor's tool surface and
-// per-mode defaults cannot drift from the backend preset defaults.
-export const PRESET_TOOL_OPTIONS: DashboardPresetToolName[] = [...SUMMARY_PRESET_TOOLS, ...FULL_PRESET_TOOLS];
+// per-mode defaults cannot drift from the backend preset defaults. The mail tools join the editor —
+// never a grouping above — because a preset names them only by an explicit opt-in.
+export const PRESET_TOOL_OPTIONS: DashboardPresetToolName[] = [...SUMMARY_PRESET_TOOLS, ...FULL_PRESET_TOOLS, ...GMAIL_PRESET_TOOLS];
 
 export const PRESET_TOOL_DESCRIPTIONS: Record<DashboardPresetToolName, string> = {
   find_text:
@@ -45,6 +47,12 @@ export const PRESET_TOOL_DESCRIPTIONS: Record<DashboardPresetToolName, string> =
     'Replace exact text in an existing file, where each match must be unique and non-overlapping. Best for surgical changes once you have read the surrounding code.',
   run:
     'Execute a shell command in the repository root and return stdout and stderr. Best for building, testing, or linting to verify changes.',
+  gmail_search:
+    "Search the connected Gmail mailboxes with Gmail's own query syntax, optionally inside one label or one mailbox, returning one id · date · from · subject row per hit. Best for locating the message a later gmail_read should open. Enabled only once Settings allows the tool for the operation mode.",
+  gmail_read:
+    'Read one Gmail message by the id a gmail_search row returned: headers, a truncated body, and the attachment names without their bytes. Best after a search has named the message; ask for the full body only when the answer needs it.',
+  gmail_labels:
+    'List the label ids of the connected Gmail mailboxes with their system or user kind and message counts. Best before a search that should stay inside one label that exists.',
 };
 
 export function getDefaultToolsForOperationMode(

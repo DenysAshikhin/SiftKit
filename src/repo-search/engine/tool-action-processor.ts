@@ -29,6 +29,8 @@ import { ChatGroundingPolicy } from '../chat-grounding-policy.ts';
 import type { JsonLogger, RepoSearchMockCommandResult } from '../types.ts';
 import { type ToolBatchOutcome } from '../../tool-call-messages.ts';
 import { WebResearchTools } from '../../web-search/web-research-tools.ts';
+import type { GmailRequestBudget } from '../../gmail/client.ts';
+import type { GmailTools } from '../../gmail/tools-types.ts';
 import {
   buildEffectiveTranscriptAction,
   buildNativeToolRequestedCommand,
@@ -219,6 +221,10 @@ export type ToolActionProcessorDeps = {
   chatWebGroundingPolicy: ChatGroundingPolicy;
   ignorePolicy: IgnorePolicy;
   webTools: WebResearchTools;
+  /** The Gmail extension this run may read; absent wherever the run request carried no mail capability. */
+  gmail?: GmailTools;
+  /** The run's one `Gmail.RequestsPerRun` budget, handed to every mail call it makes. */
+  gmailBudget: GmailRequestBudget;
   budget: TurnBudget;
   tokenUsage: TokenUsageTracker;
   toolStats: ToolStatsRecorder;
@@ -1107,6 +1113,8 @@ export class ToolActionProcessor {
           repoRoot: this.deps.repoRoot,
           ignorePolicy: this.deps.ignorePolicy,
           webTools: this.deps.webTools,
+          gmail: this.deps.gmail,
+          gmailBudget: this.deps.gmailBudget,
           fileReadStateByPath: this.deps.readWindows.stateMap,
           abortSignal: this.deps.abortSignal,
           expandReads: isReadExpansionEnabled(this.deps.config),

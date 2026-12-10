@@ -21,7 +21,7 @@ import {
 test('settings section order matches the integrated layout', () => {
   assert.deepEqual(
     SETTINGS_SECTION_ORDER,
-    ['general', 'tool-policy', 'presets', 'interactive', 'web-search', 'model-presets', 'assistant'],
+    ['general', 'tool-policy', 'presets', 'interactive', 'web-search', 'model-presets', 'assistant', 'extensions'],
   );
 });
 
@@ -111,6 +111,11 @@ test('settings tooltip labels include the documented fields', () => {
       'Backup',
       'Restore',
       'Factory reset',
+      'Gmail setup steps',
+      'OAuth client',
+      'Mailboxes',
+      'Token expiry',
+      'Credential sealing',
     ],
   );
 });
@@ -133,4 +138,25 @@ test('disk checkpoint spacing help text stays model-agnostic', () => {
 
 test('policy mode options match the supported UI choices', () => {
   assert.deepEqual(POLICY_MODE_OPTIONS, ['conservative', 'aggressive']);
+});
+
+test('the extensions section carries the Gmail card and says the client JSON is the paste', () => {
+  const section = SETTINGS_SECTIONS.extensions;
+  assert.equal(section.title, 'Extensions');
+  assert.match(section.summary, /Gmail/u);
+  assert.deepEqual(
+    section.fields.map((field) => field.label),
+    ['Gmail setup steps', 'OAuth client', 'Mailboxes', 'Token expiry', 'Credential sealing'],
+  );
+  const help = (label: string): string => {
+    const field = section.fields.find((entry) => entry.label === label);
+    assert.ok(field?.helpText, `extensions:${label} help text is missing`);
+    return field.helpText;
+  };
+  assert.match(help('Gmail setup steps'), /console\.cloud\.google\.com/u);
+  assert.match(help('OAuth client'), /API key/iu);
+  assert.match(help('OAuth client'), /client_secret/u);
+  assert.match(help('Mailboxes'), /gmail\.readonly/u);
+  assert.match(help('Token expiry'), /7 days/u);
+  assert.match(help('Credential sealing'), /unsealed/u);
 });

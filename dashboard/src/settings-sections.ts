@@ -5,7 +5,8 @@ export type SettingsSectionId =
   | 'interactive'
   | 'web-search'
   | 'model-presets'
-  | 'assistant';
+  | 'assistant'
+  | 'extensions';
 
 export type SettingsFieldLayout = 'full' | 'half' | 'quarter';
 
@@ -44,6 +45,7 @@ export const SETTINGS_SECTION_ORDER: SettingsSectionId[] = [
   'web-search',
   'model-presets',
   'assistant',
+  'extensions',
 ];
 
 export const SETTINGS_SECTIONS: Record<SettingsSectionId, SettingsSectionDescriptor> = {
@@ -189,6 +191,39 @@ export const SETTINGS_SECTIONS: Record<SettingsSectionId, SettingsSectionDescrip
       { label: 'Backup', layout: 'full', helpText: 'Writes a restorable zip whose evidence key is sealed to this Windows account, so blobs are readable only on this machine.' },
       { label: 'Restore', layout: 'full', helpText: 'Replaces the current assistant memory with the uploaded archive. The preview reports the archive contents before anything is overwritten.' },
       { label: 'Factory reset', layout: 'full', helpText: 'Erases every assertion, projection, question, and evidence blob for this owner. The preview counts what is destroyed; the reset itself cannot be undone.' },
+    ],
+  },
+  extensions: {
+    id: 'extensions',
+    icon: 'E',
+    title: 'Extensions',
+    summary: 'Optional integrations, Gmail first: the linked setup steps, the OAuth client paste, connected mailboxes, and their token expiry.',
+    fields: [
+      {
+        label: 'Gmail setup steps',
+        layout: 'full',
+        helpText: 'The five linked steps Google requires, in order, each opening its console.cloud.google.com page from a cold install: project, Gmail API, OAuth consent screen with the read-only scope and test users, a Desktop app client, then the consent itself.',
+      },
+      {
+        label: 'OAuth client',
+        layout: 'full',
+        helpText: 'Mail cannot be authorized with an API key, so there is no API-key field: paste the downloaded client_secret_*.json whole (or its id and secret), and SiftKit seals it on this machine and runs the OAuth consent itself.',
+      },
+      {
+        label: 'Mailboxes',
+        layout: 'full',
+        helpText: 'One row per connected mailbox: address, the gmail.readonly scope it was granted, when it was authorized, the expiry countdown, the last error, and revoke. Read-only is mechanical, so no write path exists to grant by accident.',
+      },
+      {
+        label: 'Token expiry',
+        layout: 'full',
+        helpText: 'While the consent screen stays in Testing Google expires the refresh token 7 days after consent, so the card counts those days down and asks to reconnect before they run out. Publishing to In production removes the weekly reconnect.',
+      },
+      {
+        label: 'Credential sealing',
+        layout: 'full',
+        helpText: 'The client secret and refresh tokens are sealed with the Windows data protector and never leave this machine or reach the dashboard. Storing them unsealed is opt-in and shown as a red badge; a machine that cannot seal at all says why instead of saving nothing.',
+      },
     ],
   },
 };

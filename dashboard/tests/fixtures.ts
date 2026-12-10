@@ -1,6 +1,6 @@
 import type { DashboardConfig, DashboardModelRuntimePreset, DashboardPreset } from '../src/types.ts';
 import type { ChatSessionResponse, ContextUsage } from '../src/types.ts';
-import { DEFAULT_ASSISTANT_CONFIG } from '../../src/config/defaults.ts';
+import { DEFAULT_ASSISTANT_CONFIG, DEFAULT_GMAIL_CONFIG } from '../../src/config/defaults.ts';
 import type { ModelProfile } from '@siftkit/contracts';
 import type {
   AssistantSettingsActions,
@@ -154,6 +154,7 @@ export const DASHBOARD_CONFIG = {
     ProviderOrder: ['tavily', 'firecrawl'], ResultCount: 5, FetchMaxPages: 3, TimeoutMs: 15000, FetchMaxCharacters: 12000,
   },
   Assistant: DEFAULT_ASSISTANT_CONFIG,
+  Gmail: DEFAULT_GMAIL_CONFIG,
 } satisfies DashboardConfig;
 
 export const SECOND_MODEL_PRESET = {

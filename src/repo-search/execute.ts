@@ -52,6 +52,7 @@ import { PresetCatalog } from '../preset-catalog.ts';
 import { admitImagesForPreset } from '../llm-protocol/preset-image-admission.ts';
 import { normalizeRepoSearchTaskKind } from './task-kind.ts';
 import { EXPOSED_REPO_TOOL_NAMES } from '../planner-protocol/repo-search.ts';
+import { resolveGmailToolPolicy } from '../gmail/tool-policy.ts';
 
 export type RepoSearchPreflightSummary = {
   turn: number;
@@ -425,6 +426,9 @@ export async function executeRepoSearchRequest(
       allowedTools: request.allowedTools ?? [...EXPOSED_REPO_TOOL_NAMES],
       webSearch: config.WebSearch,
       webToolsEnabled: request.webToolsEnabled,
+      // What the run's own capability reports, so the mail descriptions name exactly the mailboxes this
+      // run can read — and no mail tool is offered, or named, when the request carries no capability.
+      gmailAccounts: resolveGmailToolPolicy(request.gmail),
       visionEnabled: activeVisionPreset.VisionEnabled === true,
       webChatTools: request.questionGate !== undefined,
       backgroundJobs: request.backgroundJobs !== undefined,
@@ -483,6 +487,7 @@ export async function executeRepoSearchRequest(
       submissionGate: request.submissionGate,
       orchestratorTools: request.orchestratorTools,
       backgroundJobs: request.backgroundJobs,
+      gmail: request.gmail,
       statusUpdates: request.statusUpdates,
     });
     serverLogger.debug({ scope: 'rs', id: requestId, event: 'run_done', fields: '' });

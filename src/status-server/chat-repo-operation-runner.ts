@@ -34,6 +34,7 @@ buildRepoSearchMarkdown,
 getChatRunFailure,
 } from './chat.ts';
 import type { StatusEngineService } from './engine-service.ts';
+import type { GmailTools } from '../gmail/tools-types.ts';
 import {
 normalizeRepoSearchScorecard,
 type RepoSearchScorecard,
@@ -52,6 +53,12 @@ export type ChatRepoOperationRequest = {
   repoRoot: string;
   statusBackendUrl: string;
   engineService: StatusEngineService;
+  /**
+   * The same per-request mail view a plain-chat turn of this session runs on. A plan/repo-search preset
+   * that names a mail tool then executes against the connected mailbox; a preset that names none is
+   * offered none, because `applyGmailToolPolicy` only ever drops names rather than adding them.
+   */
+  gmail: GmailTools;
   progressWriter: ProgressWriter<RepoSearchProgressEvent>;
   requestId: string;
   logFile?: string;
@@ -138,6 +145,7 @@ export class ChatRepoOperationRunner {
         statusBackendUrl: request.statusBackendUrl,
         config: request.config,
         allowedTools: resolveChatRunAllowedTools({ operation, config: request.config, preset: selected.preset }),
+        gmail: request.gmail,
         webToolsEnabled: settings.webSearchEnabled,
         maxTurns: settings.maxTurns ?? undefined,
         logFile: request.logFile,

@@ -47,6 +47,7 @@ import { buildChatModelRequestIntent, type ChatModelSelection } from '../chat-mo
 import { type RouteEndpoint, type RouteMatch } from '../route-table.ts';
 import { SseResponseWriter } from '../sse-response-writer.ts';
 import { buildChatSessionResponse } from '../chat-session-response.ts';
+import { chatGmailFor } from '../chat-operation-preset.ts';
 import { ChatOperationSseSubscriber, writeChatProjectionFailure } from '../chat-operation-sse-subscriber.ts';
 import { z } from '../../lib/zod.ts';
 import { ChatSubmissionStore, digestChatSubmission } from '../../state/chat-submissions.ts';
@@ -365,7 +366,7 @@ export abstract class ChatSessionOperationEndpoint<TParsed> implements RouteEndp
         res.on('close', () => broadcast.detach(subscriber));
       }
     } else if (res && !res.writableEnded && !res.destroyed) {
-      sendJson(res, 200, buildChatSessionResponse(readConfig(ctx.configPath), getRuntimeRoot(), session));
+      sendJson(res, 200, buildChatSessionResponse(readConfig(ctx.configPath), getRuntimeRoot(), session, chatGmailFor(ctx).surface));
     }
   }
 

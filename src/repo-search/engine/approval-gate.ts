@@ -9,7 +9,7 @@ import type { RepoSearchProgressEvent } from '../types.ts';
 import type { JsonObject } from '../../lib/json-types.ts';
 import type { ChatToolCallIdentity } from '../../state/chat-journal-schema.ts';
 import type { ChatRunEvidenceRecorder } from './chat-run-evidence.ts';
-import { BACKGROUND_JOB_TOOL_NAME, WEB_CHAT_TOOL_NAMES } from '../../planner-protocol/repo-search.ts';
+import { BACKGROUND_JOB_TOOL_NAME, GMAIL_TOOL_NAMES, WEB_CHAT_TOOL_NAMES } from '../../planner-protocol/repo-search.ts';
 import { findRunScripts } from './shell-command-policy.ts';
 
 const LOGGED_COMMAND_MAX_CHARS = 100;
@@ -80,6 +80,8 @@ const APPROVAL_EXEMPT_READ_ONLY_TOOLS = new Set<string>([
   ...WEB_CHAT_TOOL_NAMES,
   // It only reads or stops a command that was approved when it started.
   BACKGROUND_JOB_TOOL_NAME,
+  // Mail reads only ever ask a mailbox for text, and the consent for that mailbox was given in Settings.
+  ...GMAIL_TOOL_NAMES,
 ]);
 
 export function isApprovalExemptReadOnlyTool(toolName: string): boolean {

@@ -1,7 +1,7 @@
 import { getRuntimePaths } from './paths.ts';
 import { PROMPT_COMPACTION_RESERVE_TOKENS } from '../lib/context-token-budget.ts';
 import {
-  CaptureScopeSchema, Exl3RamDiskConfigSchema, KeyCustodySchema, ModelIdleActionSchema, ModelKvCacheQuantizationSchema,
+  CaptureScopeSchema, Exl3RamDiskConfigSchema, GmailConfigSchema, KeyCustodySchema, ModelIdleActionSchema, ModelKvCacheQuantizationSchema,
   ModelPresetFieldSchema, ModelPresetSettingsSchema, ReasoningEffortSchema, SiftConfigSchema as CanonicalSiftConfigSchema,
   SiftPresetCollectionSchema, TOOL_FORMAT_AUTO,
   type ModelIdleAction, type ReasoningEffort,
@@ -31,6 +31,7 @@ import type {
   Exl3EngineConfig,
   Exl3RamDiskConfig,
   AssistantConfig,
+  GmailConfig,
   ModelKvCacheQuantization,
   ModelPresetSettings,
   ModelRuntimePreset,
@@ -42,7 +43,7 @@ import type {
   WebSearchProviderId,
   WebSearchProviderSettings,
 } from './types.ts';
-import { JsonValueSchema, isJsonObject, type JsonValue, type MutableJsonObject } from '../lib/json-types.ts';
+import { JsonValueSchema, isJsonObject, type JsonValue, type MutableJsonObject, type OptionalJsonValue } from '../lib/json-types.ts';
 import { z } from '../lib/zod.ts';
 
 const WEB_SEARCH_PROVIDER_IDS: readonly WebSearchProviderId[] = ['tavily', 'firecrawl'];
@@ -169,6 +170,15 @@ export function normalizeAssistantConfig(value: JsonValue): AssistantConfig {
     },
     KeyCustody: memberOrDefault(input.KeyCustody, KeyCustodySchema.options, DEFAULT_ASSISTANT_CONFIG.KeyCustody),
   };
+}
+
+/**
+ * The Gmail section is parsed rather than hand-merged: `GmailConfigSchema` owns its defaults, the
+ * loopback rule for `CallbackUrl`, and the strictness that keeps a secret key out of config. A
+ * missing section (a stored config predates it) parses as `{}`, so it lands on the schema defaults.
+ */
+export function normalizeGmailConfig(value: OptionalJsonValue): GmailConfig {
+  return GmailConfigSchema.parse(isJsonObject(value) ? value : {});
 }
 
 function getDefaultWebSearchConfig(): WebSearchConfig {
@@ -633,6 +643,7 @@ export function normalizeConfigObject(input: JsonValue): SiftConfig {
   merged.Presets = presetCatalog.list();
   merged.WebSearch = normalizeWebSearchConfig(merged.WebSearch);
   merged.Assistant = normalizeAssistantConfig(merged.Assistant);
+  merged.Gmail = normalizeGmailConfig(merged.Gmail);
   return CanonicalSiftConfigSchema.parse(merged);
 }
 

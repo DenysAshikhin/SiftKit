@@ -106,7 +106,7 @@ test('the session response reports the measured context of the latest completed 
   const saved = recorder.completeAnswer({ content: 'done' });
   // Reasoning content is not replayed, so the final reasoning is not re-sent.
   const config = mockSiftConfig({ Server: { ModelPresets: { Presets: [{ ReasoningContent: false }] } } });
-  const response = buildChatSessionResponse(config, root, saved);
+  const response = buildChatSessionResponse(config, root, saved, { gmailEnabled: false, gmailAccounts: undefined });
   assert.equal(response.contextUsage.usedTokensMeasured, true);
   assert.equal(response.contextUsage.totalUsedTokens, 9_120);
 });

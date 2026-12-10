@@ -7,6 +7,8 @@ import type { RepoToolContext } from '../../src/repo-search/engine/repo-tools.ts
 import { resolveImageTokenBudget } from '../../src/llm-protocol/image-token-budget.ts';
 import { RepoExecutableToolCallSchema, type RepoExecutableToolCall } from '../../src/repo-search/repo-tool-arguments.ts';
 import { makeMockWebTools } from './mock-web-tools.ts';
+import { GmailRequestBudget } from '../../src/gmail/client.ts';
+import { DEFAULT_GMAIL_CONFIG } from '../../src/config/defaults.ts';
 import { makeTestPreset } from './model-presets.ts';
 import { createManagedTempDir } from './temp-dirs.ts';
 
@@ -33,6 +35,8 @@ export function makeContext(root: string): RepoToolContext {
     repoRoot: root,
     ignorePolicy: buildIgnorePolicy(root),
     webTools: makeMockWebTools(),
+    // The budget a run built from its own `Gmail.RequestsPerRun`; these fixtures use the config default.
+    gmailBudget: new GmailRequestBudget(DEFAULT_GMAIL_CONFIG.RequestsPerRun),
     expandReads: true,
     agentRunId: 'test-run',
     agentServerUrl: 'http://127.0.0.1:4765/status',

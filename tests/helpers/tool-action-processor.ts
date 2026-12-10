@@ -9,6 +9,8 @@ import { ProgressReporter } from '../../src/repo-search/engine/progress-reporter
 import { ReadWindowGovernor } from '../../src/repo-search/engine/read-window-governor.ts';
 import { TokenUsageTracker } from '../../src/repo-search/engine/token-usage.ts';
 import { ToolActionProcessor } from '../../src/repo-search/engine/tool-action-processor.ts';
+import { GmailRequestBudget } from '../../src/gmail/client.ts';
+import { DEFAULT_GMAIL_CONFIG } from '../../src/config/defaults.ts';
 import type { ApprovalRequester } from '../../src/repo-search/engine/approval-gate.ts';
 import type { ChatRunEvidenceRecorder } from '../../src/repo-search/engine/chat-run-evidence.ts';
 import type { QuestionGate } from '../../src/repo-search/engine/question-gate.ts';
@@ -96,6 +98,8 @@ export function makeProcessor(
     chatWebGroundingPolicy: new ChatGroundingPolicy({ enabled: false }),
     ignorePolicy: buildIgnorePolicy(root),
     webTools: makeMockWebTools(),
+    // The budget a run owns for its whole life; the default `Gmail.RequestsPerRun` is enough here.
+    gmailBudget: new GmailRequestBudget(DEFAULT_GMAIL_CONFIG.RequestsPerRun),
     budget,
     tokenUsage,
     toolStats: new ToolStatsRecorder(),

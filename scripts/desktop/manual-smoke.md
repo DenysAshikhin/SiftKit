@@ -18,6 +18,8 @@ bundle under `desktop/src-tauri/target/release/bundle/nsis/`.
 | 7 | Quit kills only the shell-spawned daemon | Start with no daemon (shell spawns one) → Quit → daemon gone; start against an external daemon → Quit → daemon still running | _unverified_ |
 | 8 | Sign-in startup honored | Toggle the setting; `HKCU\...\Run\SiftKitAssistant` appears/disappears within one poll | _unverified_ |
 | 9 | Custody migration | First connect with custody `file` → DPAPI blob written, plaintext key file gone, custody `desktop`; daemon restart re-imports | _unverified_ |
+| 10 | Gmail extension reads a real mailbox | Settings → Extensions → Gmail: follow the five steps, paste the downloaded OAuth client, connect a real mailbox; ask one question in plain chat and get an answer citing mailbox/date/subject with no approval card; revoke the mailbox, ask again, and get the reconnect refusal naming Settings → Extensions → Gmail | _unverified_ |
 
-Every row above is **unverified** as of 2026-08-10: this session ran headless and could not
-exercise tray/popup/capture visuals. The table exists to be filled in on first manual run.
+Every row above is **unverified** as of 2026-08-10, and row 10 as of 2026-12-10: these sessions
+ran headless and could not exercise tray/popup/capture visuals or a real mailbox. The table exists
+to be filled in on first manual run.

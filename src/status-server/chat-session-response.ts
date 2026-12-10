@@ -2,6 +2,7 @@ import { ChatSessionSchema, ChatSessionResponseSchema, ChatSessionSummarySchema,
 import type { SiftConfig } from '../config/types.ts';
 import { readChatMeasuredContext, type ChatSession, type StoredChatSessionSummary } from '../state/chat-sessions.ts';
 import { buildChatPromptContext } from './chat-prompt-context.ts';
+import type { ChatGmailSurface } from './chat-operation-preset.ts';
 import { buildContextUsage, resolveChatPreviewConfig } from './chat.ts';
 import { getActiveModelPreset, getConfiguredEngineNumCtx } from '../config/getters.ts';
 import { buildChatSessionThroughput } from './chat-turn-telemetry.ts';
@@ -9,8 +10,8 @@ import { calculateThroughputRates } from '../lib/inference-throughput.ts';
 import { OrchestratorRunStore } from '../orchestrator/run-store.ts';
 import { getRuntimeRootDatabase } from '../state/runtime-db.ts';
 
-export function withPromptContext(config: SiftConfig, session: ChatSession): ChatSession {
-  return { ...session, promptContext: buildChatPromptContext(config, session) };
+export function withPromptContext(config: SiftConfig, session: ChatSession, gmail: ChatGmailSurface): ChatSession {
+  return { ...session, promptContext: buildChatPromptContext(config, session, gmail) };
 }
 
 /** A run's session has no chat turns; its rates are the run's parent phases and children. */
@@ -46,8 +47,12 @@ export function toWireChatSessionSummary(summary: StoredChatSessionSummary) {
   return ChatSessionSummarySchema.parse(summary);
 }
 
-export function buildChatSessionResponse(config: SiftConfig, runtimeRoot: string, session: ChatSession, recovery: readonly ChatRecoveryReport[] = []) {
-  const readableSession = recovery.some(report => report.status === 'recovery_failed') ? session : withPromptContext(config, session);
+/**
+ * The session as the dashboard reads it. `gmail` is the reading request's own mail surface, so the prompt
+ * panel lists exactly the tools that same surface's next run is offered.
+ */
+export function buildChatSessionResponse(config: SiftConfig, runtimeRoot: string, session: ChatSession, gmail: ChatGmailSurface, recovery: readonly ChatRecoveryReport[] = []) {
+  const readableSession = recovery.some(report => report.status === 'recovery_failed') ? session : withPromptContext(config, session, gmail);
   const contextUsage = buildContextUsage(config, session, readChatMeasuredContext(runtimeRoot, session.id));
   return ChatSessionResponseSchema.parse({ session: toWireChatSession(config, runtimeRoot, readableSession), contextUsage, recovery });
 }

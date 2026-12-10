@@ -24,6 +24,10 @@ import { RepoAgentSessionManager } from '../../src/status-server/repo-agent-sess
 import { OrchestratorRunStore } from '../../src/orchestrator/run-store.ts';
 import { OrchestratorRunRegistry } from '../../src/status-server/orchestrator-runs.ts';
 import { AssistantRateLimiter } from '../../src/status-server/assistant-rate-limiter.ts';
+import { SystemClock } from '../../src/assistant/clock.ts';
+import { GmailService } from '../../src/gmail/service.ts';
+import { GoogleOAuthTransport } from '../../src/gmail/oauth.ts';
+import { HttpClient } from '../../src/lib/http-client.ts';
 
 /**
  * Inert ServerContext for tests that exercise a single collaborator (queue, runner,
@@ -37,6 +41,19 @@ export function createTestServerContext(configPath: string, root = path.dirname(
   const runtimeDatabasePath = path.join(root, 'runtime.sqlite');
   const runtimeDatabase = getRuntimeDatabase(runtimeDatabasePath);
   const orchestratorRunStore = new OrchestratorRunStore(runtimeDatabase);
+  // The Gmail service is as inert as every other collaborator here: the default config keeps the
+  // extension off, and its credential files live under this fixture's own runtime root.
+  const gmailHttp = new HttpClient();
+  const baseUrl = 'http://127.0.0.1:0';
+  const gmail = new GmailService({
+    config: getDefaultConfig().Gmail,
+    privateModeActive: false,
+    runtimeRoot: root,
+    clock: new SystemClock(),
+    http: gmailHttp,
+    dataProtector: null,
+    transport: new GoogleOAuthTransport(gmailHttp),
+  });
   return {
     configPath,
     statusPath: path.join(root, 'status.txt'),
@@ -46,6 +63,7 @@ export function createTestServerContext(configPath: string, root = path.dirname(
     disableManagedEngineStartup: false,
     engineService,
     gpuMemoryProbe: new FixedGpuMemoryProbe(null),
+    gmail,
     chatRunOwnerEpoch: randomUUID(),
     runtimeDatabasePath,
     runtimeDatabase,
@@ -58,7 +76,7 @@ export function createTestServerContext(configPath: string, root = path.dirname(
     orchestratorRuns: new OrchestratorRunRegistry(orchestratorRunStore),
     server: null,
     getServiceBaseUrl(): string {
-      return 'http://127.0.0.1:0';
+      return baseUrl;
     },
     metrics: getDefaultMetrics(),
     statusRuns: new StatusRunRegistry(),

@@ -28,6 +28,7 @@ import type { ChatOwnerHeartbeatOutcome } from './chat-run-recovery.ts';
 import type { RuntimeDatabase } from '../state/database-handle.ts';
 import type { DataProtector } from '../assistant/crypto/dpapi.ts';
 import type { GpuMemoryProbe } from './gpu-memory.ts';
+import type { GmailService } from '../gmail/service.ts';
 import type { ManagedEngineHost } from './engine-process.ts';
 import type { PromptTokenCounter } from '../providers/prompt-token-counter.ts';
 export type { DeferredArtifact };
@@ -159,6 +160,8 @@ export type StartStatusServerOptions = {
   dataProtector?: DataProtector;
   /** Free-VRAM source for the runtime status route; defaults to nvidia-smi. */
   gpuMemoryProbe?: GpuMemoryProbe;
+  /** The Gmail extension; defaults to one over the real sealed store and Google's OAuth endpoints. */
+  gmail?: GmailService;
   /** Launches and inspects the managed engine; defaults to real child processes. */
   managedEngineHost?: ManagedEngineHost;
 };
@@ -175,6 +178,13 @@ export type ServerContext = {
   readonly disableManagedEngineStartup: boolean;
   readonly engineService: StatusEngineService;
   readonly gpuMemoryProbe: GpuMemoryProbe;
+  /**
+   * The Gmail extension: availability, the Settings card's status, and the three mail reads. Built
+   * once at startup because it owns the sealed credential store, the pending consent and the access
+   * tokens, and warmed there (`refresh`) so the mail tools know which mailboxes exist before the first
+   * call; a route that needs the current Gmail config takes a `withConfig` view of it.
+   */
+  readonly gmail: GmailService;
   readonly repoAgentRunStore: RepoAgentRunStore;
   readonly repoAgentSessions: RepoAgentSessionManager;
   readonly orchestratorRunStore: OrchestratorRunStore;

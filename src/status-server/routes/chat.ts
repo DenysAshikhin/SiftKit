@@ -40,6 +40,7 @@ readChatSessionSummaries,saveChatSessionMetadata,type ChatSession
 import { ChatMemorySeam } from '../chat-memory-seam.ts';
 import { ChatOperationBroadcast } from '../chat-operation-broadcast.ts';
 import {
+chatGmailFor,
 ChatOperationPresetSelector,
 resolveChatRunAllowedTools,
 type SelectedChatOperationPreset,
@@ -196,6 +197,9 @@ function buildChatRepoOperationRequest(options: {
     repoRoot: options.repoRoot,
     statusBackendUrl: `${options.ctx.getServiceBaseUrl()}/status`,
     engineService: options.ctx.engineService,
+    // The same per-request mail view a plain-chat turn runs on, so a plan/repo-search preset that names a
+    // mail tool can actually read a mailbox; `applyGmailToolPolicy` drops the names when it offers none.
+    gmail: chatGmailFor(options.ctx).view,
     progressWriter: options.progressWriter,
     requestId: options.requestId,
     logFile: options.reader.optionalString('logFile'),
@@ -360,6 +364,9 @@ async function runChatEngineTurn(options: {
   // Web access and the turn limit were settled at admission; execution does not re-read the body.
   const settings = options.recorder.settings;
   const webEnabled = settings.webSearchEnabled;
+  // The run's own mail view, read with the live config it is built on: it both answers the tool call the
+  // model makes and decides whether the chat surface was offered the mail tools.
+  const gmail = chatGmailFor(options.ctx);
   const mockResponses = readRouteMockResponses(reader, 'mockResponses');
   options.recorder.bindEngine({ requestId: options.requestId, repoAgentSessionId: null });
   const result = await options.ctx.engineService.executeRepoSearch({
@@ -375,7 +382,8 @@ async function runChatEngineTurn(options: {
     systemPrompt: buildChatSystemContent(config, selected.session, { memoryContext }),
     history: options.recorder.readHistory(),
     thinkingEnabled: selected.session.thinkingEnabled !== false,
-    allowedTools: resolveChatRunAllowedTools({ operation: 'chat', webEnabled }),
+    allowedTools: resolveChatRunAllowedTools({ operation: 'chat', webEnabled, gmailEnabled: gmail.surface.gmailEnabled }),
+    gmail: gmail.view,
     webToolsEnabled: webEnabled,
     retainedWebToolCalls: webEnabled ? buildRetainedWebToolCalls(selected.session) : [],
     maxTurns: settings.maxTurns ?? undefined,
@@ -452,7 +460,7 @@ class GetChatSessionEndpoint implements RouteEndpoint {
     session = readChatSessionFromPath(getChatSessionPath(runtimeRoot, sessionId));
     if (!session) throw new Error('Chat session disappeared during synchronous reconciliation.');
     const config = readConfig(ctx.configPath);
-    sendJson(res, 200, buildChatSessionResponse(config, runtimeRoot, session, recovery));
+    sendJson(res, 200, buildChatSessionResponse(config, runtimeRoot, session, chatGmailFor(ctx).surface, recovery));
     return;
   }
 }
@@ -532,7 +540,7 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
       updated.planRepoRoot = resolve(updateRequest.planRepoRoot);
     }
     saveChatSessionMetadata(runtimeRoot, updated);
-    sendJson(res, 200, buildChatSessionResponse(currentConfig, runtimeRoot, updated));
+    sendJson(res, 200, buildChatSessionResponse(currentConfig, runtimeRoot, updated, chatGmailFor(ctx).surface));
     return;
   }
 }
@@ -591,7 +599,7 @@ class DeleteChatMessageEndpoint implements RouteEndpoint {
     }
     const session = readChatSessionFromPath(getChatSessionPath(runtimeRoot, sessionId)) || result.session;
     ctx.chatSessionOperations.getBroadcast(sessionId)?.notifyHistoryRevised();
-    sendJson(res, 200, buildChatSessionResponse(readConfig(ctx.configPath), runtimeRoot, session));
+    sendJson(res, 200, buildChatSessionResponse(readConfig(ctx.configPath), runtimeRoot, session, chatGmailFor(ctx).surface));
     return;
   }
 }
@@ -626,7 +634,7 @@ class DeleteChatMessageImageEndpoint implements RouteEndpoint {
       return;
     }
     ctx.chatSessionOperations.getBroadcast(sessionId)?.notifyHistoryRevised();
-    sendJson(res, 200, buildChatSessionResponse(readConfig(ctx.configPath), runtimeRoot, session));
+    sendJson(res, 200, buildChatSessionResponse(readConfig(ctx.configPath), runtimeRoot, session, chatGmailFor(ctx).surface));
   }
 }
 
@@ -663,7 +671,7 @@ class CreateChatSessionEndpoint implements RouteEndpoint {
       return;
     }
     saveChatSessionMetadata(runtimeRoot, session);
-    sendJson(res, 200, buildChatSessionResponse(responseConfig, runtimeRoot, session));
+    sendJson(res, 200, buildChatSessionResponse(responseConfig, runtimeRoot, session, chatGmailFor(ctx).surface));
     return;
   }
 }
@@ -798,7 +806,7 @@ class ChatMessageTurn {
   }
 
   private respond(session: ChatSession): void {
-    sendJson(this.res, 200, buildChatSessionResponse(this.config, this.runtimeRoot, session));
+    sendJson(this.res, 200, buildChatSessionResponse(this.config, this.runtimeRoot, session, chatGmailFor(this.ctx).surface));
   }
 
   private fail(error: Error): ChatOperationOutcome {
@@ -1080,7 +1088,7 @@ class CreateChatRepoOperationEndpoint extends ChatRepoOperationEndpoint {
         }),
       }));
       sendJson(res, 200, {
-        ...buildChatSessionResponse(config, runtimeRoot, result.updatedSession),
+        ...buildChatSessionResponse(config, runtimeRoot, result.updatedSession, chatGmailFor(ctx).surface),
         repoSearch: result.repoSearch,
       });
       return { failure: result.failure };
@@ -1208,7 +1216,7 @@ class CondenseChatSessionEndpoint extends ChatSessionOperationEndpoint<'condense
         readRouteMockResponses(new JsonRecordReader(request.parsedBody), 'mockResponses'),
         createServerJsonLogger(serverLogger, 'condense', request.session.id),
       );
-      sendJson(res, 200, buildChatSessionResponse(config, getRuntimeRoot(), updatedSession));
+      sendJson(res, 200, buildChatSessionResponse(config, getRuntimeRoot(), updatedSession, chatGmailFor(ctx).surface));
       return { failure: null };
     } catch (error) {
       if (requireChatRunRecorder(request).stopRequested || requireChatRunRecorder(request).sessionDeleted) throw error;

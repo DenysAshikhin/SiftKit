@@ -29,6 +29,10 @@ import type {
 import { GitToolArgsSchema, resolveRunTimeoutMs } from '../repo-tool-arguments.ts';
 import { ReadOnlyGitTool, buildReadOnlyGitCommand } from './read-only-git-tool.ts';
 import { WebResearchTools } from '../../web-search/web-research-tools.ts';
+import { GMAIL_SETTINGS_PATH } from '../../gmail/errors.ts';
+import type { GmailRequestBudget } from '../../gmail/client.ts';
+import type { GmailToolContext, GmailTools } from '../../gmail/tools-types.ts';
+import type { GmailToolName } from '../../planner-protocol/repo-search.ts';
 import type { ImageDataUrl, ImageMetadata, ImageTokenBudget } from '@siftkit/contracts';
 import { isImagePath } from '../../llm-protocol/image-attachments.ts';
 import { executeImageRead, executeImageShow } from './image-read.ts';
@@ -114,6 +118,18 @@ export type RepoToolContext = {
   imageTokenBudget: ImageTokenBudget;
   /** Path keys of images currently live in the transcript. */
   liveImagePathKeys: Set<string>;
+  /**
+   * The Gmail extension this run may read. Its ABSENCE is the honest answer to "this run has no mail
+   * capability" — the mail tools then refuse with the Settings pointer rather than pretending — and
+   * `offersTools()` false says the same thing about an extension that is switched off, in private mode,
+   * or with no mailbox connected.
+   */
+  gmail?: GmailTools;
+  /**
+   * The run's one `Gmail.RequestsPerRun` budget, charged by every mail call the run makes — built with
+   * the run itself, so a spent cap refuses the next read instead of letting the loop keep going.
+   */
+  gmailBudget: GmailRequestBudget;
 };
 
 export type ReadPlan = {
@@ -308,6 +324,24 @@ export function buildRepoToolRequestedCommand(toolName: string, args: JsonObject
   }
   if (toolName === 'show_image') {
     return formatToolCommand('show_image', [['path', readString(args.path)]]);
+  }
+  if (toolName === 'gmail_search') {
+    return formatToolCommand('gmail_search', [
+      ['q', optionalString(args.q)],
+      ['label', optionalString(args.label)],
+      ['account', optionalString(args.account)],
+      ['max', parsePositiveInteger(args.max)],
+    ]);
+  }
+  if (toolName === 'gmail_read') {
+    return formatToolCommand('gmail_read', [
+      ['id', readString(args.id)],
+      ['account', optionalString(args.account)],
+      ['full', optionalBoolean(args.full)],
+    ]);
+  }
+  if (toolName === 'gmail_labels') {
+    return formatToolCommand('gmail_labels', [['account', optionalString(args.account)]]);
   }
   if (toolName === 'change_approach') {
     return formatToolCommand('change_approach', [['title', readString(args.title)], ['rollback', optionalBoolean(args.rollback)]]);
@@ -1007,6 +1041,47 @@ function runOutputKeep(command: string, output: string): ToolOutputKeep {
 }
 
 // ---------------------------------------------------------------------------
+// Gmail — the three read-only mail tools
+// ---------------------------------------------------------------------------
+
+/** Why this call cannot be answered, phrased as the one thing a person can still do about it. */
+function gmailUnavailable(gmail: GmailTools | undefined): string {
+  return gmail === undefined
+    ? `This run has no Gmail capability attached — connect a mailbox and switch mail on under ${GMAIL_SETTINGS_PATH}.`
+    : `Gmail is not offering its tools — check ${GMAIL_SETTINGS_PATH}: the extension may be off, private mode on, or no mailbox connected.`;
+}
+
+/**
+ * One mail read. The output is exactly what `GmailTools` returned — already wrapped as untrusted mail
+ * and cut to the per-call ceiling — and a refusal or a thrown `GmailError` costs one failed tool result
+ * rather than the run.
+ */
+async function executeGmailTool(options: {
+  toolName: GmailToolName;
+  command: string;
+  unit: ToolOutputTruncationUnit;
+  context: RepoToolContext;
+  read: (gmail: GmailTools, mail: GmailToolContext) => Promise<string>;
+}): Promise<RepoToolExecution> {
+  const gmail = options.context.gmail;
+  if (gmail === undefined || !gmail.offersTools()) {
+    return failure(options.toolName, options.command, gmailUnavailable(gmail));
+  }
+  try {
+    const output = await options.read(gmail, {
+      budget: options.context.gmailBudget,
+      signal: options.context.abortSignal ?? null,
+    });
+    return {
+      ok: true, requestedCommand: options.command, command: options.command, exitCode: 0,
+      output, toolType: options.toolName, outputUnit: options.unit,
+    };
+  } catch (error) {
+    return failure(options.toolName, options.command, error instanceof Error ? error.message : String(error));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
 
@@ -1072,6 +1147,35 @@ async function executeRepoToolUnguarded(
       return refused('show_image', requestedCommand, 'path is ignored by runtime policy');
     }
     return executeImageShow({ requestedCommand, absolutePath: resolvedPath.absolutePath, displayPath: resolvedPath.relativePath, context });
+  }
+  // Answered explicitly because the tail of this chain is `web_fetch`: a mail name that fell past here
+  // would fetch a URL instead of reading a mailbox.
+  if (call.toolName === 'gmail_search') {
+    return executeGmailTool({
+      toolName: 'gmail_search',
+      command: buildRepoToolRequestedCommand('gmail_search', call.args),
+      unit: 'results',
+      context,
+      read: (gmail, mail) => gmail.search(call.args, mail),
+    });
+  }
+  if (call.toolName === 'gmail_read') {
+    return executeGmailTool({
+      toolName: 'gmail_read',
+      command: buildRepoToolRequestedCommand('gmail_read', call.args),
+      unit: 'characters',
+      context,
+      read: (gmail, mail) => gmail.read(call.args, mail),
+    });
+  }
+  if (call.toolName === 'gmail_labels') {
+    return executeGmailTool({
+      toolName: 'gmail_labels',
+      command: buildRepoToolRequestedCommand('gmail_labels', call.args),
+      unit: 'results',
+      context,
+      read: (gmail, mail) => gmail.labels(call.args, mail),
+    });
   }
   if (call.toolName === 'web_search') {
     const command = buildRepoToolRequestedCommand('web_search', call.args);

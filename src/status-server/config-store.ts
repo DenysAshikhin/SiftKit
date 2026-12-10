@@ -19,6 +19,7 @@ import {
   mergeConfig,
   normalizeAssistantConfig,
   normalizeConfigObject,
+  normalizeGmailConfig,
   normalizeModelRuntimePresetArray,
   normalizeWebSearchConfig,
 } from '../config/normalization.ts';
@@ -68,6 +69,7 @@ const AppConfigRowSchema = z.object({
   presets_json: z.string(),
   web_search_json: z.string(),
   assistant_json: z.string(),
+  gmail_json: z.string(),
 });
 
 type AppConfigRow = z.infer<typeof AppConfigRowSchema>;
@@ -151,6 +153,7 @@ function normalizeConfigToRow(config: SiftConfig): AppConfigRow {
     presets_json: JSON.stringify(PresetCatalog.fromPresets(normalized.Presets).list()),
     web_search_json: JSON.stringify(normalizeWebSearchConfig(normalized.WebSearch)),
     assistant_json: JSON.stringify(normalizeAssistantConfig(normalized.Assistant)),
+    gmail_json: JSON.stringify(normalizeGmailConfig(normalized.Gmail)),
   };
 }
 
@@ -185,30 +188,21 @@ function rowToConfig(row: AppConfigRow): SiftConfig {
     Inference: parseJsonValueText(row.inference_json),
     OperationModeAllowedTools: parseOperationModeAllowedTools(row.operation_mode_allowed_tools_json),
     Presets: PresetCatalog.parse(parseJsonValueText(row.presets_json)).list(),
-    WebSearch: parseWebSearchConfig(row.web_search_json),
-    Assistant: parseAssistantConfig(row.assistant_json),
+    WebSearch: parseStoredConfigSection(row.web_search_json, normalizeWebSearchConfig),
+    Assistant: parseStoredConfigSection(row.assistant_json, normalizeAssistantConfig),
+    Gmail: parseStoredConfigSection(row.gmail_json, normalizeGmailConfig),
   });
 }
 
-function parseAssistantConfig(text: OptionalJsonValue): SiftConfig['Assistant'] {
+/** Reads one stored config section: absent or unparseable text falls back to the section defaults. */
+function parseStoredConfigSection<Value>(text: OptionalJsonValue, normalize: (value: JsonValue) => Value): Value {
   if (typeof text !== 'string' || !text.trim()) {
-    return normalizeAssistantConfig({});
+    return normalize({});
   }
   try {
-    return normalizeAssistantConfig(parseJsonValueText(text));
+    return normalize(parseJsonValueText(text));
   } catch {
-    return normalizeAssistantConfig({});
-  }
-}
-
-function parseWebSearchConfig(text: OptionalJsonValue): WebSearchConfig {
-  if (typeof text !== 'string' || !text.trim()) {
-    return normalizeWebSearchConfig({});
-  }
-  try {
-    return normalizeWebSearchConfig(parseJsonValueText(text));
-  } catch {
-    return normalizeWebSearchConfig({});
+    return normalize({});
   }
 }
 
@@ -237,6 +231,7 @@ function readConfigRowFrom(database: RuntimeDatabase): AppConfigRow | null {
       presets_json,
       web_search_json
       , assistant_json
+      , gmail_json
     FROM app_config
     WHERE id = 1
   `).get();
@@ -273,6 +268,7 @@ function writeConfigRow(databasePath: string, row: AppConfigRow): void {
     'presets_json',
     'web_search_json',
     'assistant_json',
+    'gmail_json',
     'updated_at_utc',
   ];
   const values = columns.map((column) => (column === 'id' ? '1' : `@${column}`));
@@ -292,7 +288,7 @@ function writeConfigRow(databasePath: string, row: AppConfigRow): void {
       ...row,
       updated_at_utc: new Date().toISOString(),
     });
-    const assistant = parseAssistantConfig(row.assistant_json);
+    const assistant = parseStoredConfigSection(row.assistant_json, normalizeAssistantConfig);
     database.prepare(`
       UPDATE assistant_owners
       SET display_name = ?, updated_at_utc = ?

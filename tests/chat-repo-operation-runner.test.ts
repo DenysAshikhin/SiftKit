@@ -27,6 +27,7 @@ import { rasterBuffer, toDataUrl } from './helpers/image-fixtures.ts';
 import { readImageDimensions } from '../src/llm-protocol/image-admission.ts';
 import { buildChatHistoryMessages } from '../src/status-server/chat-history-import.ts';
 import { ChatOperationPresetSelector } from '../src/status-server/chat-operation-preset.ts';
+import type { GmailTools } from '../src/gmail/tools-types.ts';
 import { createTestChatRunRecorder } from './helpers/chat-run-recorder.ts';
 import { QuestionGate } from '../src/repo-search/engine/question-gate.ts';
 import { ChatJournalStore } from '../src/state/chat-journal.ts';
@@ -212,6 +213,18 @@ function chatFixtureMessage(overrides: ChatFixtureMessageOverrides): ChatMessage
 
 type RunnerTestRequest = Omit<ChatRepoOperationRequest, 'recorder' | 'questionGate'> & { maxTurns?: number };
 
+/** The mail capability the runner threads to the engine; no test here asks a mailbox anything. */
+const noMailGmail: GmailTools = {
+  offersTools: () => false,
+  accounts: () => [],
+  describe: async () => {
+    throw new Error('a chat-launched plan run has no reason to describe the mailbox');
+  },
+  search: async () => '',
+  read: async () => '',
+  labels: async () => '',
+};
+
 function createRequest(
   runtimeRoot: string,
   engineService: StatusEngineService,
@@ -236,6 +249,7 @@ function createRequest(
     repoRoot: process.cwd(),
     statusBackendUrl: 'http://127.0.0.1:4765/status',
     engineService,
+    gmail: noMailGmail,
     progressWriter,
     requestId: 'route-request',
     maxTurns: 7,

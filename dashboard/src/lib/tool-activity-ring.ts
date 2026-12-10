@@ -70,7 +70,7 @@ export function buildToolActivityRing(
   return groups.slice(-LIVE_TOOL_RING_DEPTH);
 }
 
-function subjectValues(group: ToolActivityGroup, kind: 'file' | 'host'): string[] {
+function subjectValues(group: ToolActivityGroup, kind: 'file' | 'host' | 'mail'): string[] {
   return group.subjects.flatMap((subject) => subject.kind === kind ? [subject.value] : []);
 }
 
@@ -96,6 +96,12 @@ function activeLabel(group: ToolActivityGroup): string {
       const hosts = subjectValues(group, 'host');
       if (hosts.length === 1) return `Loading ${hosts[0]}…`;
       return hosts.length > 1 ? 'Loading multiple pages…' : 'Loading page…';
+    }
+    // A mail row names the operation and counts the reads; message text never reaches it.
+    case 'mail': {
+      const operations = subjectValues(group, 'mail');
+      if (operations.length === 1) return `Reading ${operations[0]}…`;
+      return operations.length > 1 ? `Reading ${operations.length} mail reads…` : 'Reading mail…';
     }
     case 'command':
       return 'Running command…';
@@ -132,6 +138,11 @@ function completedLabel(group: ToolActivityGroup): string {
       const hosts = subjectValues(group, 'host');
       if (hosts.length === 1) return `Loaded ${hosts[0]}`;
       return hosts.length > 1 ? 'Loaded multiple pages' : 'Loaded page';
+    }
+    case 'mail': {
+      const operations = subjectValues(group, 'mail');
+      if (operations.length === 1) return `Read ${operations[0]}`;
+      return operations.length > 1 ? `Read ${operations.length} mail reads` : 'Read mail';
     }
     case 'command':
       return 'Ran command';
