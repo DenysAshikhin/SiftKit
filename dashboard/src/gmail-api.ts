@@ -42,7 +42,7 @@ export async function revokeGmailAccount(email: string): Promise<GmailStatusResp
 }
 
 export async function startGmailConnect(): Promise<GmailConnectResponse> {
-  return parseGmailResponse(await fetch('/dashboard/gmail/connect', { method: 'POST' }), GmailConnectResponseSchema);
+  return parseGmailResponse(await fetch('/dashboard/gmail/connect'), GmailConnectResponseSchema);
 }
 
 export async function getGmailConnectStatus(): Promise<GmailConnectStatus> {
