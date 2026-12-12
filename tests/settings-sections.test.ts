@@ -65,6 +65,7 @@ test('settings tooltip labels include the documented fields', () => {
       'NumCtx',
       'Compaction reserve',
       'NcpuMoe',
+      'KV layers in RAM',
       'ParallelSlots',
       'ReviewerSlot',
       'UBatchSize',

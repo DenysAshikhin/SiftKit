@@ -89,6 +89,7 @@ export const QWEN_27B_GEOMETRY = { attentionLayers: 16, kvTokenDim: 1024, mtpLay
 /** GLM-5.3-Flash-3.00bpw-hq as the inspector profiles the shipped model directory. */
 export const GLM_PROFILE: ModelProfile = {
   name: 'GLM-5.3-Flash-3.00bpw-hq', architecture: 'Glm5NextForConditionalGeneration',
+  offloadableKvLayers: 0, offloadableDraftKvLayers: 0,
   moe: true, recurrent: true, mtp: true, vision: true, ngram: false, mla: true,
   reasoningEfforts: ['low', 'high', 'max'], thinkingToggle: false, preserveThinking: false,
   sampling: { temperature: 1.0, topP: 0.95, topK: null },
@@ -125,7 +126,7 @@ export const ORCHESTRATOR_PRESET = {
 export const MANAGED_PRESET = {
   id: 'managed', label: 'Managed', Backend: 'exl3', Model: 'test-model',
   ExternalServerEnabled: false, BaseUrl: 'http://127.0.0.1:8080', ModelPath: null,
-  NumCtx: 4096, CompactionReserveTokens: 1024, NcpuMoe: 0, VisionEnabled: false, VisionOffload: false, VisionImageRetention: 8, VisionMaxImagePixels: 0, ParallelSlots: 1, ReviewerSlot: false, UBatchSize: 512, CacheRam: 2048, CacheRecurrentRam: 4096,
+  NumCtx: 4096, CompactionReserveTokens: 1024, NcpuMoe: 0, KvOffloadLayers: 0, VisionEnabled: false, VisionOffload: false, VisionImageRetention: 8, VisionMaxImagePixels: 0, ParallelSlots: 1, ReviewerSlot: false, UBatchSize: 512, CacheRam: 2048, CacheRecurrentRam: 4096,
   DiskCacheDir: null, DiskCacheSizeMiB: 51200, DiskCacheCheckpointInterval: 2048, RamDiskCache: false, RamDiskCacheGiB: 10, NgramRam: false, ToolFormat: 'auto',
   KvCacheQuantization: 'f16', Temperature: 0.7, TopP: 0.9, TopK: 40, MinP: 0.05, PresencePenalty: 0, RepetitionPenalty: 1.1,
   Reasoning: 'off', ReasoningEffort: 'xhigh', ReasoningContent: false, PreserveThinking: false, MaintainPerStepThinking: false,

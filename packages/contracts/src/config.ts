@@ -63,7 +63,8 @@ export const PRESET_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 const ModelPresetSettingsShape = {
   ExternalServerEnabled: z.boolean(), BaseUrl: z.string().nullable(), ModelPath: z.string().nullable(),
-  NumCtx: z.number(), CompactionReserveTokens: z.number().int().positive(), NcpuMoe: z.number().int().nonnegative(), ParallelSlots: z.number(),
+  NumCtx: z.number(), CompactionReserveTokens: z.number().int().positive(), NcpuMoe: z.number().int().nonnegative(),
+  KvOffloadLayers: z.number().int().nonnegative(), ParallelSlots: z.number(),
   /** One extra engine lane for auto-approval verdicts; the scheduler still admits ParallelSlots requests. */
   ReviewerSlot: z.boolean(),
   UBatchSize: z.number(), CacheRam: z.number(),
@@ -103,7 +104,7 @@ const ModelPresetSettingsShape = {
 };
 
 export const ModelPresetFieldSchema = z.enum([
-  'Model', 'ExternalServerEnabled', 'BaseUrl', 'ModelPath', 'NumCtx', 'CompactionReserveTokens', 'NcpuMoe', 'ParallelSlots', 'ReviewerSlot', 'UBatchSize', 'CacheRam',
+  'Model', 'ExternalServerEnabled', 'BaseUrl', 'ModelPath', 'NumCtx', 'CompactionReserveTokens', 'NcpuMoe', 'KvOffloadLayers', 'ParallelSlots', 'ReviewerSlot', 'UBatchSize', 'CacheRam',
   'CacheRecurrentRam', 'CacheAuto', 'CacheContexts', 'DiskCacheDir', 'DiskCacheSizeMiB', 'DiskCacheCheckpointInterval', 'RamDiskCache', 'RamDiskCacheGiB', 'NgramRam', 'ToolFormat', 'KvCacheQuantization', 'Temperature', 'TopP', 'TopK', 'MinP', 'PresencePenalty',
   'RepetitionPenalty', 'Reasoning', 'ReasoningEffort', 'ReasoningContent', 'PreserveThinking',
   'MaintainPerStepThinking',
@@ -188,6 +189,10 @@ export const Exl3RamDiskConfigSchema = z.object({
 }).strict();
 export type Exl3RamDiskConfig = z.infer<typeof Exl3RamDiskConfigSchema>;
 
+export function isKvOffloadEnvironmentKey(name: string): boolean {
+  return /^EXL3_SPARSE_KV_SYSMEM(?:_LAYERS)?$/iu.test(name);
+}
+
 export const Exl3EngineConfigSchema = z.object({
   Managed: z.boolean(),
   WorkingDirectory: z.string(),
@@ -198,6 +203,11 @@ export const Exl3EngineConfigSchema = z.object({
   ShutdownTimeoutMs: z.number().positive(),
   /** Extra variables for the engine process (e.g. EXL3_MOE_PINNED_ARENA); preset-derived keys win. */
   Environment: z.record(z.string(), z.string()).superRefine((environment, context) => {
+    for (const key of Object.keys(environment)) {
+      if (isKvOffloadEnvironmentKey(key)) {
+        context.addIssue({ code: 'custom', path: [key], message: 'Set KvOffloadLayers on the model preset instead.' });
+      }
+    }
     const threads = environment.EXL3_MOE_CPU_THREADS;
     if (threads !== undefined && (!/^[1-9]\d*$/u.test(threads) || !Number.isSafeInteger(Number(threads)))) {
       context.addIssue({

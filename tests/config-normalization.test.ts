@@ -257,6 +257,17 @@ test('normalizeConfig defaults a missing preset Backend to exl3 and rejects any 
   );
 });
 
+test('the KV layer limit is required after migration and must be a non-negative integer', () => {
+  const config = defaultConfigObject();
+  const preset = activePresetObject(config);
+  delete preset.KvOffloadLayers;
+  assert.throws(() => normalizeConfig(JsonValueSchema.parse(config)), /KvOffloadLayers/u);
+  for (const invalid of [-1, 0.5, '10', null]) {
+    preset.KvOffloadLayers = invalid;
+    assert.throws(() => normalizeConfig(JsonValueSchema.parse(config)), /KvOffloadLayers/u);
+  }
+});
+
 test('normalizeConfig rejects a provided negative NcpuMoe instead of silently defaulting it', () => {
   const config = defaultConfigObject();
   activePresetObject(config).NcpuMoe = -5;

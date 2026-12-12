@@ -56,6 +56,13 @@ test('SiftConfigSchema accepts the default config (conformance)', () => {
   assert.doesNotThrow(() => SiftConfigSchema.parse(getDefaultConfigObject()));
 });
 
+test('retired global KV settings are rejected even with Windows case variants', () => {
+  const engine = getDefaultConfigObject().Server.Engines.Exl3;
+  for (const key of ['EXL3_SPARSE_KV_SYSMEM', 'EXL3_SPARSE_KV_SYSMEM_LAYERS', 'exl3_sparse_kv_sysmem_layers']) {
+    assert.throws(() => Exl3EngineConfigSchema.parse({ ...engine, Environment: { [key]: '1' } }), /KvOffloadLayers/u);
+  }
+});
+
 test('EXL3 CPU threads accepts positive integers and automatic selection', () => {
   const engine = getDefaultConfigObject().Server.Engines.Exl3;
   for (const value of ['1', '8', '128']) {

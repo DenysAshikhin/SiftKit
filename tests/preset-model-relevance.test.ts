@@ -13,6 +13,7 @@ import { GLM_PROFILE } from '../dashboard/tests/fixtures.ts';
 
 const BARE_PROFILE: ModelProfile = {
   name: 'bare', architecture: 'MistralForCausalLM',
+  offloadableKvLayers: 0, offloadableDraftKvLayers: 0,
   moe: false, recurrent: false, mtp: false, vision: false, ngram: false, mla: false,
   reasoningEfforts: [], thinkingToggle: true, preserveThinking: true,
   sampling: { temperature: null, topP: null, topK: null },
@@ -37,6 +38,7 @@ function disabledFields(profile: ModelProfile, unlocked = false): Record<string,
 
 test('a GLM-5.3-Flash profile disables exactly the settings its model and template ignore', () => {
   assert.deepEqual(disabledFields(GLM_PROFILE), {
+    KvOffloadLayers: '0 layers available for offload',
     NgramRam: 'No n-gram embedding table',
     Reasoning: 'Template ignores enable_thinking; the model always thinks',
     PreserveThinking: 'Template ignores preserve_thinking',
@@ -47,7 +49,7 @@ test('a profile without experts, recurrence, MTP, vision, or effort levels disab
   const disabled = disabledFields(BARE_PROFILE);
 
   assert.deepEqual(Object.keys(disabled), [
-    'NcpuMoe', 'CacheRecurrentRam', 'DiskCacheCheckpointInterval', 'NgramRam', 'ReasoningEffort',
+    'NcpuMoe', 'KvOffloadLayers', 'CacheRecurrentRam', 'DiskCacheCheckpointInterval', 'NgramRam', 'ReasoningEffort',
     'SpeculativeEnabled', 'SpeculativeDraftMax', 'SpeculativeDynamic',
     'VisionEnabled', 'VisionOffload', 'VisionImageRetention', 'VisionMaxImagePixels',
   ]);
@@ -56,7 +58,7 @@ test('a profile without experts, recurrence, MTP, vision, or effort levels disab
 });
 
 test('the ignored fields are listed regardless of unlock or launch mode', () => {
-  assert.deepEqual(getProfileIgnoredFields(GLM_PROFILE), ['NgramRam', 'Reasoning', 'PreserveThinking']);
+  assert.deepEqual(getProfileIgnoredFields(GLM_PROFILE), ['KvOffloadLayers', 'NgramRam', 'Reasoning', 'PreserveThinking']);
   assert.deepEqual(getProfileIgnoredFields(BARE_PROFILE), Object.keys(disabledFields(BARE_PROFILE)));
 });
 

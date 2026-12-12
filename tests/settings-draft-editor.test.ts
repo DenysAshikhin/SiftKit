@@ -308,6 +308,7 @@ test('an unlocked preset ignores the applied profile', () => {
   const presetId = MANAGED_PRESET.id;
   editor.apply({ type: 'set-model-boolean', presetId, field: 'UnlockAllSettings', value: true });
   editor.apply({ type: 'set-model-boolean', presetId, field: 'NgramRam', value: true });
+  editor.apply({ type: 'set-model-integer', presetId, field: 'KvOffloadLayers', value: 8 });
 
   editor.apply({ type: 'apply-model-profile', presetId, profile: GLM_PROFILE });
 
@@ -315,6 +316,7 @@ test('an unlocked preset ignores the applied profile', () => {
   assert.equal(preset.Reasoning, 'off');
   assert.equal(preset.ReasoningEffort, 'xhigh');
   assert.equal(preset.NgramRam, true);
+  assert.equal(preset.KvOffloadLayers, 8);
 });
 
 test('applying recommended sampling sets only the values generation_config declares', () => {

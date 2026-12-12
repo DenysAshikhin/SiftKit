@@ -268,6 +268,7 @@ test('managed Tabby launches with the complete preset environment', async () => 
         TABBY_MODEL_VISION: 'false',
         TABBY_MODEL_VISION_OFFLOAD: 'false',
         TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: '0',
+        EXL3_SPARSE_KV_SYSMEM_LAYERS: '0',
         TABBY_MODEL_NGRAM_RAM: 'false',
         TABBY_MODEL_TOOL_FORMAT: 'auto',
         PYTORCH_ALLOC_CONF: 'backend:native,expandable_segments:True',
@@ -330,6 +331,20 @@ test('managed Tabby relaunches with the sparse draft head when SparseDraftHead c
 
     assert.equal(fixture.runtime.getModelState(), 'ready');
     assert.deepEqual(fixture.launcher.launches.map((launch) => launchEngineVariables(launch).TABBY_DRAFT_MODEL_SPARSE_DRAFT_HEAD), ['0', '8192']);
+  });
+});
+
+test('managed Tabby applies the KV cap to each launch, including a return to GPU-only KV', async () => {
+  await withTempEnv(async (root) => {
+    await using fixture = await createManagedTabbyFixture(root, 'managed-tabby-kv-offload');
+    const preset = fixture.exl3Preset;
+    fs.mkdirSync(preset.ModelPath, { recursive: true });
+    fs.writeFileSync(path.join(preset.ModelPath, 'config.json'), JSON.stringify({
+      architectures: ['Qwen4ExpForConditionalGeneration'], text_config: { num_hidden_layers: 48 },
+    }));
+    await fixture.runtime.ensurePresetReady({ ...preset, KvOffloadLayers: 10 });
+    await fixture.runtime.ensurePresetReady(preset);
+    assert.deepEqual(fixture.launcher.launches.map(launch => launchEngineVariables(launch).EXL3_SPARSE_KV_SYSMEM_LAYERS), ['10', '0']);
   });
 });
 

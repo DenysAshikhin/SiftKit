@@ -11,6 +11,8 @@ export type CacheGeometry = z.infer<typeof CacheGeometrySchema>;
 /** What a model directory's config.json, chat template, and generation_config.json declare. */
 export const ModelProfileSchema = z.object({
   name: z.string(), architecture: z.string(),
+  offloadableKvLayers: z.number().int().nonnegative(),
+  offloadableDraftKvLayers: z.number().int().nonnegative(),
   moe: z.boolean(), recurrent: z.boolean(), mtp: z.boolean(), vision: z.boolean(), ngram: z.boolean(), mla: z.boolean(),
   /** Levels the chat template distinguishes; empty when it never reads `reasoning_effort`. */
   reasoningEfforts: z.array(ReasoningEffortSchema),

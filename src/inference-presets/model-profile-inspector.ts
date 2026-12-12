@@ -9,16 +9,20 @@ const OptionalDimension = z.number().nullish().transform((value) => value ?? und
 const TextConfigSchema = z.object({
   n_routed_experts: z.number().optional(), num_experts: z.number().optional(), num_local_experts: z.number().optional(),
   layer_types: z.array(z.string()).optional(),
-  num_nextn_predict_layers: z.number().optional(), mtp_num_hidden_layers: z.number().optional(),
+  full_attention_interval: z.number().int().positive().nullish(),
+  compress_ratios: z.array(z.number().int().nonnegative()).nullish(),
+  compress_rate_csa: z.number().int().positive().nullish(), compress_rate_hca: z.number().int().positive().nullish(),
+  kv_source_layer_ids: z.array(z.number().int().nonnegative()).optional(),
+  num_nextn_predict_layers: z.number().int().nonnegative().optional(), mtp_num_hidden_layers: z.number().int().nonnegative().optional(),
   ngram_size: z.number().optional(), kv_lora_rank: z.number().optional(),
-  num_hidden_layers: OptionalDimension, num_attention_heads: OptionalDimension,
+  num_hidden_layers: z.number().int().nonnegative().nullish(), num_attention_heads: OptionalDimension,
   num_key_value_heads: OptionalDimension, hidden_size: OptionalDimension, head_dim: OptionalDimension,
   linear_num_key_heads: OptionalDimension, linear_num_value_heads: OptionalDimension,
   linear_key_head_dim: OptionalDimension, linear_value_head_dim: OptionalDimension,
   linear_conv_kernel_dim: OptionalDimension,
 });
 const ModelConfigSchema = TextConfigSchema.extend({
-  architectures: z.array(z.string()).nonempty(),
+  architectures: z.tuple([z.string()]).rest(z.string()),
   text_config: TextConfigSchema.optional(),
   vision_config: z.object({}).passthrough().optional(),
 });
@@ -74,25 +78,67 @@ const LinearDimsSchema = z.object({
 });
 type TextConfig = z.infer<typeof TextConfigSchema>;
 
+const QSA_ARCHITECTURES = new Set([
+  'Qwen4ExpForConditionalGeneration', 'Qwen4MoeForConditionalGeneration', 'Qwen4MoeForCausalLM',
+  'Qwen4ForConditionalGeneration', 'Qwen4ForCausalLM',
+]);
+
+const QSA_DEFAULT_INTERVAL = 4;
+const DSA_FINE_RATIO = 4;
+const DSA_COARSE_RATIO = 128;
+const DSA_MAX_OFFLOAD_RATE = 16;
+
+/** EXL3's V4 schedule uses per-type rates. V4.1 stores rates directly and shares pools across layers. */
+function dsaOffloadLayers(architecture: string, text: TextConfig): number {
+  const shared = architecture === 'DeepseekV41ForCausalLM';
+  if (!shared && architecture !== 'DeepseekV4ForCausalLM') return 0;
+  const layers = text.num_hidden_layers;
+  if (layers == null) throw new Error('DeepSeek V4 requires num_hidden_layers');
+  const ratios = text.compress_ratios;
+  const fine = text.compress_rate_csa ?? DSA_FINE_RATIO;
+  const coarse = text.compress_rate_hca ?? DSA_COARSE_RATIO;
+  if (!ratios && !shared) {
+    // EXL3 starts with two coarse layers, then alternates coarse and fine.
+    const fineLayers = Math.max(0, Math.floor((layers - 2) / 2));
+    return (fine <= DSA_MAX_OFFLOAD_RATE ? fineLayers : 0) + (coarse <= DSA_MAX_OFFLOAD_RATE ? layers - fineLayers : 0);
+  }
+  if (!ratios || ratios.length < layers) throw new Error('compress_ratios must cover all main layers');
+  if (shared && !text.kv_source_layer_ids) throw new Error('DeepSeek V4.1 requires kv_source_layer_ids');
+  const sources = new Set(text.kv_source_layer_ids);
+  let ownerRate: number | undefined;
+  let count = 0;
+  for (const [i, ratio] of ratios.slice(0, layers).entries()) {
+    if (shared && sources.has(i)) ownerRate = ratio;
+    if (!ratio) continue;
+    if (shared && ownerRate !== undefined && !sources.has(i)) {
+      if (ratio !== ownerRate) throw new Error('Shared KV pools require equal compress_ratios');
+      continue;
+    }
+    if (!shared && ratio !== DSA_FINE_RATIO && ratio !== DSA_COARSE_RATIO) throw new Error(`Invalid V4 compress_ratios entry ${ratio}`);
+    const rate = shared ? ratio : ratio === DSA_FINE_RATIO ? fine : coarse;
+    if (rate <= DSA_MAX_OFFLOAD_RATE) count++;
+  }
+  return count;
+}
+
 /** Bytes of one gated-delta-net layer's fp16 checkpoint: conv state plus recurrent state (exllamav3 get_checkpoint_size). */
 function linearLayerSnapshotBytes(dims: z.infer<typeof LinearDimsSchema>): number {
   const qkvDim = 2 * dims.linear_num_key_heads * dims.linear_key_head_dim + dims.linear_num_value_heads * dims.linear_value_head_dim;
   return qkvDim * dims.linear_conv_kernel_dim * 2 + dims.linear_num_value_heads * dims.linear_key_head_dim * dims.linear_value_head_dim * 2;
 }
 
-function deriveCacheGeometry(text: TextConfig): CacheGeometry | string {
+function deriveCacheGeometry(text: TextConfig, linearLayers: number): CacheGeometry | string {
   if (isPositive(text.kv_lora_rank)) return 'MLA attention (kv_lora_rank) is not modelled';
   const unknownType = text.layer_types?.find((type) => !KNOWN_LAYER_TYPES.has(type));
   if (unknownType !== undefined) return `layer type '${unknownType}' is not modelled`;
   const layers = text.layer_types?.length ?? text.num_hidden_layers;
-  if (layers === undefined) return 'config.json has no num_hidden_layers';
+  if (layers == null) return 'config.json has no num_hidden_layers';
   // Hugging Face configs omit num_key_value_heads for plain multi-head attention.
   const kvHeads = text.num_key_value_heads ?? text.num_attention_heads;
   if (kvHeads === undefined) return 'config.json has no num_key_value_heads';
   const headDim = text.head_dim ?? (text.hidden_size !== undefined && text.num_attention_heads !== undefined
     ? text.hidden_size / text.num_attention_heads : undefined);
   if (headDim === undefined) return 'config.json has no head_dim';
-  const linearLayers = text.layer_types?.filter((type) => type === 'linear_attention').length ?? 0;
   let recurrentSnapshotBytes = 0;
   if (linearLayers > 0) {
     const dims = LinearDimsSchema.safeParse(text);
@@ -105,36 +151,51 @@ function deriveCacheGeometry(text: TextConfig): CacheGeometry | string {
   };
 }
 
-function readModelConfig(modelDirectory: string): z.infer<typeof ModelConfigSchema> {
+/** Read launch capabilities and cache geometry from one config.json snapshot. */
+export function readModelCapabilities(modelDirectory: string) {
   const configPath = join(modelDirectory, 'config.json');
   if (!existsSync(configPath)) throw new Error(`${modelDirectory} has no config.json`);
-  return readJsonFile(configPath, ModelConfigSchema);
-}
-
-/** The model's cache geometry from config.json alone, or why there is none; launch reads only this. */
-export function readModelCacheGeometry(modelDirectory: string): CacheGeometry | string {
-  const config = readModelConfig(modelDirectory);
-  return deriveCacheGeometry(config.text_config ?? config);
-}
-
-export function inspectModelDirectory(modelDirectory: string): ModelProfile {
-  const config = readModelConfig(modelDirectory);
+  const config = readJsonFile(configPath, ModelConfigSchema);
+  const architecture = config.architectures[0];
   const text = config.text_config ?? config;
-  const generationPath = join(modelDirectory, 'generation_config.json');
-  const generation = existsSync(generationPath) ? readJsonFile(generationPath, GenerationConfigSchema) : {};
+  const qsa = QSA_ARCHITECTURES.has(architecture);
+  const layers = text.layer_types?.length ?? text.num_hidden_layers;
+  let linearLayers = text.layer_types?.filter(type => type === 'linear_attention').length ?? 0;
+  let offloadableKvLayers = dsaOffloadLayers(architecture, text);
+  if (qsa) {
+    if (layers == null) throw new Error('QSA requires num_hidden_layers or layer_types');
+    if (text.layer_types) {
+      if (text.num_hidden_layers != null && layers !== text.num_hidden_layers) throw new Error('layer_types must match num_hidden_layers');
+      text.layer_types = text.layer_types.map(type => type === 'indexed_attention' ? 'full_attention' : type);
+      if (text.layer_types.some(type => type !== 'linear_attention' && type !== 'full_attention')) throw new Error('Invalid QSA layer_types');
+    } else {
+      linearLayers = layers - Math.floor(layers / (text.full_attention_interval ?? QSA_DEFAULT_INTERVAL));
+    }
+    offloadableKvLayers = layers - linearLayers;
+  }
   return {
-    name: basename(modelDirectory),
-    architecture: config.architectures[0],
+    architecture, offloadableKvLayers,
+    offloadableDraftKvLayers: qsa ? text.mtp_num_hidden_layers ?? 0 : 0,
     moe: isPositive(text.n_routed_experts) || isPositive(text.num_experts) || isPositive(text.num_local_experts),
-    recurrent: (text.layer_types ?? []).includes('linear_attention'),
+    recurrent: linearLayers > 0,
     mtp: isPositive(text.num_nextn_predict_layers) || isPositive(text.mtp_num_hidden_layers),
     vision: config.vision_config !== undefined,
     ngram: isPositive(text.ngram_size),
     mla: isPositive(text.kv_lora_rank),
+    cacheGeometry: deriveCacheGeometry(text, linearLayers),
+  };
+}
+
+export function inspectModelDirectory(modelDirectory: string): ModelProfile {
+  const capabilities = readModelCapabilities(modelDirectory);
+  const generationPath = join(modelDirectory, 'generation_config.json');
+  const generation = existsSync(generationPath) ? readJsonFile(generationPath, GenerationConfigSchema) : {};
+  return {
+    name: basename(modelDirectory),
+    ...capabilities,
     ...readTemplateThinking(modelDirectory),
     sampling: {
       temperature: generation.temperature ?? null, topP: generation.top_p ?? null, topK: generation.top_k ?? null,
     },
-    cacheGeometry: deriveCacheGeometry(text),
   };
 }

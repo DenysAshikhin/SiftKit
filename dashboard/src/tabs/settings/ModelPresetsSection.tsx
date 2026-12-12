@@ -5,7 +5,7 @@ import { parseFloatInput, parseIntegerInput } from '../../lib/format.ts';
 import { summarizeModelPresetGroup, type ModelPresetGroupId } from './model-preset-groups.ts';
 import { SettingsSectionField } from '../../settings/SettingsFields.tsx';
 import { VisionPresetControls, ModelPresetControl } from './VisionPresetControls.tsx';
-import { CACHE_AUTO_LABEL, CACHE_CONTEXTS_LABEL, DRAFT_MAX_ROWS_LABEL, HYBRID_DRAFT_TOKENS_LABEL, NGRAM_RAM_LABEL, RAM_DISK_CACHE_LABEL, RAM_DISK_SHARING_NOTE, RAM_DISK_SIZE_LABEL, SPARSE_DRAFT_HEAD_LABEL, TOOL_FORMAT_LABEL } from '../../settings-sections.ts';
+import { CACHE_AUTO_LABEL, CACHE_CONTEXTS_LABEL, DRAFT_MAX_ROWS_LABEL, HYBRID_DRAFT_TOKENS_LABEL, KV_OFFLOAD_LABEL, NGRAM_RAM_LABEL, RAM_DISK_CACHE_LABEL, RAM_DISK_SHARING_NOTE, RAM_DISK_SIZE_LABEL, SPARSE_DRAFT_HEAD_LABEL, TOOL_FORMAT_LABEL } from '../../settings-sections.ts';
 import { getModelPresetAssignments } from '../../model-runtime-presets.ts';
 import { ModelIdleActionSchema, ModelKvCacheQuantizationSchema, ReasoningEffortSchema, TOOL_FORMAT_AUTO, type ModelProfile } from '@siftkit/contracts';
 import {
@@ -22,7 +22,7 @@ import type { InferenceRuntimeDashboardStatus } from '@siftkit/contracts';
 import type { ModelPresetSettingsActions } from '../../settings-action-groups.ts';
 import type { ModelIntegerField } from '../../settings-draft-editor.ts';
 import {
-  getIdentifiedProfile,
+  currentModelProfile,
   isModelPresetPickerBusy,
   type ModelProfileStatus,
   type SettingsPathPickerBusyTarget,
@@ -67,11 +67,13 @@ function ModelPresetGroup({ id, open, summary, onToggle, children }: {
 }
 
 /** A labelled non-negative integer preset field. */
-function PresetIntegerControl({ preset, profile, field, label, modelPresetActions }: {
+function PresetIntegerControl({ preset, profile, field, label, modelPresetActions, max, children }: {
   preset: DashboardModelRuntimePreset;
   profile: ModelProfile | null;
   field: ModelIntegerField;
   label: string;
+  max?: number | undefined;
+  children?: ReactNode;
   modelPresetActions: ModelPresetSettingsActions;
 }) {
   return (
@@ -79,10 +81,16 @@ function PresetIntegerControl({ preset, profile, field, label, modelPresetAction
       <input
         type="number"
         min={0}
+        max={max}
         aria-label={label}
         value={preset[field]}
-        onChange={(event) => modelPresetActions.setInteger(field, parseIntegerInput(event.target.value, preset[field]))}
+        onChange={(event) => {
+          const value = event.currentTarget.valueAsNumber;
+          if (!Number.isSafeInteger(value)) return;
+          modelPresetActions.setInteger(field, Math.max(0, max === undefined ? value : Math.min(value, max)));
+        }}
       />
+      {children}
     </ModelPresetControl>
   );
 }
@@ -138,7 +146,11 @@ export function ModelPresetsSection({
     return null;
   }
   const preset = selectedModelPreset;
-  const profile = getIdentifiedProfile(modelProfileStatus);
+  const status = currentModelProfile(modelProfileStatus, preset.id, preset.ModelPath);
+  const profile = status.state === 'identified' ? status.profile : null;
+  const kvLimit = profile?.offloadableKvLayers;
+  const draftOffload = !preset.ExternalServerEnabled && preset.SpeculativeEnabled
+    ? Math.min(preset.KvOffloadLayers, profile?.offloadableDraftKvLayers ?? 0) : 0;
   const autoCacheSizes = preset.CacheAuto ? resolveCacheTierSizes(preset, profile?.cacheGeometry ?? 'the model has not been profiled') : null;
   const assignments = getModelPresetAssignments(dashboardConfig, preset.id);
   const runtimeStatusMatchesPreset = runtimeStatus !== null
@@ -189,7 +201,7 @@ export function ModelPresetsSection({
           <span className="fhint">Assigned to {assignments.map((entry) => entry.label).join(', ')}; reassign before deleting.</span>
         ) : null}
       </div>
-      <ModelProfileBanner status={modelProfileStatus} preset={preset} modelPresetActions={modelPresetActions} />
+      <ModelProfileBanner status={status} preset={preset} modelPresetActions={modelPresetActions} />
 
       {group('identity-launch', (
         <>
@@ -240,6 +252,14 @@ export function ModelPresetsSection({
           <ModelPresetControl preset={preset} profile={profile} field="NcpuMoe" label="NcpuMoe">
             <input type="number" min={0} value={preset.NcpuMoe} onChange={(event) => modelPresetActions.setInteger('NcpuMoe', parseIntegerInput(event.target.value, preset.NcpuMoe))} />
           </ModelPresetControl>
+          <PresetIntegerControl preset={preset} profile={profile} field="KvOffloadLayers" label={KV_OFFLOAD_LABEL}
+            max={kvLimit} modelPresetActions={modelPresetActions}>
+            {kvLimit === undefined && <span className="hint">{status.state === 'no-path'
+              ? 'Select a model to see available layers.' : 'Layer count unavailable.'}</span>}
+            {kvLimit !== undefined && (kvLimit > 0 || preset.UnlockAllSettings) &&
+              <span className="hint">{kvLimit} {kvLimit === 1 ? 'layer' : 'layers'} available for offload</span>}
+            {draftOffload > 0 ? <span className="hint">+ {draftOffload} draft {draftOffload === 1 ? 'layer' : 'layers'} in RAM</span> : null}
+          </PresetIntegerControl>
           <ModelPresetControl preset={preset} profile={profile} field="ParallelSlots" label="ParallelSlots">
             <input type="number" value={preset.ParallelSlots} onChange={(event) => modelPresetActions.setInteger('ParallelSlots', parseIntegerInput(event.target.value, preset.ParallelSlots))} />
           </ModelPresetControl>

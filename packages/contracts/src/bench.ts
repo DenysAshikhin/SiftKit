@@ -12,7 +12,7 @@ export const BENCH_OVERRIDES_HEADER = 'x-siftkit-bench-overrides';
 
 /** The load-affecting preset fields a benchmark variant may change. Sampling and reasoning fields are not here: the request carries those. */
 export const BenchPresetOverridesSchema = ModelRuntimePresetSchema.pick({
-  Model: true, ModelPath: true, NumCtx: true, KvCacheQuantization: true, NcpuMoe: true, UBatchSize: true,
+  Model: true, ModelPath: true, NumCtx: true, KvCacheQuantization: true, NcpuMoe: true, KvOffloadLayers: true, UBatchSize: true,
   ParallelSlots: true, SpeculativeEnabled: true, SpeculativeDraftMax: true, SpeculativeDynamic: true,
   HybridDraftTokens: true, DraftMaxRows: true, SparseDraftHead: true, DiskCacheDir: true, RamDiskCache: true,
 }).partial();

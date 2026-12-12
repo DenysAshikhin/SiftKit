@@ -33,6 +33,26 @@ function withModelDirectory(files: Record<string, string>, run: (directory: stri
   }
 }
 
+test('KV offload counts eligible main layers separately from the draft and excludes dense attention', () => {
+  const text = { num_hidden_layers: 48, full_attention_interval: 4, mtp_num_hidden_layers: 1 };
+  for (const [config, expected] of [
+    [{ architectures: ['Qwen4ExpForConditionalGeneration'], text_config: text }, [12, 1]],
+    [{ architectures: ['Qwen4MoeForCausalLM'], layer_types: ['linear_attention', 'indexed_attention', 'full_attention'] }, [2, 0]],
+    [{ architectures: ['Qwen3_5ForConditionalGeneration'], text_config: { ...text, layer_types: ['full_attention'] } }, [0, 0]],
+    [{ architectures: ['DeepseekV4ForCausalLM'], num_hidden_layers: 4, compress_ratios: [0, 4, 128, 4, 4] }, [2, 0]],
+    [{ architectures: ['DeepseekV4ForCausalLM'], num_hidden_layers: 9 }, [3, 0]],
+    [{ architectures: ['DeepseekV4ForCausalLM'], num_hidden_layers: 4, compress_rate_csa: 32, compress_rate_hca: 16 }, [3, 0]],
+    [{ architectures: ['DeepseekV41ForCausalLM'], text_config: {
+      num_hidden_layers: 4, compress_ratios: [4, 4, 16, 128], kv_source_layer_ids: [0, 2, 3],
+    } }, [2, 0]],
+  ] as const) {
+    withModelDirectory({ 'config.json': JSON.stringify(config) }, (directory) => {
+      const profile = inspectModelDirectory(directory);
+      assert.deepEqual([profile.offloadableKvLayers, profile.offloadableDraftKvLayers], expected, config.architectures[0]);
+    });
+  }
+});
+
 test('a GLM-5.3-Flash directory profiles as MoE, recurrent, MTP, vision, MLA, without n-gram or a thinking toggle', () => {
   withModelDirectory({
     'config.json': JSON.stringify({
@@ -137,6 +157,35 @@ function geometryOf(config: object): ModelProfile['cacheGeometry'] | undefined {
   });
   return geometry;
 }
+
+test('QSA sizing and offload use the same indexed and interval layer schedules', () => {
+  const { layer_types, ...dimensions } = HYBRID_TEXT_CONFIG;
+  for (const text_config of [
+    { ...dimensions, full_attention_interval: 2 },
+    { ...dimensions, layer_types: ['linear_attention', 'indexed_attention', 'linear_attention', 'full_attention'] },
+  ]) {
+    const config = { architectures: ['Qwen4ExpForConditionalGeneration'], text_config };
+    withModelDirectory({ 'config.json': JSON.stringify(config) }, directory => {
+      const profile = inspectModelDirectory(directory);
+      assert.equal(profile.recurrent, true);
+      assert.equal(profile.offloadableKvLayers, 2);
+      assert.deepEqual(profile.cacheGeometry, { attentionLayers: 2, kvTokenDim: 512, mtpLayers: 1, recurrentSnapshotBytes: 3_309_568 });
+    });
+  }
+  assert.throws(() => geometryOf({ architectures: ['Qwen4ForCausalLM'], num_hidden_layers: 3, layer_types }), /layer_types/u);
+});
+
+test('DSA rejects invalid schedules instead of inventing missing sparse layers', () => {
+  for (const config of [
+    { architectures: ['DeepseekV4ForCausalLM'], num_hidden_layers: 4, compress_ratios: [4] },
+    { architectures: ['DeepseekV4ForCausalLM'], num_hidden_layers: 1, compress_ratios: [8] },
+    { architectures: ['DeepseekV4ForCausalLM'], num_hidden_layers: 1.5 },
+    { architectures: ['DeepseekV41ForCausalLM'], text_config: { num_hidden_layers: 4, compress_ratios: [4, 4, 16, 16] } },
+    { architectures: ['DeepseekV41ForCausalLM'], text_config: { num_hidden_layers: 2, compress_ratios: [4, 16], kv_source_layer_ids: [0] } },
+  ]) {
+    assert.throws(() => geometryOf(config), /compress_ratios|num_hidden_layers|kv_source_layer_ids/u);
+  }
+});
 
 test('a hybrid model declares its KV and recurrent snapshot geometry', () => {
   // 3 linear layers × (10240 × 4 × 2 + 48 × 128 × 128 × 2) bytes of fp16 state

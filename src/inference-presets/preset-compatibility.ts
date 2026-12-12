@@ -102,6 +102,7 @@ const PRESET_FIELD_SUPPORT = {
   NumCtx: 'always',
   CompactionReserveTokens: 'always',
   NcpuMoe: 'managed-only',
+  KvOffloadLayers: 'managed-only',
   ParallelSlots: 'managed-only',
   ReviewerSlot: 'managed-only',
   UBatchSize: 'always',
@@ -193,6 +194,7 @@ function hasCapability(profile: ModelProfile, capability: ProfileCapability): bo
 
 /** Why the profiled model ignores `field`, or null when the field applies. */
 function getProfileReason(profile: ModelProfile, field: ModelPresetField): string | null {
+  if (field === 'KvOffloadLayers' && profile.offloadableKvLayers === 0) return '0 layers available for offload';
   const capability = PROFILE_REQUIREMENTS[field];
   return capability === undefined || hasCapability(profile, capability) ? null : CAPABILITY_REASONS[capability];
 }

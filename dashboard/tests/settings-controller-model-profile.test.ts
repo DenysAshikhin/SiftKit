@@ -14,7 +14,7 @@ beforeEach(() => {
   const config = getDefaultConfigObject();
   const preset = config.Server.ModelPresets.Presets[0];
   if (!preset) throw new Error('Default model preset is missing');
-  Object.assign(preset, { ModelPath: 'D:\\models\\GLM-5.3-Flash-3.00bpw-hq', Reasoning: 'off', NgramRam: true });
+  Object.assign(preset, { ModelPath: 'D:\\models\\GLM-5.3-Flash-3.00bpw-hq', Reasoning: 'off', NgramRam: true, KvOffloadLayers: 10 });
   globalThis.fetch = async (input) => {
     const url = String(input);
     if (url.startsWith('/config')) return Response.json(config);
@@ -47,6 +47,7 @@ test('the selected preset is identified once and the profile is applied to the d
   await waitFor(() => assert.equal(result.current.tabProps.modelProfileStatus.state, 'identified'));
   await waitFor(() => assert.equal(result.current.selectedModelPreset?.Reasoning, 'on'));
   assert.equal(result.current.selectedModelPreset?.NgramRam, false);
+  assert.equal(result.current.selectedModelPreset?.KvOffloadLayers, 0);
   assert.equal(result.current.settingsDirty, true);
   assert.equal(profileRequests, 1);
 });

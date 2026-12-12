@@ -27,6 +27,7 @@ import type {
   WebSearchSettingsActions,
 } from '../settings-action-groups.ts';
 import {
+  currentModelProfile,
   getDirtyActionRequirement,
   isBackendRestartSupported,
   type DirtyContinuation,
@@ -161,7 +162,7 @@ export function useSettingsController(deps: {
       setModelProfileStatus({ state: 'identifying' });
       try {
         const { profile } = await getModelProfile(modelPath);
-        if (!cancelled) setModelProfileStatus({ state: 'identified', presetId, profile });
+        if (!cancelled) setModelProfileStatus({ state: 'identified', presetId, modelPath, profile });
       } catch (error) {
         if (!cancelled) setModelProfileStatus({ state: 'unidentified', error: error instanceof Error ? error.message : String(error) });
       }
@@ -172,9 +173,10 @@ export function useSettingsController(deps: {
 
   // Applies on identification and again whenever the preset is re-locked.
   useEffect(() => {
-    if (modelProfileStatus.state !== 'identified' || selectedModelUnlocked) return;
-    applySettingsAction({ type: 'apply-model-profile', presetId: modelProfileStatus.presetId, profile: modelProfileStatus.profile });
-  }, [modelProfileStatus, selectedModelUnlocked]);
+    const status = currentModelProfile(modelProfileStatus, selectedModelPresetId, selectedModelPath);
+    if (status.state !== 'identified' || selectedModelUnlocked) return;
+    applySettingsAction({ type: 'apply-model-profile', presetId: status.presetId, profile: status.profile });
+  }, [modelProfileStatus, selectedModelUnlocked, selectedModelPresetId, selectedModelPath]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent): void => {

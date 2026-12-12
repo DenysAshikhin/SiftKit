@@ -28,7 +28,7 @@ const QWEN_PROFILE: ModelProfile = {
   ngram: true, mla: false, reasoningEfforts: ['low', 'medium', 'xhigh'], thinkingToggle: true, preserveThinking: true,
   sampling: { temperature: 1.0, topP: 0.95, topK: 20 },
 };
-const identified = (profile: ModelProfile): ModelProfileStatus => ({ state: 'identified', presetId: 'default', profile });
+const identified = (profile: ModelProfile): ModelProfileStatus => ({ state: 'identified', presetId: 'default', modelPath: 'D:/models/test', profile });
 
 const MODEL_PRESET_ACTIONS: ModelPresetSettingsActions = {
   selectPreset() {},
@@ -55,6 +55,7 @@ function renderPreset(options: PresetRenderOptions = {}): string {
   const preset = config.Server.ModelPresets.Presets[0];
   if (!preset) throw new Error('Default config must include a model preset.');
   preset.ExternalServerEnabled = options.externalServerEnabled ?? false;
+  preset.ModelPath = 'D:/models/test';
   preset.KvCacheQuantization = 'f16';
   preset.ParallelSlots = options.parallelSlots ?? 1;
   preset.Reasoning = options.reasoning ?? 'off';
@@ -156,7 +157,8 @@ test('an identified GLM model is announced and grays out the settings it ignores
 
   assert.match(markup, /Auto-identified <strong>GLM-5\.3-Flash-3\.00bpw-hq<\/strong>/u);
   assert.match(markup, /MoE · recurrent · MTP · vision · MLA/u);
-  assert.match(markup, /3 settings don(&#x27;|')t apply and are grayed out/u);
+  assert.match(markup, /4 settings don(&#x27;|')t apply and are grayed out/u);
+  assert.match(getRenderedField(markup, 'KV layers in RAM'), /disabled=""[\s\S]*0 layers available for offload/u);
   assert.match(getRenderedField(markup, 'Reasoning'), /disabled=""[\s\S]*Template ignores enable_thinking; the model always thinks/u);
   assert.match(getRenderedField(markup, 'Keep n-gram table in RAM'), /disabled=""[\s\S]*No n-gram embedding table/u);
   assert.doesNotMatch(getRenderedField(markup, 'NcpuMoe'), /disabled/u);
@@ -206,7 +208,7 @@ function renderLivePreset(
   const config = getDefaultConfigObject();
   const preset = config.Server.ModelPresets.Presets[0];
   if (!preset) throw new Error('Default config must include a model preset.');
-  Object.assign(preset, { ExternalServerEnabled: false }, overrides);
+  Object.assign(preset, { ExternalServerEnabled: false, ModelPath: 'D:/models/test' }, overrides);
   return render(React.createElement(ModelPresetsSection, {
     dashboardConfig: config,
     selectedModelPreset: preset,

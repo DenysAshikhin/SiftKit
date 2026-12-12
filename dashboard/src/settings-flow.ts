@@ -26,11 +26,12 @@ export function isBackendRestartSupported(activeModelPreset: DashboardModelRunti
 export type ModelProfileStatus =
   | { state: 'no-path' }
   | { state: 'identifying' }
-  | { state: 'identified'; presetId: string; profile: ModelProfile }
+  | { state: 'identified'; presetId: string; modelPath: string; profile: ModelProfile }
   | { state: 'unidentified'; error: string };
 
-export function getIdentifiedProfile(status: ModelProfileStatus): ModelProfile | null {
-  return status.state === 'identified' ? status.profile : null;
+export function currentModelProfile(status: ModelProfileStatus, presetId: string | null, modelPath: string | null): ModelProfileStatus {
+  if (status.state !== 'identified' || (status.presetId === presetId && status.modelPath === modelPath)) return status;
+  return modelPath ? { state: 'identifying' } : { state: 'no-path' };
 }
 
 export type SettingsPathPickerBusyTarget =

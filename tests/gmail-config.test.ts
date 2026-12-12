@@ -278,7 +278,7 @@ test('a schema-105 file upgrades to 106 keeping its stored config, with gmail_js
   const databasePath = seedSchema105();
 
   const database = getRuntimeDatabase(databasePath);
-  assert.equal(CURRENT_SCHEMA_VERSION, 106);
+  assert.equal(CURRENT_SCHEMA_VERSION, 107);
   assert.equal(getSchemaVersion(database), CURRENT_SCHEMA_VERSION);
   assert.equal(readStoredGmailJson(databasePath), '{}');
   const reopened = readConfig(databasePath);

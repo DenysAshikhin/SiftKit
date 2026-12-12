@@ -7,7 +7,7 @@ import {
   type Exl3CacheModes,
   type PresetRequestDefaults,
 } from './preset-compatibility.ts';
-import { inspectModelDirectory, readModelCacheGeometry, readTemplateThinking } from './model-profile-inspector.ts';
+import { readModelCapabilities, readTemplateThinking } from './model-profile-inspector.ts';
 import { MIB_PER_GIB, RAM_DISK_STAGING_CONTEXTS, resolveCacheTierSizes, type CacheTierSizes } from './cache-sizing.ts';
 
 /** A profile with no ModelPath declares no loading identity, e.g. a model already served externally. */
@@ -63,6 +63,7 @@ const Exl3BaseLaunchEnvironmentSchema = z.object({
    * models and layers that fail exllamav3's eligibility probes ignore it.
    */
   TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: NonNegativeIntegerEnv,
+  EXL3_SPARSE_KV_SYSMEM_LAYERS: NonNegativeIntegerEnv,
   /** `NgramRam`; the tradeoff is stated once in the dashboard help text for the field. */
   TABBY_MODEL_NGRAM_RAM: z.enum(['true', 'false']),
   /** `ToolFormat` unchanged: a Tabby tool-call parser name, or `auto`. */
@@ -113,26 +114,31 @@ export class Exl3PresetAdapter {
     this.modelRoot = modelRoot;
   }
 
-  validatePreset(preset: ModelRuntimePreset): void {
+  validatePreset(preset: ModelRuntimePreset) {
     if (preset.Backend !== 'exl3') {
       throw new Error(`preset=${preset.id} backend=${preset.Backend} cannot use the EXL3 adapter`);
     }
     const relativeModelPath = this.getRelativeModelPath(preset);
-    this.getCacheModes(preset);
+    const modes = this.getCacheModes(preset);
     if (preset.NcpuMoe < 0) {
       throw new Error(`preset=${preset.id} backend=exl3 NcpuMoe=${preset.NcpuMoe} must not be negative`);
     }
     if (preset.VisionOffload && !preset.VisionEnabled) {
       throw new Error(`preset=${preset.id} backend=exl3 VisionOffload=true requires VisionEnabled=true`);
     }
-    if (preset.VisionEnabled) {
-      const modelDirectory = win32.resolve(this.modelRoot, relativeModelPath);
-      if (!inspectModelDirectory(modelDirectory).vision) {
-        throw new Error(
-          `preset=${preset.id} backend=exl3 VisionEnabled=true but ${modelDirectory} has no vision_config`,
-        );
-      }
+    const modelDirectory = win32.resolve(this.modelRoot, relativeModelPath);
+    const profile = preset.VisionEnabled ? readModelCapabilities(modelDirectory) : null;
+    if (profile && !profile.vision) {
+      throw new Error(`preset=${preset.id} backend=exl3 VisionEnabled=true but ${modelDirectory} has no vision_config`);
     }
+    const request = {
+      model_name: relativeModelPath.replaceAll('\\', '/'),
+      max_seq_len: preset.NumCtx,
+      cache_size: Math.ceil(preset.NumCtx / 256) * 256,
+      cache_mode: modes.cache.mode,
+      chunk_size: preset.UBatchSize,
+    } satisfies Exl3LoadRequest;
+    return { request, modelDirectory, modes, profile };
   }
 
   /** Launch-time check: thinking settings the chat template ignores would silently not apply. */
@@ -155,20 +161,13 @@ export class Exl3PresetAdapter {
   }
 
   buildLoadRequest(preset: ModelRuntimePreset): Exl3LoadRequest {
-    this.validatePreset(preset);
-    return {
-      model_name: this.getRelativeModelPath(preset).replaceAll('\\', '/'),
-      max_seq_len: preset.NumCtx,
-      cache_size: Math.ceil(preset.NumCtx / 256) * 256,
-      cache_mode: this.getCacheModes(preset).cache.mode,
-      chunk_size: preset.UBatchSize,
-    };
+    return this.validatePreset(preset).request;
   }
 
   buildLaunchEnvironment(preset: ModelRuntimePreset, ramDiskLetter: string): Exl3LaunchEnvironment {
-    const request = this.buildLoadRequest(preset);
-    const draftCacheMode = preset.SpeculativeEnabled ? this.getCacheModes(preset).draft?.mode ?? null : null;
-    const cacheSizes = this.getCacheTierSizes(preset);
+    const { request, modelDirectory, modes, profile } = this.validatePreset(preset);
+    const draftCacheMode = preset.SpeculativeEnabled ? modes.draft?.mode ?? null : null;
+    const cacheSizes = this.getCacheTierSizes(preset, modelDirectory, profile);
     return Exl3LaunchEnvironmentSchema.parse({
       TABBY_MODEL_MODEL_DIR: win32.resolve(this.modelRoot),
       TABBY_MODEL_MODEL_NAME: request.model_name,
@@ -191,6 +190,7 @@ export class Exl3PresetAdapter {
       TABBY_MODEL_VISION: envFlag(preset.VisionEnabled),
       TABBY_MODEL_VISION_OFFLOAD: envFlag(preset.VisionOffload),
       TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: String(preset.NcpuMoe),
+      EXL3_SPARSE_KV_SYSMEM_LAYERS: String(preset.KvOffloadLayers),
       TABBY_MODEL_NGRAM_RAM: envFlag(preset.NgramRam),
       TABBY_MODEL_TOOL_FORMAT: preset.ToolFormat,
       PYTORCH_ALLOC_CONF: 'backend:native,expandable_segments:True',
@@ -219,15 +219,17 @@ export class Exl3PresetAdapter {
   }
 
   /** The preset's manual RAM-tier sizes, or with CacheAuto (always, on a RAM disk) the sizes the model's geometry needs. */
-  private getCacheTierSizes(preset: ModelRuntimePreset): CacheTierSizes {
-    if (preset.RamDiskCache) return this.autoSizeCacheTiers({ ...preset, CacheContexts: RAM_DISK_STAGING_CONTEXTS });
-    if (!preset.CacheAuto) return { cacheRamMiB: preset.CacheRam, recurrentRamMiB: preset.CacheRecurrentRam };
-    return this.autoSizeCacheTiers(preset);
-  }
-
-  private autoSizeCacheTiers(preset: ModelRuntimePreset): CacheTierSizes {
-    const modelDirectory = win32.resolve(this.modelRoot, this.getRelativeModelPath(preset));
-    const sizes = resolveCacheTierSizes(preset, readModelCacheGeometry(modelDirectory));
+  private getCacheTierSizes(preset: ModelRuntimePreset, modelDirectory: string, profile: ReturnType<typeof readModelCapabilities> | null): CacheTierSizes {
+    const auto = preset.CacheAuto || preset.RamDiskCache;
+    const manual = { cacheRamMiB: preset.CacheRam, recurrentRamMiB: preset.CacheRecurrentRam };
+    if (!auto && preset.KvOffloadLayers === 0) return manual;
+    const model = profile ?? readModelCapabilities(modelDirectory);
+    if (preset.KvOffloadLayers > model.offloadableKvLayers) {
+      throw new Error(`preset=${preset.id} KvOffloadLayers=${preset.KvOffloadLayers} exceeds the model limit of ${model.offloadableKvLayers}.`);
+    }
+    if (!auto) return manual;
+    const sizing = preset.RamDiskCache ? { ...preset, CacheContexts: RAM_DISK_STAGING_CONTEXTS } : preset;
+    const sizes = resolveCacheTierSizes(sizing, model.cacheGeometry);
     if (typeof sizes === 'string') throw new Error(`preset=${preset.id} backend=exl3 CacheAuto cannot size ${modelDirectory}: ${sizes}`);
     return sizes;
   }

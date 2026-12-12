@@ -51,6 +51,7 @@ export type ModelIntegerField =
   | 'NumCtx'
   | 'CompactionReserveTokens'
   | 'NcpuMoe'
+  | 'KvOffloadLayers'
   | 'ParallelSlots'
   | 'UBatchSize'
   | 'CacheRam'
@@ -401,6 +402,7 @@ export class DashboardSettingsDraftEditor {
   private applyModelProfile(presetId: string, profile: ModelProfile): void {
     const preset = this.requireModelPreset(presetId);
     if (preset.UnlockAllSettings) return;
+    if (!preset.ExternalServerEnabled) preset.KvOffloadLayers = Math.min(preset.KvOffloadLayers, profile.offloadableKvLayers);
     for (const field of getProfileIgnoredFields(profile)) {
       if (field === 'Reasoning') {
         if (preset.Reasoning === 'off') this.setModelReasoning(presetId, 'on');

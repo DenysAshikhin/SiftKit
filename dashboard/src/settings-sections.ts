@@ -27,6 +27,7 @@ export type SettingsSectionDescriptor = {
 export const POLICY_MODE_OPTIONS = ['conservative', 'aggressive'] as const;
 export const VISION_OFFLOAD_LABEL = 'Keep vision weights in RAM';
 export const NGRAM_RAM_LABEL = 'Keep n-gram table in RAM';
+export const KV_OFFLOAD_LABEL = 'KV layers in RAM';
 export const TOOL_FORMAT_LABEL = 'Tool call format';
 export const HYBRID_DRAFT_TOKENS_LABEL = 'Hybrid draft tokens';
 export const DRAFT_MAX_ROWS_LABEL = 'Draft max rows';
@@ -137,6 +138,7 @@ export const SETTINGS_SECTIONS: Record<SettingsSectionId, SettingsSectionDescrip
       { label: 'NumCtx', layout: 'quarter', helpText: 'Upper bound for prompt context. Higher values consume more memory.' },
       { label: 'Compaction reserve', layout: 'quarter', helpText: 'Context tokens held back for the compaction summary. A transcript is compacted once the prompt passes NumCtx minus this reserve, so a larger reserve compacts sooner. Clamped to half of NumCtx.' },
       { label: 'NcpuMoe', layout: 'quarter', helpText: 'Number of cold MoE experts per layer placed in host RAM and computed on the CPU by EXL3. Set 0 to keep all experts on the GPU.' },
+      { label: KV_OFFLOAD_LABEL, layout: 'quarter', helpText: 'Move the first N eligible KV layers to pinned system RAM. Zero keeps active KV in VRAM. EXL3 applies the same limit separately to the draft model.' },
       { label: 'ParallelSlots', layout: 'quarter', helpText: 'Concurrent generation lanes exposed as the EXL3 maximum batch size.' },
       { label: 'ReviewerSlot', layout: 'quarter', helpText: 'One extra EXL3 lane for auto-approval verdicts, so a verdict runs beside the agent instead of displacing it. Costs VRAM; the scheduler still runs ParallelSlots requests.' },
       { label: 'UBatchSize', layout: 'quarter', helpText: 'Prompt-ingestion chunk size used by EXL3.' },

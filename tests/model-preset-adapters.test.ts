@@ -83,6 +83,7 @@ TABBY_MODEL_MODEL_DIR: 'D:\\personal\\models\\exl3',
     TABBY_MODEL_VISION: 'false',
     TABBY_MODEL_VISION_OFFLOAD: 'false',
     TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: '0',
+    EXL3_SPARSE_KV_SYSMEM_LAYERS: '0',
     TABBY_MODEL_NGRAM_RAM: 'false',
     TABBY_MODEL_TOOL_FORMAT: 'auto',
     PYTORCH_ALLOC_CONF: 'backend:native,expandable_segments:True',
@@ -129,6 +130,7 @@ TABBY_MODEL_MODEL_DIR: 'D:\\personal\\models\\exl3',
     TABBY_MODEL_VISION: 'false',
     TABBY_MODEL_VISION_OFFLOAD: 'false',
     TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS: '0',
+    EXL3_SPARSE_KV_SYSMEM_LAYERS: '0',
     TABBY_MODEL_NGRAM_RAM: 'false',
     TABBY_MODEL_TOOL_FORMAT: 'auto',
     PYTORCH_ALLOC_CONF: 'backend:native,expandable_segments:True',
@@ -335,6 +337,35 @@ test('EXL3 adapter refuses a launch value TabbyAPI cannot read as a non-negative
   assert.throws(() => adapter.buildLaunchEnvironment(preset, 'S'), /TABBY_MEMORY_SYSMEM_KV_CACHE/u);
 });
 
+test('EXL3 launches with the selected KV offload count and rejects more than the target can offload', () => {
+  const root = createManagedTempDir('kv-offload-');
+  const directory = join(root, 'model');
+  mkdirSync(directory);
+  writeFileSync(join(directory, 'config.json'), JSON.stringify({
+    architectures: ['Qwen4ExpForConditionalGeneration'], text_config: { num_hidden_layers: 48, mtp_num_hidden_layers: 1 },
+  }));
+  const adapter = new Exl3PresetAdapter(root);
+  const preset = createModelPreset({ ModelPath: directory, ExternalServerEnabled: false });
+  for (const count of [0, 10, 12]) {
+    const launch = adapter.buildLaunchEnvironment({ ...preset, KvOffloadLayers: count }, 'S');
+    assert.equal(launch.EXL3_SPARSE_KV_SYSMEM_LAYERS, String(count));
+  }
+  assert.throws(() => adapter.buildLaunchEnvironment({ ...preset, KvOffloadLayers: 13 }, 'S'), /KvOffloadLayers.*12/u);
+  for (const count of [-1, 0.5, '1']) assert.equal(ModelRuntimePresetSchema.safeParse({ ...preset, KvOffloadLayers: count }).success, false);
+});
+
+test('managed KV placement needs only config.json and never blocks an external load request', () => {
+  const { modelRoot, modelPath } = writeModelDirectory('sparse', {
+    architectures: ['Qwen4ForCausalLM'], num_hidden_layers: 8,
+  });
+  writeFileSync(join(modelPath, 'generation_config.json'), '{malformed');
+  const adapter = new Exl3PresetAdapter(modelRoot);
+  const preset = createModelPreset({ ModelPath: modelPath, KvOffloadLayers: 2, ExternalServerEnabled: false });
+  assert.equal(adapter.buildLaunchEnvironment(preset, 'S').EXL3_SPARSE_KV_SYSMEM_LAYERS, '2');
+  const external = { ...preset, ExternalServerEnabled: true, ModelPath: join(modelRoot, 'remote') };
+  assert.equal(adapter.buildLoadRequest(external).model_name, 'remote');
+});
+
 test('EXL3 adapter maps NcpuMoe onto TABBY_MODEL_CPU_MOE_SPLIT_EXPERTS', () => {
   const adapter = new Exl3PresetAdapter('D:\\personal\\models\\exl3');
   const preset = createModelPreset({
@@ -450,6 +481,7 @@ const PRESET_FIELD_EXPECTATIONS = {
   NumCtx: ALWAYS,
   CompactionReserveTokens: ALWAYS,
   NcpuMoe: MANAGED_ONLY,
+  KvOffloadLayers: MANAGED_ONLY,
   ParallelSlots: MANAGED_ONLY,
   ReviewerSlot: MANAGED_ONLY,
   UBatchSize: ALWAYS,

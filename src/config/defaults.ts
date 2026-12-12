@@ -88,6 +88,7 @@ export function getDefaultConfigObject(): SiftConfig {
     NumCtx: SIFT_DEFAULT_NUM_CTX,
     CompactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS,
     NcpuMoe: 0,
+    KvOffloadLayers: 0,
     ParallelSlots: 1,
     ReviewerSlot: false,
     UBatchSize: SIFT_DEFAULT_ENGINE_UBATCH_SIZE,

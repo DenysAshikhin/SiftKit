@@ -10,9 +10,9 @@ import { FLASH_NEXT_GEOMETRY, GLM_PROFILE, MANAGED_PRESET, MODEL_PRESET_ACTIONS 
 import { modelPresetsSectionProps } from './model-presets-section-props.ts';
 
 const PROFILE = { ...GLM_PROFILE, recurrent: true, mla: false, cacheGeometry: FLASH_NEXT_GEOMETRY };
-const RAM_DISK_PRESET = { ...MANAGED_PRESET, RamDiskCache: true, RamDiskCacheGiB: 11, NumCtx: 200_000, KvCacheQuantization: 'f16' as const,
+const RAM_DISK_PRESET = { ...MANAGED_PRESET, ModelPath: 'D:/models/flash', RamDiskCache: true, RamDiskCacheGiB: 11, NumCtx: 200_000, KvCacheQuantization: 'f16' as const,
   SpeculativeEnabled: true, DiskCacheCheckpointInterval: 2048 };
-const identified: ModelProfileStatus = { state: 'identified', presetId: MANAGED_PRESET.id, profile: PROFILE };
+const identified: ModelProfileStatus = { state: 'identified', presetId: MANAGED_PRESET.id, modelPath: RAM_DISK_PRESET.ModelPath, profile: PROFILE };
 
 test('with the RAM disk on, its size field replaces every other cache control and states the size of one full context', () => {
   render(<ModelPresetsSection {...modelPresetsSectionProps(RAM_DISK_PRESET, MODEL_PRESET_ACTIONS, null, identified)} />);
