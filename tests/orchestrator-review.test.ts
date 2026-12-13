@@ -18,19 +18,24 @@ function commandCheck(command: string, exitCode: number): OrchestratorCheckResul
   return { check: { kind: 'command', command, cwd: '.', expectedExitCode: 0 }, executed: true, exitCode, timedOut: false, output: '', digest: null };
 }
 
-function result(passed: boolean, checks: OrchestratorCheckResult[] = []) {
+function result(passed: boolean, checks: OrchestratorCheckResult[] = [], deviations: string[] | null = null) {
+  const report = deviations === null ? null : { status: 'completed' as const,
+    deviations: deviations.map((what) => ({ what, why: 'The implementation required it.' })) };
   return OrchestratorAttemptResultSchema.parse({
     taskId: TASK.id, purpose: 'implementation', attempt: 1, childRunId: '00000000-0000-4000-8000-000000000002',
-    workerStatus: 'completed', workerOutput: '', report: null, outcome: passed ? 'passed' : 'checks_failed', submissions: 1,
+    workerStatus: 'completed', workerOutput: '', report, outcome: passed ? 'passed' : 'checks_failed', submissions: 1,
     passed, checks, findings: [], changedPaths: [], changeDigest: null,
   });
 }
 
 function problems(review: Partial<OrchestratorRecordReviewArgs>, passed = true,
-  context: { checks?: OrchestratorCheckResult[]; passedRunChecks?: string[] } = {}): string[] {
+  context: { checks?: OrchestratorCheckResult[]; passedRunChecks?: string[]; deviations?: string[] | null; currentPlanHash?: string | null; attemptPlanHash?: string } = {}): string[] {
   const repoRoot = createManagedTempDir('siftkit-review-');
   fs.writeFileSync(path.join(repoRoot, 'README.md'), '# Title\nnpm install\n');
-  return findReviewProblems({ repoRoot, task: TASK, result: result(passed, context.checks), passedRunChecks: context.passedRunChecks ?? [],
+  return findReviewProblems({ repoRoot, task: TASK, result: result(passed, context.checks, context.deviations),
+    attemptPlanHash: context.attemptPlanHash === undefined ? 'before' : context.attemptPlanHash,
+    currentPlanHash: context.currentPlanHash === undefined ? 'before' : context.currentPlanHash,
+    passedRunChecks: context.passedRunChecks ?? [],
     review: { taskId: TASK.id, verdict: 'pass', criteria: MET, findings: [], ...review } });
 }
 
@@ -84,4 +89,28 @@ test('command evidence holds only for a command that passed: an attempt check or
   const unproven = ['Evidence: `npm run lint` has not passed since this attempt was reported; run it with run_check, or cite code.'];
   assert.deepEqual(problems({ criteria: [first, lint] }, true, { checks: [commandCheck('npm run lint', 1)] }), unproven);
   assert.deepEqual(problems({ criteria: [first, lint] }), unproven);
+});
+
+test('a passing report with deviations declares their impact and proves a plan update when claimed', () => {
+  const missing = problems({}, true, { deviations: ['Changed the route.'] });
+  assert.deepEqual(missing, ["A pass with deviations must declare deviationImpact as 'none' or 'plan_updated'."]);
+
+  const unchanged = problems({ deviationImpact: 'plan_updated' }, true, { deviations: ['Changed the route.'] });
+  assert.deepEqual(unchanged, ['deviationImpact plan_updated requires a plan change after the attempt.']);
+
+  assert.deepEqual(problems({ deviationImpact: 'plan_updated' }, true,
+    { deviations: ['Changed the route.'], currentPlanHash: 'after' }), []);
+  assert.deepEqual(problems({ deviationImpact: 'none' }, true, { deviations: ['The plan remains accurate.'] }), []);
+  assert.deepEqual(problems({ deviationImpact: 'plan_updated' }, true, { currentPlanHash: null }),
+    ['deviationImpact plan_updated requires a plan change after the attempt.']);
+  assert.deepEqual(problems({ deviationImpact: 'plan_updated' }),
+    ['deviationImpact plan_updated requires a plan change after the attempt.']);
+});
+
+test('a failed review and a report without deviations do not require deviation impact', () => {
+  const [first, second] = MET;
+  assert.ok(first && second);
+  assert.deepEqual(problems({ verdict: 'fail', criteria: [first, { ...second, met: false, evidence: [] }] }, true,
+    { deviations: ['Changed the route.'] }), []);
+  assert.deepEqual(problems({}, true, { deviations: [] }), []);
 });

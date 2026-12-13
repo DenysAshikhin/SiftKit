@@ -28,6 +28,8 @@ export function findReviewProblems(input: {
   repoRoot: string;
   task: OrchestratorTask;
   result: OrchestratorAttemptResult;
+  attemptPlanHash: string;
+  currentPlanHash: string | null;
   passedRunChecks: readonly string[];
   review: OrchestratorRecordReviewArgs;
 }): string[] {
@@ -50,6 +52,13 @@ export function findReviewProblems(input: {
       problems.push('A pass needs evidence for every criterion: code at a line, or a command that passed.');
     }
     if (review.findings.length > 0) problems.push('A pass cannot carry findings: record a fail if they must be fixed, or leave them out.');
+    if (review.deviationImpact === 'plan_updated'
+      && (input.currentPlanHash === null || input.currentPlanHash === input.attemptPlanHash)) {
+      problems.push('deviationImpact plan_updated requires a plan change after the attempt.');
+    }
+    if ((result.report?.deviations.length ?? 0) > 0 && review.deviationImpact === undefined) {
+      problems.push("A pass with deviations must declare deviationImpact as 'none' or 'plan_updated'.");
+    }
   } else if (review.findings.length === 0 && review.criteria.every((criterion) => criterion.met)) {
     problems.push('A fail needs an unmet criterion or a finding.');
   }

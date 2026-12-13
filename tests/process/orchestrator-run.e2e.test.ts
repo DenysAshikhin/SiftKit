@@ -112,6 +112,8 @@ function writeFile(content: string, file = TARGET): MockPlannerResponseInput {
 }
 
 const AGENT_REPORT: MockPlannerResponseInput = { content: JSON.stringify({ status: 'completed', deviations: [] }) };
+const DEVIATING_AGENT_REPORT: MockPlannerResponseInput = { content: JSON.stringify({ status: 'completed',
+  deviations: [{ what: 'Updated the route shape.', why: 'The existing route contract was stale.' }] }) };
 
 /** A writer that creates the greeting, approved by its own reviewer, and reports. */
 const WRITER: MockPlannerResponseInput[] = [writeFile(GREETING), APPROVING_VERDICT, AGENT_REPORT];
@@ -236,6 +238,22 @@ test('one conversation plans, dispatches a writer, reviews it, and finishes; the
       attempt.childRunId === session.id || attempt.childRunId === session.orchestratorRunId)), false,
     'a worker run gets no chat session of its own');
   });
+
+test('a passing deviation review requires a real plan update and persists its impact', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-deviation-review-');
+  const { engine } = context;
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass', { deviationImpact: 'plan_updated' }),
+    tool('update_tasks', { update: [{ taskId: 'greeting', set: { title: 'Use the updated route contract' } }] }),
+    review('greeting', 'pass', { deviationImpact: 'plan_updated' }), COMPLETE]);
+  engine.children.push([writeFile(GREETING), APPROVING_VERDICT, DEVIATING_AGENT_REPORT]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  assert.equal(state.tasks[0]?.review?.deviationImpact, 'plan_updated');
+  assert.notEqual(state.planHash, state.attempts[0]?.work.planHash);
+  assert.ok(engine.parentToolOutputs().some((output) => output.includes('deviationImpact plan_updated requires a plan change after the attempt.')));
+});
 
 test('a prompt-cache break in the orchestrator or its worker becomes a run event, so the CLI prints it', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-cache-break-');

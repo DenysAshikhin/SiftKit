@@ -867,11 +867,13 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const attempt = this.state.attempts.filter((entry) => entry.taskId === args.taskId && entry.result !== null).at(-1);
     const result = attempt?.result ?? null;
     if (attempt === undefined || result === null) return this.refuse([`Task '${args.taskId}' has no settled attempt.`]);
-    const problems = findReviewProblems({ repoRoot: this.request.repoRoot, task, result, passedRunChecks: this.passedRunChecks, review: args });
+    const problems = findReviewProblems({ repoRoot: this.request.repoRoot, task, result, attemptPlanHash: attempt.work.planHash,
+      currentPlanHash: this.state.planHash, passedRunChecks: this.passedRunChecks, review: args });
     if (problems.length > 0) return this.refuse(problems);
     const exhausted = OrchestratorChildPurposeSchema.options.every((purpose) => orchestratorAttemptsSpent(this.state.attempts, args.taskId, purpose));
     const status: OrchestratorTaskStatus = args.verdict === 'pass' ? 'completed' : exhausted ? 'failed' : 'reviewing';
-    const review = { attempt: attempt.attempt, purpose: attempt.purpose, verdict: args.verdict, criteria: args.criteria, findings: args.findings };
+    const review = { attempt: attempt.attempt, purpose: attempt.purpose, verdict: args.verdict, criteria: args.criteria, findings: args.findings,
+      ...(args.deviationImpact === undefined ? {} : { deviationImpact: args.deviationImpact }) };
     this.setTask(args.taskId, { status, review }, `Task ${args.taskId}: review ${args.verdict}.`);
     this.awaitingReview.delete(args.taskId);
     if (status === 'completed') this.cleanupTaskTemporaries(task);

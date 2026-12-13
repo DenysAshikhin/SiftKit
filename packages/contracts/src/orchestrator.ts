@@ -236,9 +236,12 @@ export const OrchestratorReviewFindingSchema = z.object({
 }).strict();
 export type OrchestratorReviewFinding = z.infer<typeof OrchestratorReviewFindingSchema>;
 
+const OrchestratorDeviationImpactSchema = z.enum(['none', 'plan_updated']);
+
 /** The orchestrator's judgement of every acceptance criterion of one settled attempt. */
 export const OrchestratorReviewRecordSchema = z.object({
   attempt: OrchestratorAttemptNumberSchema, purpose: OrchestratorChildPurposeSchema, verdict: z.enum(['pass', 'fail']),
+  deviationImpact: OrchestratorDeviationImpactSchema.optional(),
   criteria: z.array(z.object({
     index: ReportIndexSchema, met: z.boolean(), evidence: z.array(OrchestratorCriterionEvidenceSchema),
   }).strict()),
@@ -367,6 +370,7 @@ export type OrchestratorRunCheckArgs = z.infer<typeof OrchestratorRunCheckArgsSc
 
 export const OrchestratorRecordReviewArgsSchema = z.object({
   taskId: z.string().min(1), verdict: z.enum(['pass', 'fail']),
+  deviationImpact: OrchestratorReviewRecordSchema.shape.deviationImpact,
   criteria: OrchestratorReviewRecordSchema.shape.criteria, findings: z.array(OrchestratorReviewFindingSchema).default([]),
 }).strict();
 export type OrchestratorRecordReviewArgs = z.infer<typeof OrchestratorRecordReviewArgsSchema>;

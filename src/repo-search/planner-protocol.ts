@@ -240,8 +240,8 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   record_review: buildRepoToolDefinition({
     toolName: 'record_review',
-    description: 'Record your review of the latest settled attempt of a task: every acceptance criterion by index with evidence, and findings for anything wrong. Evidence is code ({path, line, snippet}, the snippet one line copied exactly as read shows it) or a command that passed ({command}: a check of the attempt, or your run_check since the report). A pass completes the task and carries no findings; a fail leaves it for a fix.',
-    exampleArgs: { taskId: 'greeting', verdict: 'pass', criteria: [{ index: 0, met: true, evidence: [{ path: 'src/greeting.ts', line: 1, snippet: 'export const greeting' }] }, { index: 1, met: true, evidence: [{ command: 'npm test' }] }], findings: [] },
+    description: "Review every criterion by index. Cite code ({path, line, snippet}, the snippet one line copied exactly as read shows it) or a command that passed ({command}: a check of the attempt, or your run_check since the report). A pass completes the task and carries no findings. When passing with deviations, set deviationImpact to 'none' if the plan remains accurate or 'plan_updated' if you corrected it after the report.",
+    exampleArgs: { taskId: 'greeting', verdict: 'pass', criteria: [{ index: 0, met: true, evidence: [{ path: 'src/greeting.ts', line: 1, snippet: 'export const greeting' }] }, { index: 1, met: true, evidence: [{ command: 'npm test' }] }], findings: [], deviationImpact: 'none' },
   }),
 };
 

@@ -92,6 +92,7 @@ test('a dispatch starts exactly one child and a review judges every criterion wi
   const review = { taskId: 'inspect', verdict: 'pass', findings: [],
     criteria: [{ index: 0, met: true, evidence: [{ path: 'README.md', line: 2, snippet: 'npm install' }] }] };
   assert.equal(OrchestratorRecordReviewArgsSchema.safeParse(review).success, true);
+  assert.equal(OrchestratorRecordReviewArgsSchema.safeParse({ ...review, deviationImpact: 'changed' }).success, false);
   assert.equal(OrchestratorRecordReviewArgsSchema.safeParse({ ...review,
     criteria: [{ index: 0, met: true, evidence: ['README.md:2 install'] }] }).success, false);
   assert.equal(OrchestratorRecordReviewArgsSchema.safeParse({ ...review, verdict: 'pass_with_notes' }).success, false);
