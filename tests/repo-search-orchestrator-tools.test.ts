@@ -24,6 +24,7 @@ const DISPATCH = { update: 'The run is under way.', taskId: 'greeting', purpose:
 
 class RecordingHost implements OrchestratorToolHost {
   readonly calls: OrchestratorToolCall[] = [];
+  digestCalls = 0;
   private readonly answer: (call: OrchestratorToolCall) => OrchestratorToolOutcome;
 
   constructor(answer: (call: OrchestratorToolCall) => OrchestratorToolOutcome) {
@@ -36,6 +37,7 @@ class RecordingHost implements OrchestratorToolHost {
   }
 
   contextDigest(): string {
+    this.digestCalls += 1;
     return `RUN STATE after ${this.calls.length} host calls`;
   }
 
@@ -124,6 +126,22 @@ test('an overflowing orchestrator transcript is rebuilt from the host digest wit
   assert.match(firstRequest, /RUN STATE after 0 host calls/u);
   assert.match(firstRequest, /Orchestrate the greeting\./u);
   assert.doesNotMatch(firstRequest, /HHHH/u);
+});
+
+test('an under-budget orchestrator handoff does not compact its transcript', async () => {
+  const host = new RecordingHost(() => ({ ok: true, output: 'report: greeting done' }));
+  const loggedEvents: JsonObject[] = [];
+  await runTaskLoop({ id: 'orchestrator', question: 'Orchestrate the greeting.' }, {
+    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, ...MOCK_LOOP_DEFAULTS, plannerToolDefinitions: TOOLS,
+    runtimeProfile: new RepoSearchRuntimeProfile('orchestrator'), maxTurns: 4,
+    totalContextTokens: 32_000, mockCommandResults: {}, orchestratorTools: host,
+    mockResponses: [{ toolCalls: [{ name: 'dispatch', arguments: DISPATCH }] }, { content: 'done' }, { content: 'done' }],
+    logger: { path: 'memory', write(event: Record<string, JsonSerializable>) { loggedEvents.push(parseLoggedEvent(event)); } },
+  });
+
+  assert.equal(host.digestCalls, 0);
+  assert.equal(loggedEvents.filter((event) => event.kind === 'turn_preflight_compaction_applied').length, 0);
+  assert.equal(loggedEvents.some((event) => event.kind === 'provider_request_start' && event.stage === 'context_compaction'), false);
 });
 
 // Real case (run 83af8466): the orchestrator explored to compaction with no plan saved and lost 62 turns.

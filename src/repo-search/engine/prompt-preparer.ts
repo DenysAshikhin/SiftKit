@@ -22,6 +22,7 @@ import {
 import { TurnBudget } from './turn-budget.ts';
 import type { RepoSearchRuntimeProfile } from './runtime-profile.ts';
 import type { BackgroundJobs } from './background-jobs.ts';
+import type { OrchestratorToolHost } from './orchestrator-tool-host.ts';
 import { announceQueuedUserMessages, type ChatMessageQueueDelivery } from './queue-delivery.ts';
 
 /** Log visibility only: a character estimate of the preserved reasoning mass, no extra tokenize round-trip. */
@@ -62,6 +63,7 @@ export class PromptPreparer {
       transcript: TranscriptManager;
       runtimeProfile: RepoSearchRuntimeProfile;
       compactor: TranscriptCompaction;
+      orchestratorTools?: OrchestratorToolHost | null;
       backgroundJobs: BackgroundJobs | null;
       queueDelivery: ChatMessageQueueDelivery | null;
       progress: ProgressReporter;
@@ -81,6 +83,7 @@ export class PromptPreparer {
       transcript: TranscriptManager;
       runtimeProfile: RepoSearchRuntimeProfile;
       compactor: TranscriptCompaction;
+      orchestratorTools?: OrchestratorToolHost | null;
       backgroundJobs: BackgroundJobs | null;
       queueDelivery: ChatMessageQueueDelivery | null;
       progress: ProgressReporter;
@@ -216,9 +219,11 @@ export class PromptPreparer {
         turn,
         beforePromptTokenCount: preflight.promptTokenCount,
       });
-      const retention: CompactionRetention = this.options.runtimeProfile.loopKind === 'chat'
-        ? { kind: 'current_chat_turn', startIndex: transcript.currentTurnStartIndex }
-        : { kind: 'continue_work' };
+      const retention: CompactionRetention = this.options.orchestratorTools !== undefined && this.options.orchestratorTools !== null
+        ? { kind: 'orchestrator', digest: this.options.orchestratorTools.contextDigest() }
+        : this.options.runtimeProfile.loopKind === 'chat'
+          ? { kind: 'current_chat_turn', startIndex: transcript.currentTurnStartIndex }
+          : { kind: 'continue_work' };
       const compacted = await this.options.compactor.compact({
         taskId,
         turn,

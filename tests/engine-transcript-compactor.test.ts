@@ -131,6 +131,27 @@ test('continue_work rebuilds the transcript as system, summary, and an instructi
   assert.equal(outcome.nextMockResponseIndex, 1);
 });
 
+test('orchestrator compaction uses the host digest, retains the original task, and does not call the summarizer', async () => {
+  const outcome = await makeCompactor([{ content: 'MUST NOT BE USED' }]).compact({
+    taskId: 'orchestrator',
+    turn: 4,
+    messages: transcript(),
+    mockResponseIndex: 0,
+    retention: { kind: 'orchestrator', digest: 'RUN DIGEST\nReports waiting: worker report\nApprovals waiting: human approval' },
+    cacheOrigin: NEW_EPOCH,
+  });
+
+  assert.deepEqual(outcome.messages.map((message) => message.role), ['system', 'assistant', 'user']);
+  assert.equal(outcome.messages[2]?.content, 'original question');
+  assert.match(outcome.summaryText, /worker report/u);
+  assert.match(outcome.summaryText, /human approval/u);
+  assert.equal(outcome.nextMockResponseIndex, 0);
+  assert.equal(outcome.summaryGenerationTokenBudget, 0);
+  assert.equal(outcome.summaryReasoningTokenBudget, 0);
+  assert.equal(outcome.summaryOutputTokenBudget, 0);
+  assert.equal(outcome.summarizerElapsedMs, 0);
+});
+
 test('compact fails as planner_compaction_failed when the summarizer never answers', async () => {
   const compactor = makeCompactor([]);
 

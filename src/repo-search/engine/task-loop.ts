@@ -97,7 +97,6 @@ import { ToolStatsRecorder } from './tool-stats.ts';
 import { TranscriptManager } from './transcript-manager.ts';
 import { PromptCacheWatch } from './prompt-cache-watch.ts';
 import { StatusUpdates } from './status-updates.ts';
-import { RunStateCompactor } from './run-state-compactor.ts';
 import { TranscriptCompactor } from './transcript-compactor.ts';
 import { DEFAULT_MAX_TURNS, TurnBudget } from './turn-budget.ts';
 import { ThinkingRetentionPolicy } from '../../thinking-retention-policy.ts';
@@ -312,25 +311,23 @@ export class TaskLoop {
       thinking: this.plannerThinking,
       transcript: this.transcript,
       runtimeProfile: options.runtimeProfile,
-      // An orchestrator's run state is its memory; every other loop summarizes its transcript.
-      compactor: options.orchestratorTools
-        ? new RunStateCompactor(options.orchestratorTools, this.useEstimatedTokensOnly ? undefined : options.config)
-        : new TranscriptCompactor({
-          config: options.config,
-          baseUrl: options.baseUrl,
-          model: String(options.model || ''),
-          timeoutMs: options.timeoutMs || DEFAULT_TIMEOUT_MS,
-          totalContextTokens: this.budget.totalContextTokens,
-          compactionReserveTokens: this.budget.compactionReserveTokens,
-          useEstimatedTokensOnly: this.useEstimatedTokensOnly,
-          mockResponses: options.mockResponses,
-          tokenUsage: this.tokenUsage,
-          logger: options.logger || null,
-          abortSignal: options.abortSignal,
-          activityObserver: this.progress,
-          throughputAudit: options.throughputAudit,
-          promptTokenCounter: this.promptTokenCounter,
-        }),
+      orchestratorTools: options.orchestratorTools ?? null,
+      compactor: new TranscriptCompactor({
+        config: options.config,
+        baseUrl: options.baseUrl,
+        model: String(options.model || ''),
+        timeoutMs: options.timeoutMs || DEFAULT_TIMEOUT_MS,
+        totalContextTokens: this.budget.totalContextTokens,
+        compactionReserveTokens: this.budget.compactionReserveTokens,
+        useEstimatedTokensOnly: this.useEstimatedTokensOnly,
+        mockResponses: options.mockResponses,
+        tokenUsage: this.tokenUsage,
+        logger: options.logger || null,
+        abortSignal: options.abortSignal,
+        activityObserver: this.progress,
+        throughputAudit: options.throughputAudit,
+        promptTokenCounter: this.promptTokenCounter,
+      }),
       backgroundJobs: options.backgroundJobs ?? null,
       queueDelivery: options.queueDelivery ?? null,
       progress: this.progress,

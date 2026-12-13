@@ -37,6 +37,14 @@ type SummaryGenerationTokens = ReturnType<typeof splitCompactionGenerationTokens
 /** What the window leaves a summary request; `fullOutput` is false when the output share had to shrink. */
 type SummaryFit = { generationTokens: SummaryGenerationTokens; fullOutput: boolean; promptTokenCount: number; remainingTokens: number };
 
+type SummaryResult = {
+  summaryText: string;
+  nextMockResponseIndex: number;
+  elapsedMs: number;
+  promptCacheTokens: number | null;
+  promptEvalTokens: number | null;
+};
+
 function hasReasoningContent(message: ChatMessage): boolean {
   return typeof message.reasoning_content === 'string' && message.reasoning_content.trim().length > 0;
 }
@@ -61,6 +69,7 @@ function isContextLengthRejection(error: Error): boolean {
 export type CompactionRetention =
   | { kind: 'current_chat_turn'; startIndex: number }
   | { kind: 'continue_work' }
+  | { kind: 'orchestrator'; digest: string }
   | { kind: 'none' };
 
 export type CompactionInput = {
@@ -117,7 +126,7 @@ export function buildCompactionSummaryMessage(summaryText: string): ChatMessage 
 }
 
 /**
- * Replaces an over-budget transcript with one LLM-written summary of it. The rebuilt
+ * Replaces an over-budget transcript with an LLM summary or an authoritative orchestrator digest. The rebuilt
  * transcript is `system → summary → retained messages`; what is retained is the caller's
  * retention policy, so the summary request is what decides whether the run can still resume.
  */
@@ -167,6 +176,21 @@ export class TranscriptCompactor implements TranscriptCompaction {
     const systemMessage = String(messages[0]?.role || '') === 'system' ? messages[0] : null;
     const bodyStart = systemMessage ? 1 : 0;
     const partition = partitionCompactionRetention(messages, bodyStart, input.retention);
+    if (input.retention.kind === 'orchestrator') {
+      return this.rebuildCompactedTranscript(
+        input,
+        systemMessage,
+        partition.retainedMessages,
+        {
+          summaryText: input.retention.digest,
+          nextMockResponseIndex: input.mockResponseIndex,
+          elapsedMs: 0,
+          promptCacheTokens: null,
+          promptEvalTokens: null,
+        },
+        { totalTokens: 0, reasoningTokens: 0, outputTokens: 0 },
+      );
+    }
     const instruction = buildCompactionSummaryInstruction();
     const historyMessages: ChatMessage[] = [
       ...(systemMessage ? [systemMessage] : []),
@@ -217,10 +241,20 @@ export class TranscriptCompactor implements TranscriptCompaction {
     const generationTokens = this.requireSummaryFit(input, fit);
 
     const summary = await this.requestSummary(summaryInput, summaryHistory, instruction, generationTokens);
+    return this.rebuildCompactedTranscript(input, systemMessage, partition.retainedMessages, summary, generationTokens);
+  }
+
+  private async rebuildCompactedTranscript(
+    input: CompactionInput,
+    systemMessage: ChatMessage | null,
+    retainedMessages: ChatMessage[],
+    summary: SummaryResult,
+    generationTokens: SummaryGenerationTokens,
+  ): Promise<CompactionOutcome> {
     const rebuilt: ChatMessage[] = [
       ...(systemMessage ? [systemMessage] : []),
       buildCompactionSummaryMessage(summary.summaryText),
-      ...partition.retainedMessages,
+      ...retainedMessages,
       ...(input.retention.kind === 'continue_work' ? [{ role: 'user' as const, content: CONTINUE_WORK_MESSAGE }] : []),
     ];
     // A retention boundary that cut a tool batch in half would leave the model an answer to a call
@@ -229,12 +263,12 @@ export class TranscriptCompactor implements TranscriptCompaction {
     if (violation !== null) {
       throw new Error(`TranscriptCompactor: retention would leave an invalid transcript — ${violation}`);
     }
-    const keptMessageCount = (systemMessage ? 1 : 0) + partition.retainedMessages.length;
+    const keptMessageCount = (systemMessage ? 1 : 0) + retainedMessages.length;
 
     return {
       messages: rebuilt,
       summaryText: summary.summaryText,
-      droppedMessageCount: messages.length - keptMessageCount,
+      droppedMessageCount: input.messages.length - keptMessageCount,
       summaryTokenCount: await countTokensWithFallback(this.tokenCountConfig, summary.summaryText),
       summaryGenerationTokenBudget: generationTokens.totalTokens,
       summaryReasoningTokenBudget: generationTokens.reasoningTokens,
@@ -341,13 +375,7 @@ export class TranscriptCompactor implements TranscriptCompaction {
     historyMessages: ChatMessage[],
     instruction: string,
     generationTokens: SummaryGenerationTokens,
-  ): Promise<{
-    summaryText: string;
-    nextMockResponseIndex: number;
-    elapsedMs: number;
-    promptCacheTokens: number | null;
-    promptEvalTokens: number | null;
-  }> {
+  ): Promise<SummaryResult> {
     let mockResponseIndex = input.mockResponseIndex;
     let lastErrorMessage = '';
     let lastFailure: Error | null = null;
@@ -449,5 +477,15 @@ function partitionCompactionRetention(
     case 'continue_work':
     case 'none':
       return { completedMessages: messages.slice(bodyStart), retainedMessages: [] };
+    case 'orchestrator': {
+      const taskIndex = messages.findIndex((message, index) => index >= bodyStart && message.role === 'user');
+      if (taskIndex < bodyStart) {
+        throw new Error('invalid orchestrator compaction retention: the transcript has no original user task');
+      }
+      return {
+        completedMessages: [],
+        retainedMessages: [messages[taskIndex]],
+      };
+    }
   }
 }
