@@ -4,6 +4,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { RunsTab, type RunsTabProps } from '../src/tabs/RunsTab.tsx';
 import type { RunRecord, RunDetailResponse } from '../src/types.ts';
+import { buildRunsSignature } from '../src/lib/format.ts';
 import { groupEngineEvents } from '../src/lib/engine-events.ts';
 
 function makeRun(overrides: Partial<RunRecord>): RunRecord {
@@ -65,6 +66,11 @@ test('runs tab renders list pane, one chip row, grouped rows and detail meta-lin
   assert.match(markup, /class="meta-line"/);
   assert.doesNotMatch(markup, /run-chip/);
   assert.doesNotMatch(markup, /panel-grid/);
+});
+
+test('an acceptance review changes the run list even after execution completed', () => {
+  assert.notEqual(buildRunsSignature([makeRun({ attemptOutcome: 'pending_review' })]),
+    buildRunsSignature([makeRun({ attemptOutcome: 'successful' })]));
 });
 
 test('run detail labels a recorded attempt outcome and standalone completion', () => {

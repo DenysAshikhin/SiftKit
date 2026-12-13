@@ -321,7 +321,7 @@ export function extractRunFinalOutput(detail: RunDetailResponse): string | null 
 
 export function buildRunsSignature(items: RunRecord[]): string {
   return items
-    .map((item) => `${item.id}|${item.status}|${item.kind}|${item.startedAtUtc || ''}|${item.finishedAtUtc || ''}`)
+    .map((item) => `${item.id}|${item.status}|${item.attemptOutcome ?? ''}|${item.kind}|${item.startedAtUtc || ''}|${item.finishedAtUtc || ''}`)
     .join('||');
 }
 

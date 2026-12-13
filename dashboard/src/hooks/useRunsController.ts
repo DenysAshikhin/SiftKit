@@ -178,6 +178,7 @@ export function useRunsController(deps: {
     return () => { cancelled = true; };
   }, [showRunDeleteModal, runDeleteMode, runDeleteType, runDeleteCountInput, runDeleteBeforeDate]);
 
+  const selectedOutcome = runs.find((run) => run.id === selectedRunId)?.attemptOutcome;
   useEffect(() => {
     if (!selectedRunId) {
       setSelectedRunDetail(null);
@@ -196,7 +197,7 @@ export function useRunsController(deps: {
         }
       });
     return () => { cancelled = true; };
-  }, [selectedRunId]);
+  }, [selectedRunId, selectedOutcome]);
 
   function openRunDeleteModal(): void {
     setRunDeleteMode('count');
