@@ -600,21 +600,24 @@ test('finish content quoting a complete tool-call example in a fenced block fini
   );
 });
 
-// Real case (run 774d7a22, turn 51): the orchestrator sent its whole plan as a JSON string that stopped after tasks.
-test('save_plan accepts a plan sent as a JSON string, and a truncated one names where it broke and the full shape', () => {
-  const definitions = resolveRepoSearchPlannerToolDefinitions(['save_plan']);
-  const [savePlan] = definitions;
-  if (savePlan === undefined) assert.fail('save_plan has no definition.');
-  const plan = JsonObjectSchema.parse(savePlan.exampleArgs.plan);
+test('plan accepts direct incremental fields and rejects legacy planning names', () => {
+  const definitions = resolveRepoSearchPlannerToolDefinitions(['plan']);
+  const [planDefinition] = definitions;
+  if (planDefinition === undefined) assert.fail('plan has no definition.');
+  const plan = JsonObjectSchema.parse(planDefinition.exampleArgs);
   assert.deepEqual(
-    parseNativePlannerActions({ text: '', toolCalls: [call('plan-1', 'save_plan', { plan: JSON.stringify(plan) })] }, { toolDefinitions: definitions, contentWithoutTools: 'finish' }),
-    [{ kind: 'tool', callId: 'plan-1', toolName: 'save_plan', args: { plan } }],
+    parseNativePlannerActions({ text: '', toolCalls: [call('plan-1', 'plan', plan)] }, { toolDefinitions: definitions, contentWithoutTools: 'finish' }),
+    [{ kind: 'tool', callId: 'plan-1', toolName: 'plan', args: { ...plan, retire: [] } }],
   );
-  const truncated = JSON.stringify({ goal: plan.goal, constraints: plan.constraints, tasks: plan.tasks }).slice(0, -1);
-  assert.throws(
-    () => parseNativePlannerActions({ text: '', toolCalls: [call('plan-2', 'save_plan', { plan: truncated })] }, { toolDefinitions: definitions, contentWithoutTools: 'finish' }),
-    (error) => error instanceof NativePlannerToolCallError
-      && error.message.includes(`the string is not valid JSON: Expected ',' or '}' after property value in JSON at position ${String(truncated.length)}`)
-      && error.message.endsWith('expected shape: {"goal": "…", "constraints": ["…"], "tasks": [{…}], "finalVerification": […]}'),
+  const parse = (name: string, args: JsonObject) => parseNativePlannerActions(
+    { text: '', toolCalls: [call('plan-2', name, args)] }, { toolDefinitions: definitions, contentWithoutTools: 'finish' },
   );
+  for (const old of ['save_plan', 'update_tasks']) {
+    assert.throws(() => parse(old, plan), (error) => error instanceof NativePlannerToolCallError
+      && error.message.includes(`Unknown or disallowed tool "${old}"`));
+  }
+  const tasks = JSON.stringify(plan.tasks);
+  assert.deepEqual(parse('plan', { tasks }), [{ kind: 'tool', callId: 'plan-2', toolName: 'plan', args: { tasks: plan.tasks, retire: [] } }]);
+  assert.throws(() => parse('plan', { tasks: tasks.slice(0, -1) }),
+    (error) => error instanceof NativePlannerToolCallError && error.message.includes('tasks'));
 });

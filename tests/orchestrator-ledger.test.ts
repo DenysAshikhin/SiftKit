@@ -40,9 +40,15 @@ test('an approach with no tasks yet says how to add them', () => {
   const state = makeOrchestratorRunState({ createdAtUtc: CREATED, plan: makeOrchestratorPlan([]),
     approaches: [{ number: 2, title: 'Cache the index', startedAtUtc: CREATED, outcome: null }] });
   assert.equal(renderLedger(state, NOW), [
-    'Approach 2: Cache the index.', 'Task ledger:', '- no tasks yet: add them with update_tasks',
+    'Approach 2: Cache the index.', 'Task ledger:', '- no tasks yet: add them with plan',
     'Budget: 0 of 80 dispatches and 30 of 720 minutes used.',
   ].join('\n'));
+});
+
+test('a draft ledger calls out missing final verification before dispatch', () => {
+  const state = makeOrchestratorRunState({ plan: { ...makeOrchestratorPlan([A]), finalVerification: [] },
+    tasks: [makeTaskState('a')], approaches: [{ number: 1, title: 'First', startedAtUtc: CREATED, outcome: null }] });
+  assert.match(renderLedger(state, NOW), /set finalVerification with plan before dispatch/u);
 });
 
 test('before a plan exists the ledger says so and still shows the budget', () => {

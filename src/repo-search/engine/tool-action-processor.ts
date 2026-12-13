@@ -619,14 +619,14 @@ export class ToolActionProcessor {
     return { normalizedToolName, nativeCall, activity: getToolActivity(nativeCall), command };
   }
 
-  /** Why an orchestrator past its plan deadline may not run this tool: only save_plan is accepted until a plan exists. */
+  /** Why an orchestrator past its plan deadline may not run this tool: only plan is accepted until a plan exists. */
   private findPlanDeadline(toolName: string, promptTokenCount: number): string | null {
     const host = this.deps.orchestratorTools;
     const { budget } = this.deps;
-    if (host === null || toolName === 'save_plan' || !this.explorationDeadlinePassed || host.planSaved()) return null;
+    if (host === null || toolName === 'plan' || !this.explorationDeadlinePassed || host.planSaved()) return null;
     return `Plan deadline: the prompt is ${formatInteger(promptTokenCount)} of ${formatInteger(budget.totalContextTokens)} context tokens `
       + 'and no plan is saved. Exploring has stopped, because compacting before a plan exists would drop everything you found: '
-      + 'call save_plan now with what you know, then refine it with update_tasks.';
+      + 'call plan now with what you know, then refine it with another plan call.';
   }
 
   /** Why a worker past its deadline with nothing written may not run this tool: only a change is accepted until one lands. */

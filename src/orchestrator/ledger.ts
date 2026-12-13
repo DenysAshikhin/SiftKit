@@ -18,5 +18,6 @@ export function renderLedger(
     return `- ${task.taskId}: ${task.status} (${used.join(', ')}${review})`;
   });
   return [`Approach ${approach.number}: ${approach.title}.`, 'Task ledger:',
-    ...(lines.length === 0 ? ['- no tasks yet: add them with update_tasks'] : lines), budget].join('\n');
+    ...(lines.length === 0 ? ['- no tasks yet: add them with plan'] : lines),
+    ...(state.plan.finalVerification.length === 0 ? ['Draft: set finalVerification with plan before dispatch.'] : []), budget].join('\n');
 }

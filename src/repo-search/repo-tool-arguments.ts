@@ -9,10 +9,9 @@ import {
   OrchestratorChangeApproachArgsSchema,
   OrchestratorDecideArgsSchema,
   OrchestratorDispatchArgsSchema,
+  OrchestratorPlanArgsSchema,
   OrchestratorRecordReviewArgsSchema,
   OrchestratorRunCheckArgsSchema,
-  OrchestratorSavePlanArgsSchema,
-  OrchestratorUpdateTasksArgsSchema,
 } from '@siftkit/contracts';
 import { z } from '../lib/zod.ts';
 
@@ -55,13 +54,13 @@ const GitPathScopeSchema = z.union([
 ]);
 
 export const ReadToolArgsSchema = z.object({
-  path: PathSchema.describe('Path to the file to read, relative to the repository root'),
+  path: PathSchema.describe('Repository-relative file path'),
   offset: PositiveIntegerSchema.describe('Line number to start reading from (1-indexed)').optional(),
   limit: PositiveIntegerSchema.describe('Maximum number of lines to read').optional(),
 }).strict();
 
 export const GrepToolArgsSchema = z.object({
-  pattern: RequiredTrimmedTextSchema.describe('Search pattern (regex, or literal string when literal=true)'),
+  pattern: RequiredTrimmedTextSchema.describe('Regex pattern, or literal when literal=true'),
   path: PathSchema.describe('Directory or file to search, relative to the repository root (default: repository root)').optional(),
   glob: RequiredTrimmedTextSchema.describe("Filter files by glob pattern, e.g. '*.ts' or 'src/**/*.test.ts'").optional(),
   ignoreCase: z.boolean().describe('Case-insensitive search (default: true)').optional(),
@@ -82,7 +81,7 @@ export const GrepToolArgsSchema = z.object({
 });
 
 export const FindToolArgsSchema = z.object({
-  pattern: RequiredTrimmedTextSchema.describe("Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.test.ts'"),
+  pattern: RequiredTrimmedTextSchema.describe("Glob pattern, e.g. '*.ts' or '**/*.test.ts'"),
   path: PathSchema.describe('Directory to search in, relative to the repository root (default: repository root)').optional(),
   limit: PositiveIntegerSchema.describe('Maximum number of results (default: 1000)').optional(),
 }).strict();
@@ -91,7 +90,7 @@ export const LsToolArgsSchema = z.object({
   path: z.union([
     DirectoryPathSchema,
     z.array(PathSchema).min(1).max(MAX_PATHS_PER_CALL),
-  ]).describe('Directory to list, or a non-empty bounded list of named files to count, relative to the repository root (default: repository root)').optional(),
+  ]).describe('Directory or bounded file list relative to the repository root (default: repository root)').optional(),
   glob: RequiredTrimmedTextSchema.describe('Case-insensitive glob filter for immediate directory names, applied before limit').optional(),
   limit: PositiveIntegerSchema.describe('Maximum number of entries to return (default: 500)').optional(),
 }).strict().refine((args) => !Array.isArray(args.path) || args.glob === undefined, {
@@ -104,7 +103,7 @@ export const WriteToolArgsSchema = z.object({
 }).strict();
 
 const EditReplacementSchema = z.object({
-  oldText: VerbatimNonEmptyTextSchema.describe('Exact text for one targeted replacement. Must be unique in the original file and must not overlap any other edits[].oldText in the same call.'),
+  oldText: VerbatimNonEmptyTextSchema.describe('Unique exact text in the original file; edits must not overlap.'),
   newText: z.string().describe('Replacement text for this targeted edit.'),
 }).strict();
 
@@ -127,7 +126,7 @@ export const RunToolArgsSchema = z.object({
     .describe('Return at once with a job id and keep working; read the result with the job tool (default: false).')
     .optional(),
   escalate: z.boolean()
-    .describe('Manual review in place of an automatic refusal. The command skips the pre-approval command checks (a path outside the repository root, a command that only reads, an unsupported validation pipeline, and the rest) and waits for a person to approve or deny it, in every approval mode; it never runs unchecked, and a call naming it is refused outright on a run with no approver. Use it only where a refusal blocked the exact command the task needs, never on ordinary commands.')
+    .describe('Ask a person to approve this exact command. The harness rejects ambiguous validation pipelines and refuses escalation without an approver.')
     .optional(),
 }).strict();
 
@@ -259,8 +258,7 @@ export const REPO_TOOL_ARGUMENT_SCHEMAS = {
   gmail_search: GmailSearchToolArgsSchema,
   gmail_read: GmailReadToolArgsSchema,
   gmail_labels: GmailLabelsToolArgsSchema,
-  save_plan: OrchestratorSavePlanArgsSchema,
-  update_tasks: OrchestratorUpdateTasksArgsSchema,
+  plan: OrchestratorPlanArgsSchema,
   change_approach: OrchestratorChangeApproachArgsSchema,
   dispatch: OrchestratorDispatchArgsSchema,
   decide: OrchestratorDecideArgsSchema,
@@ -291,8 +289,7 @@ const REPO_EXECUTABLE_TOOL_CALLS = [
 export const RepoExecutableToolCallSchema = z.discriminatedUnion('toolName', REPO_EXECUTABLE_TOOL_CALLS);
 /** Calls the orchestrator host executes against its run, never the repository tools. */
 const ORCHESTRATOR_TOOL_CALLS = [
-  z.object({ toolName: z.literal('save_plan'), args: OrchestratorSavePlanArgsSchema }).strict(),
-  z.object({ toolName: z.literal('update_tasks'), args: OrchestratorUpdateTasksArgsSchema }).strict(),
+  z.object({ toolName: z.literal('plan'), args: OrchestratorPlanArgsSchema }).strict(),
   z.object({ toolName: z.literal('change_approach'), args: OrchestratorChangeApproachArgsSchema }).strict(),
   z.object({ toolName: z.literal('dispatch'), args: OrchestratorDispatchArgsSchema }).strict(),
   z.object({ toolName: z.literal('decide'), args: OrchestratorDecideArgsSchema }).strict(),

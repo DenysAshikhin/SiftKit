@@ -4,11 +4,11 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import { DEFAULT_ORCHESTRATOR_BUDGET, type OrchestratorChildWork, type OrchestratorStartRequest } from '@siftkit/contracts';
-import { reviseTasks } from '../src/orchestrator/plan-state.ts';
+import { applyPlan } from '../src/orchestrator/plan-state.ts';
 import { OrchestratorRunStore } from '../src/orchestrator/run-store.ts';
 import { closeAllRuntimeDatabases, getRuntimeDatabase } from '../src/state/runtime-db.ts';
 import {
-  makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask, makeTaskState, savePlanned, storeTransition,
+  makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask, makeTaskState, savePlanned, storeTransition, taskArgs,
 } from './helpers/orchestrator-plan.ts';
 import { seedRunLogThroughput } from './helpers/run-log-throughput.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
@@ -129,7 +129,7 @@ test('a first plan starts every task pending, and a revision keeps the state of 
   state = store.update(state.runId, state.revision, { tasks: state.tasks.map((task) => (task.taskId === 'inspect'
     ? { ...task, status: 'completed' } : task)) }, { message: 'Task inspect: completed.' });
   state = storeTransition(store, state,
-    reviseTasks(state, { update: [], add: [makeOrchestratorTask({ id: 'last' })], retire: [] }, state.attempts, NOW), 'hash-2');
+    applyPlan(state, { tasks: [taskArgs(makeOrchestratorTask({ id: 'last' }))], retire: [] }, state.attempts, NOW, null), 'hash-2');
   assert.deepEqual(state.tasks.map((task) => [task.taskId, task.status]), [['inspect', 'completed'], ['follow-up', 'pending'], ['last', 'pending']]);
   assert.equal(state.planHash, 'hash-2');
 });
@@ -145,8 +145,8 @@ test('a plan state that loses a task with attempts is refused; retiring that tas
     tasks: state.tasks.filter((task) => task.taskId !== 'inspect') };
   assert.throws(() => store.savePlan(state.runId, state.revision, lossy, 'docs/plan.md', 'hash-2'),
     /Plan change would lose task 'inspect', which has attempts/u);
-  state = storeTransition(store, state, reviseTasks(state, { update: [{ taskId: 'follow-up', set: { dependsOn: [] } }], add: [],
-    retire: [{ taskId: 'inspect', reason: 'Wrong file.' }] }, state.attempts, NOW), 'hash-2');
+  state = storeTransition(store, state, applyPlan(state, { tasks: [{ id: 'follow-up', dependsOn: [] }],
+    retire: [{ taskId: 'inspect', reason: 'Wrong file.' }] }, state.attempts, NOW, null), 'hash-2');
   assert.deepEqual(state.tasks.map((task) => task.taskId), ['follow-up']);
   assert.deepEqual(state.retiredTasks.map((task) => [task.taskId, task.status, task.reason]), [['inspect', 'pending', 'Wrong file.']]);
   assert.equal(state.attempts.length, 1, 'the retired task keeps its attempt');

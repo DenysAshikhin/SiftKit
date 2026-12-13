@@ -38,19 +38,29 @@ export const OrchestratorCommandCheckSchema = z.object({
 }).strict();
 export type OrchestratorCommandCheck = z.infer<typeof OrchestratorCommandCheckSchema>;
 
+const OrchestratorEvidenceCheckSchema = z.object({
+  kind: z.literal('evidence'), instruction: z.string().trim().min(1),
+  paths: z.array(z.string().min(1)).min(1),
+}).strict();
+
 export const OrchestratorVerificationCheckSchema = z.discriminatedUnion('kind', [
   OrchestratorCommandCheckSchema,
-  z.object({
-    kind: z.literal('evidence'), instruction: z.string().trim().min(1),
-    paths: z.array(z.string().min(1)).min(1),
-  }).strict(),
+  OrchestratorEvidenceCheckSchema,
 ]);
 export type OrchestratorVerificationCheck = z.infer<typeof OrchestratorVerificationCheckSchema>;
+
+/** A model-facing check; the transition normalizes shorthand into the stored check shape. */
+export const OrchestratorPlanCheckArgsSchema = z.union([
+  OrchestratorCommandCheckSchema.shape.command,
+  z.object({ command: OrchestratorCommandCheckSchema.shape.command, cwd: OrchestratorCommandCheckSchema.shape.cwd.unwrap() }).strict(),
+  OrchestratorEvidenceCheckSchema,
+]);
+export type OrchestratorPlanCheckArgs = z.infer<typeof OrchestratorPlanCheckArgsSchema>;
 
 /** Why a task exists, in one sentence a person reads on the board. */
 export const ORCHESTRATOR_WHY_MAX_CHARS = 160;
 
-/** A plan task's fields exactly as written; update_tasks patches use this shape so a patch never gains a default. */
+/** A plan task's fields exactly as written; plan patches must not insert defaults. */
 const OrchestratorTaskFieldsSchema = z.object({
   id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
   title: z.string().trim().min(1),
@@ -85,7 +95,7 @@ export type OrchestratorTask = z.infer<typeof OrchestratorTaskSchema>;
 export const OrchestratorPlanSchema = z.object({
   goal: z.string().trim().min(1), constraints: z.array(z.string().min(1)).default([]),
   tasks: z.array(OrchestratorTaskSchema),
-  finalVerification: z.array(OrchestratorVerificationCheckSchema).min(1),
+  finalVerification: z.array(OrchestratorVerificationCheckSchema),
 }).strict();
 export type OrchestratorPlan = z.infer<typeof OrchestratorPlanSchema>;
 
@@ -319,22 +329,27 @@ export type OrchestratorProgress = z.infer<typeof OrchestratorProgressSchema>;
 
 // ---- the orchestrator's own tools ----
 
-/** The first plan, as save_plan takes it: at least one task. */
-export const OrchestratorSavePlanArgsSchema = z.object({
-  plan: OrchestratorPlanSchema.extend({ tasks: z.array(OrchestratorNewTaskSchema).min(1) }).strict(),
+/** One task in the model-facing plan submission. An id makes the item an upsert; omitted fields are preserved on patches. */
+export const OrchestratorPlanTaskArgsSchema = OrchestratorTaskFieldsSchema.partial().extend({
+  id: OrchestratorTaskFieldsSchema.shape.id,
+  verification: z.array(OrchestratorPlanCheckArgsSchema).min(1).optional(),
 }).strict();
-export type OrchestratorSavePlanArgs = z.infer<typeof OrchestratorSavePlanArgsSchema>;
+export type OrchestratorPlanTaskArgs = z.infer<typeof OrchestratorPlanTaskArgsSchema>;
 
-/** Revises the saved plan in place: patch tasks by id, add tasks, retire tasks with the reason each leaves, or replace the final verification. */
-export const OrchestratorUpdateTasksArgsSchema = z.object({
-  update: z.array(z.object({
-    taskId: z.string().min(1), set: OrchestratorTaskFieldsSchema.omit({ id: true }).partial().strict(),
+/** A single incremental plan submission. Tasks and retirements default to empty lists; all other fields are explicit patches. */
+export const OrchestratorPlanArgsSchema = z.object({
+  goal: z.string().trim().min(1).optional(),
+  constraints: z.array(z.string().min(1)).optional(),
+  tasks: z.array(OrchestratorPlanTaskArgsSchema).default([]),
+  retire: z.array(z.object({
+    taskId: z.string().min(1), reason: z.string().trim().min(1),
   }).strict()).default([]),
-  add: z.array(OrchestratorNewTaskSchema).default([]),
-  retire: z.array(z.object({ taskId: z.string().min(1), reason: z.string().trim().min(1) }).strict()).default([]),
-  finalVerification: OrchestratorPlanSchema.shape.finalVerification.optional(),
-}).strict();
-export type OrchestratorUpdateTasksArgs = z.infer<typeof OrchestratorUpdateTasksArgsSchema>;
+  finalVerification: z.array(OrchestratorPlanCheckArgsSchema).optional(),
+}).strict().refine((args) => args.goal !== undefined || args.constraints !== undefined || args.tasks.length > 0
+  || args.retire.length > 0 || args.finalVerification !== undefined, {
+  message: 'A plan submission must change the goal, constraints, tasks, retirements, or final verification.',
+});
+export type OrchestratorPlanArgs = z.infer<typeof OrchestratorPlanArgsSchema>;
 
 /** Ends the active approach with what it taught, keeps or rolls back its changes, and names the next approach. */
 export const OrchestratorChangeApproachArgsSchema = z.object({
@@ -370,7 +385,7 @@ export const OrchestratorDecideArgsSchema = z.object({
 });
 export type OrchestratorDecideArgs = z.infer<typeof OrchestratorDecideArgsSchema>;
 
-export const OrchestratorRunCheckArgsSchema = z.object({ command: z.string().trim().min(1), cwd: z.string().min(1) }).strict();
+export const OrchestratorRunCheckArgsSchema = OrchestratorCommandCheckSchema.pick({ command: true, cwd: true });
 export type OrchestratorRunCheckArgs = z.infer<typeof OrchestratorRunCheckArgsSchema>;
 
 export const OrchestratorRecordReviewArgsSchema = z.object({

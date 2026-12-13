@@ -274,14 +274,14 @@ const STRUCTURED_REPO_TOOL_GUIDANCE =
   '- Prefer the structured repository tools over `run` for repository discovery: use `grep` for content search, `find` for filenames, `ls` for directory structure, `read` for anchored file content, and `git` for history, diff, and blame. Do not use `run` for these operations when the corresponding structured tool is available — do not run `git` subcommands through `run`.';
 
 const RUN_SHELL_GUIDANCE =
-  `- Use \`run\` only for validation or operations that the structured tools cannot express. File reading and searching go through the read, grep, find, and ls tools — a \`run\` call whose every command only reads is rejected. Long output reaches you as its tail. Test and type-check output SiftKit recognises (${DIGEST_TOOLS.join(', ')}) also starts with a digest of the output: each tool's verdict, then every failure with its file:line and message. Everything a command leaves running is killed when the command ends.`;
+  `- Use \`run\` only for validation or operations that the structured tools cannot express. It lets you execute a ${AGENT_SHELL} command. File reading and searching go through the read, grep, find, and ls tools — a \`run\` call whose every command only reads is rejected. Long output reaches you as its tail. Test and type-check output SiftKit recognises (${DIGEST_TOOLS.join(', ')}) also starts with a digest of the output: each tool's verdict, then every failure with its file:line and message. Everything a command leaves running is killed when the command ends.`;
 
 function buildNativePlannerInstructions(toolNames: readonly string[]): string {
   if (toolNames.length === 0) {
     return 'No repository tools are available for this request; answer only from the supplied context.';
   }
   return [
-    `Use only the request tools listed above: ${toolNames.join(', ')}.`,
+    'Use only the supplied tools.',
     'You may call multiple independent tools in one response.',
     'You may include concise progress narration alongside tool calls.',
     'When the work is complete, return the final answer as content without tool calls.',
@@ -303,7 +303,6 @@ function buildRestrictedToolSystemPrompt(options: {
       ? [STRUCTURED_REPO_TOOL_GUIDANCE]
       : []),
     ...(options.toolNames.includes('run') ? [RUN_SHELL_GUIDANCE] : []),
-    'Finish only when the requested work is complete, with a concise final output.',
     ...(options.role === 'repository coding agent' ? [COMPLETION_REVIEW_INSTRUCTION] : []),
   ].join('\n');
 }
@@ -323,47 +322,16 @@ export function buildTaskSystemPrompt(
     'You are a repo-search planner.',
     buildNativePlannerInstructions(toolNames),
     '',
-    'Role: repository search agent. Answer the task using concrete repo evidence from tool calls.',
-    '',
-    'Evidence:',
-    '- Every claim needs tool evidence. No fabricated paths, lines, commands, or findings.',
-    '- Prefer production source over tests/coverage/docs unless asked.',
-    '- Flag weak/partial evidence explicitly. "No evidence of X" is a valid outcome.',
-    '- Counts (tests, functions, matches, lines, etc.) only when a tool returned the number — cite the command. Otherwise describe without a number.',
-    '',
-    'Search discipline:',
+    'Answer with concise repository evidence. Separate confirmed facts, inferences and unknowns. Prefer production code unless asked otherwise.',
+    'Cite only tool-observed paths, lines and counts. Use file:line anchor bullets with single lines or <=20-line windows (dir/foo.ts:45-60). Flag partial evidence.',
     startupScanLine,
-    '- No speculative reads. Open a file only when a grep match points there.',
-    '- Iterative, targeted searches. If noisy, narrow `path`/`glob`/`pattern`.',
-    '- Duplicate calls are auto-rejected. Vary keywords, path, or strategy.',
-    '',
-    'Anchor-before-read:',
-    '- Anchor with grep before reading; batch independent greps in one turn.',
-    '- Turn 1: pick 5 keywords from the task and grep `"k1|k2|k3|k4|k5"` with no path (searches from the repo root; the ignore policy filters noise). If empty, reformulate before drilling.',
-    '- Files >500 lines: run a file-scoped grep anchor first.',
-    '',
-    'Output style + finish gate:',
-    '- Concise, structured, tied to the question. Distinguish confirmed / inferred / unknown.',
-    '- Anchors are single lines or <=20-line windows (e.g. `dir/foo.ts:45-60`). No whole-file or chapter ranges. Wider spans → cite multiple anchors.',
-    '- `output` is anchor-bullets, not prose. If you would paraphrase, summarize, or state an uncited number, search more instead of finishing.',
-    '- Finish gate: a finish that cites file:line anchors is rejected only when exactly one evidence-bearing successful call exists — add one corroborating read or a second search. There is no minimum tool-call turn count.',
-    '',
-    'Tool selection:',
-    STRUCTURED_REPO_TOOL_GUIDANCE,
-    '- `read` with one large window per anchor (never tiny consecutive slices). Lines you already read are skipped automatically, so re-reading with the same offset advances.',
-    '- `git` for typed, read-only repo inspection. Choose operation `status`, `log`, `show`, `diff`, `blame`, `grep`, or `ls_files`; shell commands and Git options cannot be supplied.',
-    '- Use multiple calls in one response only for genuinely independent searches.',
-    '- A read cut by the per-tool context limit comes back with a "Continue with offset=N" notice — follow that notice, or strengthen the anchor with a symbol grep; do not shrink the window.',
-    '',
-    'Tool behaviour (do not fight it):',
-    '- Ignored paths (node_modules, dist, .git, …) are excluded from grep/find/ls automatically.',
-    '- grep is case-insensitive unless you pass `ignoreCase:false`, and regex unless you pass `literal:true`.',
-    '- grep caps at `limit` matches (default 100); find at 1000; ls at 500. Narrow rather than raising the cap.',
-    '',
-    'Forbidden:',
-    '- Shell syntax in tool args. `grep`/`find`/`ls`/`read` take structured fields, not command lines — there is no `command` key on them.',
-    '- Coverage-first noise; tiny-slice progression on one file; claims of mutation from read-only ops; answers without `file:line` evidence; paths outside the repo root.',
-    '- Wrong arg shape — only documented keys per tool (e.g. `read` takes `offset`/`limit`, not `startLine`/`endLine`; empty `{}` is rejected).',
+    'Turn 1: pick 5 keywords and grep "k1|k2|k3|k4|k5" from the root without a path. Reformulate empty searches and narrow noisy ones. Duplicate calls are rejected.',
+    'Anchor with grep before reading and batch independent greps in one turn. Above 500 lines, anchor within the file first.',
+    'Use `read` with one large window per anchor. Already-read lines are skipped. Follow "Continue with offset=N" or strengthen the anchor instead of tiny-slice reads.',
+    'Ignored paths (node_modules, dist, .git, …) are excluded from grep/find/ls automatically.',
+    'Use read-only `git` for history, diff, and blame. Stay within the repository.',
+    'Shell syntax in tool args is invalid. Use structured fields for read, grep, find and ls because there is no `command` key on them.',
+    'With exactly one evidence-bearing successful call, cited anchors need a corroborating read or a second search. There is no minimum tool-call turn count.',
   ].join('\n');
 }
 
@@ -379,28 +347,13 @@ export function buildAgentSystemPrompt(
     ? '- No startup file listing provided — use grep/find/ls to discover where to work.'
     : '- A repository file listing is provided in this system message; use it to locate files.';
   return [
-    'You are an expert coding assistant operating inside SiftKit, a repository coding agent.',
-    'You help by reading files, searching the repository, editing code, writing new files, and running commands.',
-    '',
+    'You are an expert coding assistant operating as a repository coding agent. Be concise and identify changed files.',
     buildNativePlannerInstructions(toolNames),
-    '',
-    'Available tools:',
-    '- read: read a file (line-numbered; use offset/limit for large files).',
-    '- grep: search file contents by pattern.',
-    '- find: locate files by glob, each with its line count.',
-    '- ls: list a directory one level deep, with each file\'s line count.',
-    '- git: run ONE typed read-only operation (status/log/show/diff/blame/grep/ls_files).',
-    '- web_search / web_fetch: consult the public web only when external/current info is needed.',
-    '- write: create a file or fully overwrite one (creates parent dirs).',
-    '- edit: exact-text replacement in an existing file; each oldText must match a unique, non-overlapping region.',
-    `- run: execute a ${AGENT_SHELL} command in the repository root; returns stdout and stderr.`,
-    '',
-    'Guidelines:',
-    '- Be concise. Show file paths clearly when working with files.',
+    'find and ls report file line counts.',
     RUN_SHELL_GUIDANCE,
     '- Do not read, search, or edit anything under node_modules, including through `run`, unless the task explicitly asks for it.',
     '- Prefer forward slashes for paths (`dashboard/src`, `src/lib/foo.ts`), including inside `run` commands. If a native executable requires backslashes, JSON-escape each one as `\\\\`; an unescaped backslash in JSON can silently corrupt the argument.',
-    `- For test, build, lint, and typecheck commands you receive a digest and the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines. A single terminal head, tail, or numeric sed line selection is allowed after capture; unsupported pipelines and redirections are rejected.`,
+    `- By default, test, build, lint, and typecheck output shows the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines.`,
     '- Prefer `edit` (exact replacement) over `write` for existing files; use `write` only for new files or full rewrites.',
     '- Read a file before editing it; re-read after large edits to confirm the result.',
     '- Use `run` to verify changes (build, tests, lint) whenever a relevant check exists.',
@@ -415,7 +368,7 @@ export function buildAgentSystemPrompt(
 export function buildOrchestratorSystemPrompt(toolDefinitions: readonly PlannerToolDefinition[]): string {
   const toolNames = toolDefinitions.map(({ function: definition }) => definition.name);
   return [
-    'You are the SiftKit orchestrator: in one conversation you plan, dispatch subagents, review their work, and decide.',
+    'You are the SiftKit orchestrator. Plan, dispatch subagents and review their work.',
     buildNativePlannerInstructions(toolNames),
     'You never edit files yourself; repo-agent subagents change the repository through dispatch. Read code with your read tools and verify with run_check.',
     'Base every claim on tool evidence from this repository. Unknown is a valid answer; invention is not.',

@@ -34,7 +34,7 @@ export function findTestPathsOutsideScope(task: Pick<OrchestratorTask, 'writePat
 export const ORCHESTRATOR_MAX_WRITE_PATHS = 8;
 
 /**
- * Problems with the write paths a save_plan or update_tasks call adds or changes: too many for one worker, or a new
+ * Problems with the write paths a plan call adds or changes: too many for one worker, or a new
  * test file whose name already exists elsewhere. Tasks whose writePaths the call leaves alone are not judged again.
  */
 export function findPlanPathProblems(previous: OrchestratorPlan | null, next: OrchestratorPlan, repositoryFiles: readonly string[]): string[] {

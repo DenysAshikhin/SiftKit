@@ -19,23 +19,9 @@ Compare rejections per 100 attempts and affected runs with the baseline of 11 re
 
 Compare live follow-up calls, file attribution mistakes, edit failures and task success on equivalent searches.
 
-## 6B. Simplify prompts and tool schemas
+## 6B. Measure planning quality
 
-Simplify the model-facing interface aggressively. Keep tool availability, ordering and definitions fixed throughout each run. Do not load or hide tools by phase. Retain strict runtime validation and generate model-facing definitions from the same schemas.
-
-### Reduce what the model has to specify
-
-- Minimize the system prompt. Keep essential behavior, workflow, repository instructions and task obligations. Describe each tool's purpose once. Put non-obvious constraints and defaults beside the relevant arguments. Remove repeated tool lists and conflicting guidance.
-- Infer arguments when the harness has one valid choice. Support command-only `run` under 5A and task-ID-only dispatch under point 4. When both a fix and a fresh implementation are valid for a task under review, preserve the orchestrator's choice.
-- Express ordinary verification commands as strings. Resolve the repository root and expected exit code zero in code. Keep explicit working directories where needed and retain structured evidence checks.
-
-### Unify planning
-
-Replace `save_plan` and `update_tasks` with one stable `plan` tool. Support creating a plan, adding tasks individually or in batches, updating or retiring tasks and setting final verification. Validate each change incrementally and retain accepted work when a later submission fails. Allow correction of the failed portion without regenerating the plan. Check dependencies and overall plan validity before dispatch.
-
-### Validate the redesign
-
-Audit parameter usage across roughly 100–200 real runs. Identify redundant fields, repeated defaults and frequent errors. Confirm equivalent coverage before removing functionality, including the cases in 5B. Benchmark the minimal prompt and unified planning tool on comparable tasks. Measure rendered prompt tokens, generated tokens, invalid calls, retries, total calls, elapsed time and task success. Check whether incremental planning increases round trips or misses dependencies.
+Benchmark comparable live tasks with the fixed tool set. Compare rendered and generated tokens, invalid calls, retries, total calls, elapsed time and task success. Check whether incremental planning increases round trips or misses dependencies.
 
 ## 7. Finish worker attempts and hand off unfinished work
 

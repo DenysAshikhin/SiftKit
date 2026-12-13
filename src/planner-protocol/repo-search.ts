@@ -56,8 +56,7 @@ export function isGmailToolName(toolName: string): toolName is GmailToolName {
 
 /** Tools only an orchestrator parent is offered: the host executes them against its run. */
 export const ORCHESTRATOR_TOOL_NAMES = [
-  'save_plan',
-  'update_tasks',
+  'plan',
   'change_approach',
   'dispatch',
   'decide',

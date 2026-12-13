@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_ORCHESTRATOR_BUDGET,
   OrchestratorNewTaskSchema,
+  type OrchestratorPlanArgs,
+  type OrchestratorPlanCheckArgs,
   OrchestratorPlanSchema,
   OrchestratorRunStateSchema,
   OrchestratorStartRequestSchema,
@@ -14,9 +16,10 @@ import {
   type OrchestratorTask,
   type OrchestratorTaskState,
   type OrchestratorTaskStatus,
+  type OrchestratorVerificationCheck,
 } from '@siftkit/contracts';
 
-import { startPlan, type PlanTransition } from '../../src/orchestrator/plan-state.ts';
+import { applyPlan, type PlanTransition } from '../../src/orchestrator/plan-state.ts';
 import type { OrchestratorRunStore } from '../../src/orchestrator/run-store.ts';
 
 export function makeOrchestratorTask(overrides: Partial<OrchestratorNewTask> = {}): OrchestratorNewTask {
@@ -37,6 +40,27 @@ export function makeOrchestratorPlan(tasks: OrchestratorTask[]): OrchestratorPla
     goal: 'Exercise the orchestrator.', constraints: [], tasks,
     finalVerification: [{ kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 }],
   });
+}
+
+function checkArgs(check: OrchestratorVerificationCheck): OrchestratorPlanCheckArgs {
+  return check.kind === 'command' ? { command: check.command, cwd: check.cwd } : check;
+}
+
+/** Converts one stored task to the native model-facing task shape. */
+export function taskArgs(task: OrchestratorTask): OrchestratorPlanArgs['tasks'][number] {
+  return {
+    id: task.id, title: task.title, ...(task.why === null ? {} : { why: task.why }),
+    dependsOn: task.dependsOn, workerPresetId: task.workerPresetId, readPaths: task.readPaths, writePaths: task.writePaths,
+    steps: task.steps, verification: task.verification.map(checkArgs), acceptance: task.acceptance, temporaryPaths: task.temporaryPaths,
+  };
+}
+
+/** Converts a stored plan to the native model-facing plan shape. */
+export function planArgs(plan: OrchestratorPlan): OrchestratorPlanArgs {
+  return {
+    goal: plan.goal, constraints: plan.constraints, tasks: plan.tasks.map(taskArgs),
+    retire: [], finalVerification: plan.finalVerification.map(checkArgs),
+  };
 }
 
 const FIXTURE_AT = '2026-10-11T12:00:00.000Z';
@@ -75,5 +99,5 @@ export function storeTransition(store: OrchestratorRunStore, state: Orchestrator
 /** Saves `plan` as the run's first plan. */
 export function savePlanned(store: OrchestratorRunStore, state: OrchestratorRunState, plan: OrchestratorPlan,
   contentHash = 'hash'): OrchestratorRunState {
-  return storeTransition(store, state, startPlan(state, plan, new Date().toISOString()), contentHash);
+  return storeTransition(store, state, applyPlan(state, planArgs(plan), [], new Date().toISOString(), null), contentHash);
 }

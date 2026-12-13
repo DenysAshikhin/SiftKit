@@ -69,9 +69,9 @@ test('system prompt action instructions match the request tool surface', () => {
   const reduced = buildTaskSystemPromptForTools(context, resolveRepoSearchPlannerToolDefinitions(['read']));
   const empty = buildTaskSystemPromptForTools(context, []);
 
-  assert.match(reduced, /Use only the request tools listed above: read/u);
-  assert.doesNotMatch(reduced, /Use only the request tools listed above:.*grep/u);
-  assert.doesNotMatch(empty, /Use only the request tools listed above|multiple independent tools/u);
+  assert.match(reduced, /Use only the supplied tools/u);
+  assert.doesNotMatch(reduced, /\bgrep\b/u);
+  assert.doesNotMatch(empty, /Use only the supplied tools|multiple independent tools/u);
 });
 
 test('restricted and empty agent prompts preserve the completion review instruction', () => {
@@ -82,9 +82,9 @@ test('restricted and empty agent prompts preserve the completion review instruct
   for (const prompt of [reduced, empty]) {
     assert.match(prompt, /Before finishing, re-read the original task and any referenced spec or plan/u);
   }
-  assert.match(reduced, /Use only the request tools listed above: read/u);
-  assert.doesNotMatch(reduced, /Use only the request tools listed above:.*grep/u);
-  assert.doesNotMatch(empty, /Use only the request tools listed above|multiple independent tools/u);
+  assert.match(reduced, /Use only the supplied tools/u);
+  assert.doesNotMatch(reduced, /\bgrep\b/u);
+  assert.doesNotMatch(empty, /Use only the supplied tools|multiple independent tools/u);
 });
 
 test('repo prompts render one canonical sparse-progress policy', () => {
@@ -147,7 +147,7 @@ test('buildTaskSystemPrompt advertises the native tool surface and no shell comm
   withTempRepo((repoRoot) => {
     const prompt = buildTaskSystemPrompt(buildTestContext(repoRoot));
 
-    assert.match(prompt, /Use only the request tools listed above: read, grep, find, ls, git/u);
+    assert.match(prompt, /Use only the supplied tools/u);
     assert.match(prompt, /multiple independent tools in one response/u);
     assert.match(prompt, /final answer as content without tool calls/u);
     assert.doesNotMatch(prompt, /"action":"tool"|"toolName"|tool_batch/u);
@@ -199,12 +199,12 @@ test('buildTaskSystemPrompt preserves load-bearing planner rules after compressi
   });
 });
 
-test('buildTaskSystemPrompt compression keeps prompt under 6000 chars (no agents.md)', () => {
+test('buildTaskSystemPrompt compression keeps prompt under 2200 chars (no agents.md)', () => {
   withTempRepo((repoRoot) => {
     const prompt = buildTaskSystemPrompt(buildTestContext(repoRoot));
     assert.ok(
-      prompt.length <= 6000,
-      `expected compressed prompt <= 6000 chars, got ${prompt.length}`,
+      prompt.length <= 2200,
+      `expected compressed prompt <= 2200 chars, got ${prompt.length}`,
     );
   });
 });
@@ -237,7 +237,7 @@ test('buildTaskSystemPrompt leaves native tool schemas to the request', () => {
 test('buildTaskSystemPrompt includes anti-loop and larger single-file read guidance', () => {
   withTempRepo((repoRoot) => {
     const prompt = buildTaskSystemPrompt(buildTestContext(repoRoot));
-    assert.match(prompt, /Anchor-before-read/u);
+    assert.match(prompt, /Anchor with grep before reading/u);
     assert.match(prompt, /grep.*anchor|anchor.*grep/iu);
     assert.match(prompt, /`read`/u);
     assert.match(prompt, /one large window per anchor|larger window/u);
@@ -263,12 +263,11 @@ test('buildTaskSystemPrompt states ignored paths are auto-filtered by runtime po
   });
 });
 
-test('buildAgentSystemPrompt has persona, full tool list, edit-first guideline, and no search-discipline lines', () => {
+test('buildAgentSystemPrompt has persona, no repeated tool catalog, edit-first guideline, and no search-discipline lines', () => {
   const prompt = buildAgentSystemPrompt(buildTestContext(process.cwd(), false, true));
   assert.match(prompt, /repository coding agent/iu);
-  for (const tool of ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'web_fetch', 'write', 'edit', 'run']) {
-    assert.ok(prompt.includes(tool), `expected tool ${tool} in prompt`);
-  }
+  assert.doesNotMatch(prompt, /Available tools:|read, grep, find, ls, git|^- (?:edit|run|read):/mu);
+  assert.match(prompt, /Use only the supplied tools/u);
   assert.match(prompt, /final answer as content without tool calls/u);
   assert.match(prompt, /Prefer `edit`/u);
   // Must NOT carry the read-only search-discipline persona.
@@ -280,8 +279,7 @@ test('buildAgentSystemPrompt has persona, full tool list, edit-first guideline, 
 test('buildAgentSystemPrompt says find and ls report line counts', () => {
   const prompt = buildAgentSystemPrompt(buildTestContext(process.cwd(), false, true));
 
-  assert.ok(prompt.includes('- find: locate files by glob, each with its line count.'));
-  assert.ok(prompt.includes('- ls: list a directory one level deep, with each file\'s line count.'));
+  assert.match(prompt, /find and ls report file line counts/u);
 });
 
 test('buildAgentSystemPrompt keeps the agent out of node_modules unless the task asks', () => {

@@ -18,7 +18,9 @@ import {
   OrchestratorChildActivitySchema,
   OrchestratorPhaseSchema,
   OrchestratorPlanSchema,
-  OrchestratorSavePlanArgsSchema,
+  OrchestratorPlanArgsSchema,
+  OrchestratorPlanTaskArgsSchema,
+  OrchestratorRunCheckArgsSchema,
   OrchestratorTaskStatusSchema,
   OrchestratorScheduleSchema,
   isOrchestratorOpenTaskStatus,
@@ -35,7 +37,6 @@ import {
   OrchestratorStartRequestSchema,
   OrchestratorTaskSchema,
   OrchestratorNewTaskSchema,
-  OrchestratorUpdateTasksArgsSchema,
   OrchestratorVerificationCheckSchema,
   SiftPresetCollectionSchema,
   orchestratorCheckFailure,
@@ -45,7 +46,7 @@ import {
   type OrchestratorVerificationCheck,
 } from '@siftkit/contracts';
 import { PresetCatalog } from '../src/preset-catalog.ts';
-import { makeOrchestratorPlan, makeOrchestratorTask } from './helpers/orchestrator-plan.ts';
+import { makeOrchestratorTask } from './helpers/orchestrator-plan.ts';
 
 
 test('the default orchestrator inherits the model', () => {
@@ -101,15 +102,15 @@ test('a dispatch names one task, with optional purpose and status update', () =>
   assert.equal(OrchestratorRecordReviewArgsSchema.safeParse({ ...review, verdict: 'pass_with_notes' }).success, false);
 });
 
-test('a task names its writePaths, a check fills its obvious defaults, and a partial task update never gains a default', () => {
+test('a task names its writePaths, a check fills its obvious defaults, and a partial plan task never gains a default', () => {
   const { writePaths: _omitted, ...unscoped } = makeOrchestratorTask();
   assert.equal(OrchestratorTaskSchema.safeParse(unscoped).success, false, 'every task names its writePaths');
   assert.deepEqual(OrchestratorVerificationCheckSchema.parse({ kind: 'command', command: 'npm test' }),
     { kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 });
   assert.deepEqual(OrchestratorRecordReviewArgsSchema.parse({ taskId: 'inspect', verdict: 'pass',
     criteria: [{ index: 0, met: true, evidence: [{ path: 'README.md', line: 2, snippet: 'npm install' }] }] }).findings, []);
-  const updated = OrchestratorUpdateTasksArgsSchema.parse({ update: [{ taskId: 'inspect', set: { title: 'Renamed' } }] });
-  assert.deepEqual(updated.update[0]?.set, { title: 'Renamed' }, 'an update that omits writePaths keeps the task\'s own');
+  const updated = OrchestratorPlanTaskArgsSchema.parse({ id: 'inspect', title: 'Renamed' });
+  assert.deepEqual(updated, { id: 'inspect', title: 'Renamed' }, 'an update that omits writePaths keeps the task\'s own');
   assert.equal(OrchestratorVerificationCheckSchema.safeParse({ command: 'npm test' }).success, false, 'the check kind is still required');
 });
 
@@ -283,11 +284,11 @@ test('a run can fail because its budget is spent; the old finish-limit failure c
   assert.equal(OrchestratorFailureSchema.safeParse({ code: 'final_verification_failed', message: 'x', taskId: null }).success, false);
 });
 
-test('a stored plan may hold no task after a rollback, but save_plan needs at least one; change_approach names all three fields', () => {
+test('a stored plan may hold no task after a rollback; change_approach names all three fields', () => {
   const empty = { goal: 'Go.', constraints: [], tasks: [], finalVerification: [{ kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 }] };
   assert.equal(OrchestratorPlanSchema.safeParse(empty).success, true);
-  assert.equal(OrchestratorSavePlanArgsSchema.safeParse({ plan: empty }).success, false);
-  assert.equal(OrchestratorSavePlanArgsSchema.safeParse({ plan: makeOrchestratorPlan([makeOrchestratorTask()]) }).success, true);
+  assert.equal(OrchestratorPlanArgsSchema.safeParse({ goal: empty.goal, tasks: [], finalVerification: ['npm test'] }).success, true);
+  assert.equal(OrchestratorPlanArgsSchema.safeParse({ goal: empty.goal, tasks: [{ id: 'inspect' }], finalVerification: ['npm test'] }).success, true);
   const change = { lesson: 'The cache cannot see headers.', rollback: true, title: 'Cache the index' };
   assert.equal(OrchestratorChangeApproachArgsSchema.safeParse(change).success, true);
   assert.equal(OrchestratorChangeApproachArgsSchema.safeParse({ lesson: change.lesson, title: change.title }).success, false);
@@ -299,13 +300,38 @@ test('a plan without constraints parses to an empty list', () => {
   const finalVerification = [{ kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 }];
   const noConstraints = { goal: 'Go.', tasks: [], finalVerification };
   assert.deepEqual(OrchestratorPlanSchema.parse(noConstraints), { ...noConstraints, constraints: [] });
-  assert.equal(OrchestratorSavePlanArgsSchema.safeParse({ plan: { goal: 'Go.', tasks: [makeOrchestratorTask()], finalVerification } }).success, true,
-    'save_plan accepts a first plan that omits constraints');
+  assert.equal(OrchestratorPlanArgsSchema.safeParse({ goal: 'Go.', tasks: [], finalVerification: ['npm test'] }).success, true,
+    'plan accepts a first submission that omits constraints');
   assert.equal(OrchestratorPlanSchema.safeParse({ ...noConstraints, constraints: 'none' }).success, false);
   assert.equal(OrchestratorPlanSchema.safeParse({ ...noConstraints, constraints: [''] }).success, false);
 });
 
-// Real case (run e85529c8): a first save_plan without temporaryPaths cost a round trip at the plan deadline.
+test('the native plan payload accepts check shorthand and defaults only task lists', () => {
+  const parsed = OrchestratorPlanArgsSchema.parse({
+    goal: '  Build it.  ',
+    tasks: [{ id: 'new-task', title: '  Title  ', verification: ['  npm test  '] }],
+    finalVerification: [{ command: 'npm test', cwd: '  .' }],
+  });
+  assert.equal(parsed.goal, 'Build it.');
+  assert.equal(parsed.tasks[0]?.title, 'Title');
+  assert.deepEqual(parsed.tasks[0]?.verification, ['npm test']);
+  assert.deepEqual(parsed.finalVerification, [{ command: 'npm test', cwd: '  .' }]);
+  assert.deepEqual(OrchestratorPlanArgsSchema.parse({ goal: 'Draft' }), { goal: 'Draft', tasks: [], retire: [] });
+  assert.equal(OrchestratorPlanArgsSchema.safeParse({}).success, false);
+  assert.equal(OrchestratorPlanTaskArgsSchema.safeParse({ id: 'new-task', verification: [{ kind: 'command', command: 'npm test', cwd: '.' }] }).success, false);
+});
+
+test('run_check defaults to the root and keeps explicit directories', () => {
+  assert.deepEqual(OrchestratorRunCheckArgsSchema.parse({ command: 'npm test' }), { command: 'npm test', cwd: '.' });
+  assert.equal(OrchestratorRunCheckArgsSchema.parse({ command: 'npm test', cwd: 'app' }).cwd, 'app');
+});
+
+test('a stored plan may be an incomplete draft, but its checks are persisted checks', () => {
+  assert.equal(OrchestratorPlanSchema.safeParse({ goal: 'Draft', constraints: [], tasks: [], finalVerification: [] }).success, true);
+  assert.equal(OrchestratorPlanSchema.safeParse({ goal: 'Draft', constraints: [], tasks: [], finalVerification: ['npm test'] }).success, false);
+});
+
+// Real case (run e85529c8): a first plan without temporaryPaths cost a round trip at the plan deadline.
 test('a plan task may omit its dependency, read, and temporary lists; wrong types are still refused', () => {
   const minimal = { id: 'a', title: 'A', why: 'It is needed.', workerPresetId: 'repo-agent', writePaths: ['src/a.ts'],
     steps: [{ instruction: 'Change it.', expectedResult: 'Changed.' }],
@@ -324,11 +350,12 @@ test('a new task says why it exists; only a stored one may lack it', () => {
   assert.equal(OrchestratorNewTaskSchema.safeParse(task).success, true);
   for (const bad of [without, { ...task, why: null }, { ...task, why: ' ' }, { ...task, why: 'x'.repeat(ORCHESTRATOR_WHY_MAX_CHARS + 1) }]) {
     assert.equal(OrchestratorNewTaskSchema.safeParse(bad).success, false);
-    assert.equal(OrchestratorUpdateTasksArgsSchema.safeParse({ add: [bad] }).success, false);
+    const wire = { ...bad, verification: ['npm test'] };
+    assert.equal(OrchestratorPlanTaskArgsSchema.safeParse(wire).success, bad === without, 'patches may omit why but cannot clear it');
   }
   assert.equal(OrchestratorTaskSchema.safeParse({ ...task, why: null }).success, true);
   assert.equal(OrchestratorTaskSchema.safeParse(without).success, false);
-  assert.equal(OrchestratorUpdateTasksArgsSchema.safeParse({ update: [{ taskId: 'a', set: { why: 'It still is.' } }] }).success, true);
+  assert.equal(OrchestratorPlanTaskArgsSchema.safeParse({ id: 'a', why: 'It still is.' }).success, true);
 });
 
 test(`a dispatch says where the run stands, in at most ${ORCHESTRATOR_STATUS_LINE_MAX_CHARS} characters`, () => {

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 
 import { ModelJson } from '../src/lib/model-json.ts';
 import { z } from '../src/lib/zod.ts';
-import { OrchestratorSavePlanArgsSchema } from '@siftkit/contracts';
-import { makeOrchestratorPlan, makeOrchestratorTask } from './helpers/orchestrator-plan.ts';
+import { OrchestratorPlanArgsSchema } from '@siftkit/contracts';
+import { makeOrchestratorPlan, makeOrchestratorTask, planArgs } from './helpers/orchestrator-plan.ts';
 
 const APPROVAL_DECISION = z.object({ decision: z.enum(['approve', 'deny']), reason: z.string().min(1) }).strict();
 
@@ -95,12 +95,12 @@ test('ModelJson takes the answer object after prose or inside a fence surrounded
 });
 
 test('ModelJson drops keys the schema does not define, at any depth, and keeps validating values', () => {
-  const plan = makeOrchestratorPlan([makeOrchestratorTask()]);
-  const noisy = { notes: 'extra',
-    plan: { ...plan, tasks: plan.tasks.map((task) => ({ ...task, steps: task.steps.map((step) => ({ ...step, evidence: 'x' })) })) } };
-  assert.deepEqual(ModelJson.parseObject(JSON.stringify(noisy), OrchestratorSavePlanArgsSchema, 'save_plan'), { plan });
-  assert.throws(() => ModelJson.parseObject(JSON.stringify(plan), OrchestratorSavePlanArgsSchema, 'save_plan'),
-    /plan/u, 'a bare plan without its {plan} wrapper is still rejected');
+  const plan = planArgs(makeOrchestratorPlan([makeOrchestratorTask()]));
+  const noisy = { ...plan, notes: 'extra',
+    tasks: plan.tasks.map((task) => ({ ...task, notes: 'extra', steps: task.steps?.map((step) => ({ ...step, evidence: 'x' })) })) };
+  assert.deepEqual(ModelJson.parseObject(JSON.stringify(noisy), OrchestratorPlanArgsSchema, 'plan'), plan);
+  assert.throws(() => ModelJson.parseObject(JSON.stringify({ plan }), OrchestratorPlanArgsSchema, 'plan'),
+    /goal/u, 'a wrapped plan is not the native plan payload');
   assert.throws(() => ModelJson.parseObject('{"decision":"maybe","reason":"x","notes":"y"}', APPROVAL_DECISION,
     'approval decision'), /decision/u, 'a wrong value is still rejected even with an extra key');
 });

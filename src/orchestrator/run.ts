@@ -24,8 +24,7 @@ import {
   type OrchestratorRecordReviewArgs,
   type OrchestratorRunCheckArgs,
   type OrchestratorRunState,
-  type OrchestratorSavePlanArgs,
-  type OrchestratorUpdateTasksArgs,
+  type OrchestratorPlanArgs,
   type OrchestratorStartRequest,
   type OrchestratorTask,
   type OrchestratorTaskStatus,
@@ -65,7 +64,7 @@ import { renderLedger } from './ledger.ts';
 import { OrchestratorLiveActivity } from './live-activity.ts';
 import { OrchestratorInfrastructureError, ParentLease } from './parent-lease.ts';
 import { findPlanPathProblems, findTestPathsOutsideScope, renderOrchestratorPlan, validateOrchestratorPlan } from './plan.ts';
-import { activeApproach, changeApproach, finishProblem, reviseTasks, startPlan, type PlanState, type PlanTransition } from './plan-state.ts';
+import { activeApproach, applyPlan, changeApproach, finishProblem, type PlanState, type PlanTransition } from './plan-state.ts';
 import { buildChildInstruction, buildOrchestratorPrompt, type OrchestratorFixContext } from './prompts.ts';
 import { findReviewProblems } from './review.ts';
 import { describeSchedule, dispatchProblem, orchestratorWorkers, type PlanWorker } from './scheduler.ts';
@@ -438,10 +437,8 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
   execute(call: OrchestratorToolCall): Promise<OrchestratorToolOutcome> {
     this.signal.throwIfAborted();
     switch (call.toolName) {
-      case 'save_plan':
-        return this.savePlan(call.args);
-      case 'update_tasks':
-        return this.updateTasks(call.args);
+      case 'plan':
+        return this.applyPlan(call.args);
       case 'change_approach':
         return this.changeApproach(call.args);
       case 'dispatch':
@@ -496,18 +493,18 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     return `${orchestratorArtifactDir(this.runId)}/plan.md`;
   }
 
-  private async savePlan(args: OrchestratorSavePlanArgs): Promise<OrchestratorToolOutcome> {
-    const problems = await this.storePlan(startPlan(this.planState(), args.plan, new Date().toISOString()), true);
+  private async applyPlan(args: OrchestratorPlanArgs): Promise<OrchestratorToolOutcome> {
+    const wasDraft = this.state.plan === null;
+    const transition = applyPlan(this.planState(), args, this.state.attempts, new Date().toISOString(),
+      this.workers.length === 1 ? this.workers[0]?.preset.id ?? null : null);
+    const problems = await this.storePlan(transition, true);
     if (problems.length > 0) return this.refuse(problems);
-    this.checkpoint = await this.withRepository(() => checkpointWorkspace(this.request.repoRoot));
-    return { ok: true, output: [`Plan saved to ${this.planFile} with ${this.state.tasks.length} task(s).`, this.ledger()].join('\n') };
-  }
-
-  private async updateTasks(args: OrchestratorUpdateTasksArgs): Promise<OrchestratorToolOutcome> {
-    const problems = await this.storePlan(reviseTasks(this.planState(), args, this.state.attempts, new Date().toISOString()), true);
-    if (problems.length > 0) return this.refuse(problems);
+    if (this.checkpoint === null) this.checkpoint = await this.withRepository(() => checkpointWorkspace(this.request.repoRoot));
     for (const { taskId } of args.retire) this.awaitingReview.delete(taskId);
-    return { ok: true, output: [`Plan updated: ${this.planFile} now has ${this.state.tasks.length} task(s).`, this.ledger()].join('\n') };
+    const message = wasDraft
+      ? `Plan saved to ${this.planFile} with ${this.state.tasks.length} task(s).`
+      : `Plan updated: ${this.planFile} now has ${this.state.tasks.length} task(s).`;
+    return { ok: true, output: [message, this.ledger()].join('\n') };
   }
 
   /** Ends the active approach: restores its files when asked, stores the transition, and checkpoints the next approach. */
@@ -543,7 +540,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     return { ok: true, output: [
       `Approach ${ended.number} ended, ${outcome}. Approach ${ended.number + 1} is active: ${args.title}.`,
       ...(restored.length === 0 ? [] : [`Restored: ${restored.slice(0, RESTORED_PATHS_SHOWN).join(', ')}${more}`]),
-      'Add its tasks with update_tasks.', this.ledger(),
+      'Add its tasks with plan.', this.ledger(),
     ].join('\n') };
   }
 
@@ -563,8 +560,13 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const pathProblems = findPlanPathProblems(this.state.plan, plan, repositoryFiles);
     if (pathProblems.length > 0) return pathProblems;
     if (preflight) {
-      const unrunnable = await findUnrunnableChecks(this.request.repoRoot,
-        [...plan.tasks.flatMap((task) => task.verification), ...plan.finalVerification], this.signal);
+      const previousCommands = new Set([
+        ...(this.state.plan?.tasks.flatMap((task) => task.verification) ?? []),
+        ...(this.state.plan?.finalVerification ?? []),
+      ].filter((check) => check.kind === 'command').map((check) => check.command));
+      const checks = [...plan.tasks.flatMap((task) => task.verification), ...plan.finalVerification]
+        .filter((check) => check.kind === 'command' && !previousCommands.has(check.command));
+      const unrunnable = await findUnrunnableChecks(this.request.repoRoot, checks, this.signal);
       if (unrunnable.length > 0) return unrunnable;
     }
     const markdown = renderOrchestratorPlan(plan);
@@ -577,7 +579,9 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
       writeFileSync(absolute, markdown, 'utf8');
       return Promise.resolve();
     });
-    if (this.state.phase === 'preparing_plan') this.commit({ phase: 'executing' }, 'Executing the plan.');
+    if (this.state.phase === 'preparing_plan' && plan.tasks.length > 0 && plan.finalVerification.length > 0) {
+      this.commit({ phase: 'executing' }, 'Executing the plan.');
+    }
     return [];
   }
 
@@ -585,6 +589,9 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const { plan, planPath, planHash } = this.state;
     const approach = activeApproach(this.state);
     if (plan === null || planPath === null || planHash === null || approach === null) return this.refuse(['Save a plan first.']);
+    if (plan.tasks.length === 0 || plan.finalVerification.length === 0) {
+      return this.refuse(['The plan is still a draft; add at least one task and one final verification check with plan first.']);
+    }
     const blocker = this.childBlocker();
     if (blocker !== null) return this.refuse([blocker]);
     const task = plan.tasks.find((entry) => entry.id === args.taskId);
@@ -896,7 +903,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     this.setTask(args.taskId, { status, review }, `Task ${args.taskId}: review ${args.verdict}.`);
     this.awaitingReview.delete(args.taskId);
     if (status === 'completed') this.cleanupTaskTemporaries(task);
-    const hint = status === 'failed' ? ' It is out of attempts: retire it with update_tasks and add a replacement task that does it differently.' : '';
+    const hint = status === 'failed' ? ' It is out of attempts: retire it with plan and add a replacement task that does it differently.' : '';
     return { ok: true, output: [`Recorded ${args.verdict} for ${args.taskId}; it is now ${status}.${hint}`, this.ledger()].join('\n') };
   }
 

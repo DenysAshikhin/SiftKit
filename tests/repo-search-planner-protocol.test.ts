@@ -159,12 +159,14 @@ test('the find and ls descriptions say every file comes with its line count', ()
   assert.ok(description('ls').includes('Files end with their line count; directories do not.'));
 });
 
-test('the record_review description offers code or passed-command evidence and keeps findings off a pass', () => {
+test('the record_review description offers concise evidence and deviation guidance', () => {
   const [recordReview] = resolveRepoSearchPlannerToolDefinitions(['record_review']);
   const description = recordReview?.function.description ?? '';
-  assert.ok(description.includes('the snippet one line copied exactly as read shows it'), description);
-  assert.ok(description.includes('a command that passed ({command}: a check of the attempt, or your run_check since the report)'), description);
-  assert.ok(description.includes('A pass completes the task and carries no findings'), description);
+  assert.ok(description.includes('snippet copied exactly'), description);
+  assert.ok(description.includes('attempt check or run_check'), description);
+  assert.ok(description.includes('A pass completes the task with no findings'), description);
+  assert.ok(description.includes("deviationImpact is 'none'"), description);
+  assert.ok(description.includes("'plan_updated'"), description);
 });
 
 test('TOOL_DEFINITIONS keeps the text-only read description', () => {

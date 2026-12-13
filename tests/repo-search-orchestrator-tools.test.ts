@@ -20,6 +20,15 @@ import { DEADLINE_GROWTH_READ_TOKENS, writeSizedReadFile } from './helpers/sized
 
 const MOCK_LOOP_DEFAULTS = createMockLoopDefaults('siftkit-orchestrator-tools-');
 const TOOLS = resolveRepoSearchPlannerToolDefinitions(['read', ...ORCHESTRATOR_TOOL_NAMES]);
+
+test('orchestrator exposes one fixed plan tool and rejects the legacy planning names', () => {
+  const definitions = resolveRepoSearchPlannerToolDefinitions(['plan', 'save_plan', 'update_tasks']);
+  assert.deepEqual(definitions.map((definition) => definition.function.name), ['plan']);
+  const plan = definitions[0];
+  assert.ok(plan);
+  assert.ok(Array.isArray(plan.exampleArgs.tasks));
+  assert.equal(JSON.stringify(plan.function.parameters).includes('plan'), false);
+});
 const DISPATCH = { taskId: 'greeting' };
 
 class RecordingHost implements OrchestratorToolHost {
@@ -42,7 +51,7 @@ class RecordingHost implements OrchestratorToolHost {
   }
 
   planSaved(): boolean {
-    return this.calls.some((call) => call.toolName === 'save_plan');
+    return this.calls.some((call) => call.toolName === 'plan');
   }
 }
 
@@ -62,18 +71,11 @@ test('an orchestrator tool call reaches the host parsed, and its answer is the t
   assert.match(command?.output ?? '', /report: greeting done/u);
 });
 
-test('update_tasks reaches the host with omitted lists defaulted to empty', async () => {
+test('plan reaches the host with omitted lists defaulted to empty', async () => {
   const host = new RecordingHost(() => ({ ok: true, output: 'Plan updated.' }));
-  const update = [{ taskId: 'greeting', set: { writePaths: ['src/greeting.ts', 'tests/greeting.test.ts'] } }];
-  await run(host, [{ toolCalls: [{ name: 'update_tasks', arguments: { update } }] }, { content: 'done' }, { content: 'done' }]);
-  assert.deepEqual(host.calls, [{ toolName: 'update_tasks', args: { update, add: [], retire: [] } }]);
-});
-
-test('change_approach reaches the host parsed', async () => {
-  const host = new RecordingHost(() => ({ ok: true, output: 'Approach 2 is active.' }));
-  const args = { lesson: 'The cache cannot see headers.', rollback: true, title: 'Cache the index' };
-  await run(host, [{ toolCalls: [{ name: 'change_approach', arguments: args }] }, { content: 'done' }, { content: 'done' }]);
-  assert.deepEqual(host.calls, [{ toolName: 'change_approach', args }]);
+  const tasks = [{ id: 'greeting', writePaths: ['src/greeting.ts', 'tests/greeting.test.ts'] }];
+  await run(host, [{ toolCalls: [{ name: 'plan', arguments: { tasks } }] }, { content: 'done' }, { content: 'done' }]);
+  assert.deepEqual(host.calls, [{ toolName: 'plan', args: { tasks, retire: [] } }]);
 });
 
 test('a host refusal is a failed tool result the model reads, and invalid arguments never reach the host', async () => {
@@ -144,11 +146,11 @@ test('an under-budget orchestrator handoff does not compact its transcript', asy
   assert.equal(loggedEvents.some((event) => event.kind === 'provider_request_start' && event.stage === 'context_compaction'), false);
 });
 
-// Real case (run 83af8466): the orchestrator explored to compaction with no plan saved and lost 62 turns.
-test('an orchestrator that has explored three quarters of its context with no plan may only save its plan, then explores again', async () => {
+// Real case (run 83af8466): the orchestrator explored to compaction with no plan and lost 62 turns.
+test('an orchestrator that has explored three quarters of its context with no plan may only submit its plan, then explores again', async () => {
   const host = new RecordingHost(() => ({ ok: true, output: 'Plan saved.' }));
-  const [savePlan] = resolveRepoSearchPlannerToolDefinitions(['save_plan']);
-  if (savePlan === undefined) assert.fail('save_plan has no definition.');
+  const [plan] = resolveRepoSearchPlannerToolDefinitions(['plan']);
+  if (plan === undefined) assert.fail('plan has no definition.');
   const loggedEvents: JsonObject[] = [];
   const read = (file: string) => ({ toolCalls: [{ name: 'read', arguments: { path: file } }] });
   for (const [index, tokens] of DEADLINE_GROWTH_READ_TOKENS.entries()) {
@@ -163,12 +165,12 @@ test('an orchestrator that has explored three quarters of its context with no pl
     mockResponses: [
       ...DEADLINE_GROWTH_READ_TOKENS.map((unused, index) => read(`explore-${index + 1}.txt`)),
       read('explore-stop.txt'),
-      { toolCalls: [{ name: 'save_plan', arguments: savePlan.exampleArgs }] },
+      { toolCalls: [{ name: 'plan', arguments: plan.exampleArgs }] },
       read('README.md'), { content: 'done' }, { content: 'done' }],
     logger: { path: 'memory', write(event: Record<string, JsonSerializable>) { loggedEvents.push(parseLoggedEvent(event)); } },
   });
   assert.equal(loggedEvents.filter((event) => event.kind === 'turn_preflight_compaction_applied').length, 0);
-  assert.deepEqual(host.calls.map((call) => call.toolName), ['save_plan']);
+  assert.deepEqual(host.calls.map((call) => call.toolName), ['plan']);
   const reads = loggedEvents.filter((event) => event.kind === 'turn_command_result' && event.toolName === 'read');
   assert.equal(reads.length, 2);
   assert.match(String(reads[0]?.rejectionReason), /^Plan deadline: the prompt is [\d,]+ of 200,000 context tokens and no plan is saved\./u);

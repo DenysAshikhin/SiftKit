@@ -33,8 +33,7 @@ function deriveActivityKind(call: RepoNativeToolCall): ToolActivityKind {
       return 'ask';
     case 'show_image':
       return 'image';
-    case 'save_plan':
-    case 'update_tasks':
+    case 'plan':
     case 'change_approach':
     case 'dispatch':
     case 'decide':
@@ -80,8 +79,7 @@ function getActivitySubject(call: RepoNativeToolCall): ToolActivitySubject {
     case 'job':
     case 'web_search':
     case 'ask_user':
-    case 'save_plan':
-    case 'update_tasks':
+    case 'plan':
     case 'change_approach':
     case 'dispatch':
     case 'decide':

@@ -20,6 +20,13 @@ export type PlannerToolDefinition = PlannerToolDefinitionBase & (
  * It is pure prompt cost on every tool, every turn.
  */
 export function buildPlannerJsonSchema(schema: z.ZodType): JsonObject {
-  const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, { io: 'input' });
+  const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, {
+    io: 'input',
+    override({ jsonSchema }) {
+      if (jsonSchema.type !== 'integer') return;
+      if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
+      if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;
+    },
+  });
   return JsonObjectSchema.parse(parameters);
 }

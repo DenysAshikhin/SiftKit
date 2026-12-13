@@ -6,7 +6,7 @@ import {
   MAX_JOB_WAIT_MS,
   MAX_RUN_TIMEOUT_MS,
 } from '../src/repo-search/engine/run-limits.ts';
-import { JsonObjectSchema } from '../src/lib/json-types.ts';
+import { JsonObjectSchema, type JsonValue } from '../src/lib/json-types.ts';
 import { z } from '../src/lib/zod.ts';
 import {
   GitToolArgsSchema,
@@ -52,6 +52,8 @@ test('the run tool documents escalate as going to a person for approval', () => 
   const escalate = asObject(asObject(definition.function.parameters).properties).escalate;
   assert.match(String(asObject(escalate).description), /a person/u);
   assert.match(String(asObject(escalate).description), /approve/u);
+  assert.match(String(asObject(escalate).description), /ambiguous/u);
+  assert.doesNotMatch(String(asObject(escalate).description), /skips the pre-approval command checks/u);
 });
 
 test('git schema rejects malformed and legacy arguments', () => {
@@ -90,7 +92,13 @@ test('every repo planner parameter schema is generated from its runtime Zod sche
     // so it is dropped rather than re-sent on every tool, every turn.
     const { $schema, ...expected } = z.toJSONSchema(argsSchema, { io: 'input' });
     assert.equal(typeof $schema, 'string');
-    assert.deepEqual(definition.function.parameters, JsonObjectSchema.parse(expected), toolName);
+    // Compare to Zod independently. The wire schema omits implicit safe integer bounds only.
+    const wire = JSON.stringify(JsonObjectSchema.parse(expected), (key, value: JsonValue) => {
+      if (key === 'maximum' && value === Number.MAX_SAFE_INTEGER) return undefined;
+      if (key === 'minimum' && value === Number.MIN_SAFE_INTEGER) return undefined;
+      return value;
+    });
+    assert.equal(JSON.stringify(definition.function.parameters), wire, toolName);
     assert.deepEqual(
       RepoNativeToolCallSchema.parse({ toolName, args: definition.exampleArgs }),
       { toolName, args: definition.exampleArgs },

@@ -126,17 +126,17 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   grep: buildRepoToolDefinition({
     toolName: 'grep',
-    description: 'Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignored paths are excluded automatically. Use context for symmetric lines, or before/after for asymmetric lines; these modes cannot be combined. Set filesOnly to return each matching filename once. maxLines caps displayed lines; limit caps matches or filenames (default 100).',
+    description: 'Search contents by regex or literal. Ignored paths are excluded. context conflicts with before/after; filesOnly returns names. maxLines caps lines; limit caps matches (default 100).',
     exampleArgs: { pattern: 'buildPlanner', path: 'src', glob: '*.ts', before: 1, after: 2, maxLines: 120 },
   }),
   find: buildRepoToolDefinition({
     toolName: 'find',
-    description: 'Find files by glob pattern. Returns matching paths relative to the search directory. A `**/` segment spans zero or more directories, so `**/name.md` also matches `name.md` sitting directly in the search directory. Ignored paths are excluded automatically. Output is capped at limit results (default 1000). Each path ends with its line count, or (binary) or a byte size for files read cannot open.',
+    description: 'Find ignored-excluded files by glob relative to the search directory. `**/` spans zero or more directories. Output is capped at limit results (default 1000). Each path ends with its line count, or (binary) or a byte size for files read cannot open.',
     exampleArgs: { pattern: '**/*.test.ts', path: '.' },
   }),
   ls: buildRepoToolDefinition({
     toolName: 'ls',
-    description: "List directory contents one level deep, optionally filtered by a case-insensitive glob on immediate names. Entries are sorted alphabetically with a '/' suffix on directories, dotfiles included, and output is capped at limit entries (default 500). Files end with their line count; directories do not. To count specific files in one call, pass path as a non-empty bounded array of file names; every named file must be inside the repository, unignored, and readable, and no file is omitted.",
+    description: "List one directory level with an optional case-insensitive immediate-name glob. Entries are sorted, dotfiles included, and output is capped at limit entries (default 500). Files end with their line count; directories do not. Pass a non-empty bounded path array to count named files.",
     exampleArgs: { path: 'src', glob: '*.ts', limit: 50 },
   }),
   write: buildRepoToolDefinition({
@@ -146,7 +146,7 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   edit: buildRepoToolDefinition({
     toolName: 'edit',
-    description: 'Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits.',
+    description: 'Edit one file using exact replacements. Each oldText must be unique and non-overlapping in the original file.',
     exampleArgs: { path: 'src/app.ts', edits: [{ oldText: 'before', newText: 'after' }] },
   }),
   run: buildRepoToolDefinition({
@@ -156,12 +156,12 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   job: buildRepoToolDefinition({
     toolName: 'job',
-    description: 'Read or stop a command started by run: wait for it (returns early when it ends), read its retained output, stop it, or list this run\'s jobs. A regular run may return a job id when it continues after the initial wait; every job is killed when the run ends.',
+    description: 'Wait for, read, stop, or list jobs started by run. wait returns early when the job ends; jobs end with the run.',
     exampleArgs: { action: 'wait', jobId: 'j1' },
   }),
   git: buildRepoToolDefinition({
     toolName: 'git',
-    description: 'Inspect repository state with one typed read-only operation: status (stable porcelain v1, optionally scoped and line-limited), log, show, diff (optionally stat and path-scoped), blame, grep, or ls_files. Git flags cannot be supplied; path scopes are literal repository-relative paths.',
+    description: 'Inspect repository state with one typed read-only operation: status, log, show, diff, blame, grep, or ls_files. Git flags are not accepted; paths are literal repository-relative scopes.',
     exampleArgs: { operation: 'status', path: ['src', 'README.md'], limit: 20 },
   }),
   web_search: buildRepoToolDefinition({
@@ -199,48 +199,42 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
     description: 'List the label ids of the connected Gmail mailboxes with their system or user kind and message counts, so a later search names a label that exists.',
     exampleArgs: {},
   }),
-  save_plan: buildRepoToolDefinition({
-    toolName: 'save_plan',
-    description: 'Validate and save the first run plan. Invalid plans come back with their problems; once a plan is saved, revise it with update_tasks.',
-    exampleArgs: { plan: {
+  plan: buildRepoToolDefinition({
+    toolName: 'plan',
+    description: 'Set goal on creation. New tasks need id, title, why, nonempty writePaths, steps, verification, acceptance and workerPresetId (omit with one worker). Patch by id with changed fields only. Set finalVerification before dispatch. Checks take a command string, {command,cwd}, or {kind:"evidence",instruction,paths}.',
+    exampleArgs: {
       goal: 'Add the greeting module.', constraints: [],
       tasks: [{ id: 'greeting', title: 'Add src/greeting.ts', why: 'Give every part of the app one shared greeting.', dependsOn: [], workerPresetId: 'repo-agent',
         readPaths: ['src/app.ts'], writePaths: ['src/greeting.ts'],
         steps: [{ instruction: 'Create src/greeting.ts exporting greeting.', expectedResult: 'The module exists.' }],
-        verification: [{ kind: 'command', command: 'npm run typecheck', cwd: '.', expectedExitCode: 0 }],
-        acceptance: ['src/greeting.ts exports greeting.'], temporaryPaths: [] }],
-      finalVerification: [{ kind: 'command', command: 'npm run typecheck', cwd: '.', expectedExitCode: 0 }],
-    } },
-  }),
-  update_tasks: buildRepoToolDefinition({
-    toolName: 'update_tasks',
-    description: 'Revise the saved plan: patch tasks by id with only the fields that change, add tasks, retire tasks with the reason each is dropped, or replace the final verification. A retired task that already ran stays on record and its id cannot be reused; give its replacement a new id. The whole plan is validated again and plan.md is rewritten.',
-    exampleArgs: { update: [{ taskId: 'greeting', set: { writePaths: ['src/greeting.ts', 'tests/greeting.test.ts'] } }], add: [], retire: [] },
+        verification: ['npm run typecheck'], acceptance: ['src/greeting.ts exports greeting.'], temporaryPaths: [] }],
+      retire: [], finalVerification: ['npm run typecheck'],
+    },
   }),
   change_approach: buildRepoToolDefinition({
     toolName: 'change_approach',
-    description: 'End the current approach and begin the next. Give the lesson: what was tried and why it did not work. rollback true puts every file back as it was when the approach began and drops its tasks; rollback false keeps its work, closes its completed tasks, and carries the rest over. Files git ignores are never restored. Afterwards add the next tasks with update_tasks.',
-    exampleArgs: { lesson: 'Caching whole responses broke invalidation: the keys cannot see request headers.', rollback: true, title: 'Cache only the parsed index' },
+    description: 'End this approach with the lesson and start the next. With rollback, restore the starting tree except ignored files and drop this approach’s tasks. Otherwise keep changes and carry unfinished tasks.',
+    exampleArgs: { lesson: 'The cache cannot see headers.', rollback: true, title: 'Cache the index' },
   }),
   dispatch: buildRepoToolDefinition({
     toolName: 'dispatch',
-    description: 'Start a fresh subagent for one saved plan task, then wait. Returns its report once it finishes, or earlier when it needs your approval decision. One child runs at a time.',
+    description: 'Start one fresh child for a saved task and wait for its report or approval request. One child runs at a time.',
     exampleArgs: { taskId: 'greeting', purpose: 'implementation',
       update: 'The plan is ready. Building the shared greeting first, because the rest depends on it.' },
   }),
   decide: buildRepoToolDefinition({
     toolName: 'decide',
-    description: 'Answer a child approval that was escalated to you: approve, deny, or escalate it to the user. A deny or an escalation needs a reason. Then waits for the running child like dispatch.',
+    description: 'Answer a child approval: approve, deny, or escalate to the user. Deny and escalate require a reason; then wait as with dispatch.',
     exampleArgs: { approvalId: '00000000-0000-4000-8000-000000000000', decision: 'approve', reason: 'Runs the test file of the task.' },
   }),
   run_check: buildRepoToolDefinition({
     toolName: 'run_check',
-    description: `Run one verification command in the repository and return its exit code and output. ${UNFILTERED_CHECK_OUTPUT_RULE}`,
+    description: `Run a check in cwd (default repository root) and return exit code and output. ${UNFILTERED_CHECK_OUTPUT_RULE}`,
     exampleArgs: { command: 'npm run typecheck', cwd: '.' },
   }),
   record_review: buildRepoToolDefinition({
     toolName: 'record_review',
-    description: "Review every criterion by index. Cite code ({path, line, snippet}, the snippet one line copied exactly as read shows it) or a command that passed ({command}: a check of the attempt, or your run_check since the report). A pass completes the task and carries no findings. When passing with deviations, set deviationImpact to 'none' if the plan remains accurate or 'plan_updated' if you corrected it after the report.",
+    description: "Review every criterion by index. Cite code ({path,line,snippet}; snippet copied exactly) or passed command ({command}; attempt check or run_check). A pass completes the task with no findings. With deviations, deviationImpact is 'none' when the plan remains accurate or 'plan_updated' after correction.",
     exampleArgs: { taskId: 'greeting', verdict: 'pass', criteria: [{ index: 0, met: true, evidence: [{ path: 'src/greeting.ts', line: 1, snippet: 'export const greeting' }] }, { index: 1, met: true, evidence: [{ command: 'npm test' }] }], findings: [], deviationImpact: 'none' },
   }),
 };

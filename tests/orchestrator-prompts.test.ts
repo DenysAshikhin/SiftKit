@@ -49,9 +49,12 @@ test('the orchestrator prompt states the task, the workers, the run baseline, an
   assert.match(prompt, /Requested task: Add a greeting module\./u);
   assert.match(prompt, /Supplied plan: none\./u);
   assert.ok(prompt.includes(`- repo-agent (model ${model.id}, ${model.NumCtx} context tokens): `), prompt);
+  assert.doesNotMatch(prompt, /save_plan|update_tasks/u);
+  assert.match(prompt, /Only resend the rejected change/u);
+  assert.match(prompt, /correct every affected task before passing review/u);
   assert.match(prompt, /Command checks run in bash from their cwd/u);
   assert.match(prompt, /Uncommitted changes that predate this run \(never count them against any task\): README\.md\./u);
-  for (const tool of ['save_plan', 'update_tasks', 'dispatch', 'record_review', 'run_check', 'change_approach']) assert.ok(prompt.includes(tool), tool);
+  for (const tool of ['plan', 'dispatch', 'record_review', 'run_check', 'change_approach']) assert.ok(prompt.includes(tool), tool);
   assert.match(prompt, /\{"status":"completed","summary":"what was done"\}/u);
   assert.match(prompt, /\{"status":"blocked","reason":"why"\}/u);
 });
@@ -96,7 +99,7 @@ test('the orchestrator prompt carries the planning rules that keep tasks small a
 test('the orchestrator explores the code and runs checks itself, and plans only implementation tasks', () => {
   const prompt = buildOrchestratorPrompt(brief());
   for (const rule of ['Explore the code yourself with read, grep, find, ls, and git', 'Use run_check',
-    'baseline', 'reproduce', 'never to change files', 'add the rest with update_tasks', 'Review every reported task',
+    'baseline', 'reproduce', 'never to change files', 'add the rest with plan', 'Review every reported task',
     'writePaths are guidance, not a limit', 'line counts, not the code', 'Dispatch one task at a time']) {
     assert.ok(prompt.includes(rule), rule);
   }
@@ -113,10 +116,10 @@ test('the orchestrator sizes files with find and ls and runs checks without tail
 
 test('the orchestrator adds implementation tasks in small batches in dependency order', () => {
   const prompt = buildOrchestratorPrompt(brief());
-  assert.ok(prompt.includes('adding at most 4 new tasks per save_plan or update_tasks call'), prompt);
+  assert.ok(prompt.includes('adding at most 4 new tasks per plan call'), prompt);
   // Real case (run e85529c8): a retire-2, add-3, rewire-4 restructure took six calls, five refused.
   // The prompt wraps its lines; the rule is read as one sentence.
-  assert.ok(prompt.replace(/\n\s+/gu, ' ').includes('A restructure is one update_tasks call: add the replacements, repoint the dependents\' dependsOn,'
+  assert.ok(prompt.replace(/\n\s+/gu, ' ').includes('A restructure is one plan call: add the replacements, repoint the dependents\' dependsOn,'
     + ' and retire the old tasks together; retirements and changes to existing tasks do not count toward the 4.'), prompt);
 });
 
@@ -177,8 +180,8 @@ test('the review step reviews only the reported task, from its uncommitted diff 
   const prompt = buildOrchestratorPrompt(brief());
   for (const rule of ['Review every reported task with record_review, and only that task',
     'completed tasks were already reviewed', 'This run makes no commits',
-    'start from the git tool\'s diff (operation diff, path) of each changed path, which compares with HEAD',
-    'There are no task commits to look up', 'Use run_check only for tests and commands the review needs, never to read or search']) {
+    'Inspect the uncommitted diff against HEAD for each changed path with git diff, then read the code.',
+    'Use run_check only for tests and commands the review needs, never to read or search']) {
     assert.ok(prompt.includes(rule), rule);
   }
 });

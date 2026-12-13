@@ -30,7 +30,7 @@ import { ORCHESTRATOR_MAX_WRITE_PATHS } from '../../src/orchestrator/plan.ts';
 import type { MockPlannerResponseInput } from '../../src/planner-protocol/mock-response.ts';
 import { ALTERNATE_MODEL_PRESET_ID, DashboardModelQueueHarness } from '../helpers/dashboard-model-queue-harness.ts';
 import { requestJson } from '../helpers/dashboard-http.ts';
-import { makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask } from '../helpers/orchestrator-plan.ts';
+import { makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask, planArgs, taskArgs } from '../helpers/orchestrator-plan.ts';
 import { APPROVING_VERDICT, ESCALATING_VERDICTS, ScriptedEngineService, type ParentTurn } from '../helpers/scripted-engine-service.ts';
 import { requestSse } from '../helpers/sse-http.ts';
 import { createManagedTempDir } from '../helpers/temp-dirs.ts';
@@ -79,7 +79,15 @@ function tool(name: string, args: JsonObject): MockPlannerResponseInput {
   return { toolCalls: [{ name, arguments: args }] };
 }
 
-const savePlan = (plan: OrchestratorPlan = planOf()) => tool('save_plan', { plan });
+const savePlan = (plan: OrchestratorPlan = planOf()) => tool('plan', planArgs(plan));
+
+function planWithoutWorker(plan: OrchestratorPlan = planOf()): MockPlannerResponseInput {
+  const args = planArgs(plan);
+  const [first, ...rest] = args.tasks;
+  if (first === undefined) throw new Error('The fixture plan needs a task.');
+  const { workerPresetId: _workerPresetId, ...withoutWorker } = first;
+  return tool('plan', { ...args, tasks: [withoutWorker, ...rest] });
+}
 
 function dispatch(child: { taskId: string; purpose?: OrchestratorChildPurpose; update?: string }) {
   return tool('dispatch', { taskId: child.taskId, ...(child.purpose === undefined ? {} : { purpose: child.purpose }),
@@ -247,6 +255,18 @@ test('one conversation plans, dispatches a writer, reviews it, and finishes; the
     'a worker run gets no chat session of its own');
   });
 
+test('a plan infers the sole eligible worker when a new task omits it', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-plan-worker-');
+  const { engine } = context;
+  engine.parent.push([planWithoutWorker(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE]);
+  engine.children.push(WRITER);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  assert.equal(state.plan?.tasks[0]?.workerPresetId, 'repo-agent');
+});
+
 test('a worker runs its declared check from the declared cwd with its normal run environment', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-worker-cwd-');
   const { engine } = context;
@@ -271,7 +291,7 @@ test('a passing deviation review requires a real plan update and persists its im
   const context = await startHarness(t, 'siftkit-orchestrator-deviation-review-');
   const { engine } = context;
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass', { deviationImpact: 'plan_updated' }),
-    tool('update_tasks', { update: [{ taskId: 'greeting', set: { title: 'Use the updated route contract' } }] }),
+    tool('plan', { tasks: [{ id: 'greeting', title: 'Use the updated route contract' }] }),
     review('greeting', 'pass', { deviationImpact: 'plan_updated' }), COMPLETE]);
   engine.children.push([writeFile(GREETING), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, DEVIATING_AGENT_REPORT]);
 
@@ -334,30 +354,30 @@ test('a writer that edits a test outside its writePaths reaches the orchestrator
   assert.equal(report.includes('writePaths: src/other.ts'), false, 'a source file outside writePaths is not a test finding');
 });
 
-const INVALID_SAVE_PLAN = tool('save_plan', { tasks: [] });
+const INVALID_PLAN = tool('plan', { tasks: [{ id: 123 }] });
 
 test('the orchestrator conversation survives four invalid responses in a row and goes on', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-invalid-four-');
   const { engine } = context;
-  engine.parent.push([INVALID_SAVE_PLAN, INVALID_SAVE_PLAN, INVALID_SAVE_PLAN, INVALID_SAVE_PLAN, savePlan(),
+  engine.parent.push([INVALID_PLAN, INVALID_PLAN, INVALID_PLAN, INVALID_PLAN, savePlan(),
     { content: '{"status":"blocked","reason":"Stop after the plan."}' }]);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
   assert.equal(state.failure?.code, 'blocked', JSON.stringify(state.failure));
-  assert.ok(state.plan, 'the valid save_plan after four slips was applied');
+  assert.ok(state.plan, 'the valid plan after four slips was applied');
 });
 
 test('a fifth invalid response in a row ends the orchestrator conversation', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-invalid-five-');
   const { engine } = context;
-  engine.parent.push([INVALID_SAVE_PLAN, INVALID_SAVE_PLAN, INVALID_SAVE_PLAN, INVALID_SAVE_PLAN, INVALID_SAVE_PLAN, savePlan()]);
+  engine.parent.push([INVALID_PLAN, INVALID_PLAN, INVALID_PLAN, INVALID_PLAN, INVALID_PLAN, savePlan()]);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
   assert.equal(state.phase, 'failed');
   assert.match(state.failure?.message ?? '', /invalid_response_limit/u);
-  assert.equal(state.plan, null, 'the save_plan after the fifth slip never ran');
+  assert.equal(state.plan, null, 'the plan after the fifth slip never ran');
   assert.equal(state.summary, null);
 });
 
@@ -454,7 +474,7 @@ test('code refuses an invalid plan or dispatch in the tool result, and the conve
 });
 
 // Real case (run e85529c8): the 11- and 13-path tasks compacted mid-task or stalled.
-test('save_plan refuses a task over the write-path limit and keeps no plan until a valid one is saved', async (t) => {
+test('plan refuses a task over the write-path limit and keeps no plan until a valid one is saved', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-write-paths-');
   const { engine } = context;
   const wide = { ...WRITE_TASK, writePaths: Array.from({ length: ORCHESTRATOR_MAX_WRITE_PATHS + 1 }, (_, index) => `src/part${index}.ts`) };
@@ -469,20 +489,19 @@ test('save_plan refuses a task over the write-path limit and keeps no plan until
   assert.match(saved ?? '', /^Plan saved to .*plan\.md with 1 task\(s\)\./u);
 });
 
-test('update_tasks revises the saved plan and its Markdown, and save_plan only makes the first plan', async (t) => {
+test('plan revises the saved plan and its Markdown incrementally', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-update-tasks-');
   const { engine } = context;
   engine.parent.push([savePlan(),
-    tool('update_tasks', { update: [{ taskId: 'greeting', set: { title: 'Write the greeting module' } }], add: [FAREWELL_TASK] }),
-    savePlan(), tool('update_tasks', { retire: [{ taskId: 'nowhere', reason: 'Never planned.' }] }), dispatch({ taskId: 'farewell' }),
+    tool('plan', { tasks: [{ id: 'greeting', title: 'Write the greeting module' }, taskArgs(FAREWELL_TASK)] }),
+    tool('plan', { retire: [{ taskId: 'nowhere', reason: 'Never planned.' }] }), dispatch({ taskId: 'farewell' }),
     { content: '{"status":"blocked","reason":"Stop after the farewell."}' }]);
   engine.children.push(FAREWELL_WRITER);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
-  const [, updated, replaced, unknown] = engine.parentToolOutputs();
+  const [, updated, unknown] = engine.parentToolOutputs();
   assert.match(updated ?? '', /^Plan updated: .*plan\.md now has 2 task\(s\)\./u);
-  assert.match(replaced ?? '', /A plan is already saved; change it with update_tasks\./u);
   assert.match(unknown ?? '', /Task 'nowhere' is not in the saved plan\./u);
   assert.deepEqual(state.plan?.tasks.map((task) => [task.id, task.title]), [['greeting', 'Write the greeting module'], ['farewell', FAREWELL_TASK.title]]);
   assert.deepEqual(state.tasks.map((task) => [task.taskId, task.status]), [['greeting', 'pending'], ['farewell', 'aborted']],
@@ -491,16 +510,69 @@ test('update_tasks revises the saved plan and its Markdown, and save_plan only m
   assert.match(fs.readFileSync(path.join(context.repo, state.planPath ?? ''), 'utf8'), /Write the greeting module/u);
 });
 
-test('update_tasks sent whole as a string inside its update argument, as a live run did, revises the plan', async (t) => {
+test('plan applies an incremental task addition', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-update-wrapped-');
   const { engine } = context;
-  engine.parent.push([savePlan(), tool('update_tasks', { update: JSON.stringify({ add: [FAREWELL_TASK] }) }),
+  engine.parent.push([savePlan(), tool('plan', { tasks: [taskArgs(FAREWELL_TASK)] }),
     { content: '{"status":"blocked","reason":"Stop after the update."}' }]);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
   assert.match(engine.parentToolOutputs()[1] ?? '', /^Plan updated: .*plan\.md now has 2 task\(s\)\./u);
   assert.deepEqual(state.plan?.tasks.map((task) => task.id), ['greeting', 'farewell']);
+});
+
+test('plan normalizes command-string checks at the transition boundary', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-plan-check-shorthand-');
+  const { engine } = context;
+  const args = planArgs(planOf());
+  const [task] = args.tasks;
+  assert.ok(task);
+  const wire = { ...args, tasks: [{ ...task, verification: [TARGET_EXISTS.command] }], finalVerification: [PASSING_CHECK.command] };
+  engine.parent.push([tool('plan', wire), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE]);
+  engine.children.push(WRITER);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  assert.deepEqual(state.plan?.finalVerification, [PASSING_CHECK]);
+  assert.deepEqual(state.plan?.tasks[0]?.verification, [TARGET_EXISTS]);
+});
+
+test('a draft plan cannot dispatch until final verification is supplied', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-plan-draft-');
+  const { engine } = context;
+  const args = planArgs(planOf());
+  engine.parent.push([
+    tool('plan', { ...args, finalVerification: [] }),
+    dispatch({ taskId: 'greeting' }),
+    tool('plan', { finalVerification: [PASSING_CHECK.command] }),
+    dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE,
+  ]);
+  engine.children.push(WRITER);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  assert.match(engine.parentToolOutputs()[1] ?? '', /still a draft/u);
+  assert.deepEqual(state.plan?.finalVerification, [PASSING_CHECK]);
+});
+
+test('the removed planning tool names are rejected and the native plan call can correct them', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-plan-old-tools-');
+  const { engine } = context;
+  engine.parent.push([
+    tool('save_plan', { plan: planArgs(planOf()) }),
+    tool('update_tasks', { add: [taskArgs(FAREWELL_TASK)] }),
+    savePlan(),
+    { content: '{"status":"blocked","reason":"Stop after the corrected plan."}' },
+  ]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assert.equal(state.failure?.code, 'blocked');
+  assert.equal(engine.parentToolOutputs().length, 1, 'removed tool names never reached the host');
+  assert.ok(state.plan);
 });
 
 test('a worker runs its declared check with the worker environment before submitting', async (t) => {
@@ -590,7 +662,7 @@ test('while a child awaits a decision, code refuses a check, a second dispatch, 
   const refusedThenDecide: ParentTurn = (output) => ({ toolCalls: [
     tool('run_check', { command: 'node --version', cwd: '.' }),
     dispatch({ taskId: 'greeting' }),
-    tool('update_tasks', { update: [{ taskId: 'greeting', set: { title: 'Renamed' } }] }),
+    tool('plan', { tasks: [{ id: 'greeting', title: 'Renamed' }] }),
     tool('decide', { approvalId: announcedApprovalId(output), decision: 'approve', reason: 'Inside its scope.' }),
   ].flatMap((turn) => turn.toolCalls ?? []) });
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), COMPLETE, refusedThenDecide, review('greeting', 'pass'), COMPLETE]);
@@ -881,7 +953,7 @@ test('the events stream carries the orchestrator conversation and live children,
   assert.match(parent.prompt?.system ?? '', /dispatch/u);
   assert.equal(parent.turns[0]?.thinking, 'Plan one writer.');
   assert.deepEqual(parent.turns.flatMap((turn) => turn.tools.map((entry) => [entry.command.split(' ')[0], entry.status])),
-    [['save_plan', 'succeeded'], ['dispatch', 'succeeded'], ['record_review', 'succeeded']]);
+    [['plan', 'succeeded'], ['dispatch', 'succeeded'], ['record_review', 'succeeded']]);
   assert.ok(activities.some((activity) => activity.parent?.parked === true), 'the parent shows as parked while its child works');
   const scheduled = activities.find((activity) => activity.schedule !== null)?.schedule;
   assert.deepEqual(scheduled?.claims.map(({ taskId, modelId }) => ({ taskId, modelId })),
@@ -972,8 +1044,8 @@ test('a task out of attempts blocks the finish until it is retired and replaced 
   const failing = (purpose: OrchestratorChildPurpose) => [dispatch({ taskId: 'greeting', purpose }), review('greeting', 'fail')];
   engine.parent.push([savePlan(), ...failing('implementation'), ...failing('implementation'), ...failing('fix'), ...failing('fix'),
     COMPLETE,
-    tool('update_tasks', { retire: [{ taskId: 'greeting', reason: 'Four children never created the file.' }],
-      add: [{ ...WRITE_TASK, id: 'greeting-2' }] }),
+    tool('plan', { retire: [{ taskId: 'greeting', reason: 'Four children never created the file.' }],
+      tasks: [{ ...taskArgs(WRITE_TASK), id: 'greeting-2' }] }),
     dispatch({ taskId: 'greeting-2' }), review('greeting-2', 'pass'), COMPLETE]);
   engine.children.push(neverWrites(), neverWrites(), neverWrites(), neverWrites(), WRITER);
 
@@ -1000,7 +1072,7 @@ test('change_approach with rollback puts the files back, records the dropped tas
   const { engine } = context;
   const lesson = 'A constant greeting cannot be localised.';
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'fail'),
-    changeApproachTo('Farewell first', lesson, true), tool('update_tasks', { add: [FAREWELL_TASK] }),
+    changeApproachTo('Farewell first', lesson, true), tool('plan', { tasks: [taskArgs(FAREWELL_TASK)] }),
     dispatch({ taskId: 'farewell' }), review('farewell', 'pass'), COMPLETE]);
   engine.children.push(WRITER, FAREWELL_WRITER);
 
