@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$pythonPath = 'C:\AI\exl3\prod\venv\Scripts\python.exe'
+$pythonPath = 'C:\AI\exl3\prod-20260924\venv-runtime\Scripts\python.exe'
 $chatScriptPath = 'C:\Users\denys\Documents\GitHub\exllamav3\examples\chat.py'
 $modelPath = 'D:\personal\models\elx3\3.6_27b_4.7bpw'
 
