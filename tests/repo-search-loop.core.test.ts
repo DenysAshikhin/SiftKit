@@ -440,7 +440,7 @@ test('runTaskLoop reuses preflight prompt token count for tool progress and allo
     const uniquePromptTokenizations = new Set(promptTokenizations);
     assert.equal(promptTokenizations.length, uniquePromptTokenizations.size);
     const formattedResultTokenizations = tokenizedContent.filter(
-      (content) => content === 'M src/repo-search/engine.ts'
+      (content) => content === ' M src/repo-search/engine.ts'
     );
     assert.equal(formattedResultTokenizations.length, 1);
   } finally {
