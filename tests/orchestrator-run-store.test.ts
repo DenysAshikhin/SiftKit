@@ -87,6 +87,8 @@ test('attempt results settle exactly once and must name a reserved child', (t) =
     workerStatus: 'completed' as const, workerOutput: 'done', report: null, outcome: 'passed' as const, submissions: 1,
     passed: true, checks: [], findings: [],
     changedPaths: [], changeDigest: null };
+  assert.throws(() => store.recordAttemptResult(state.runId, state.revision, { ...result, handoffFromChildRunId: attempt.childRunId }),
+    /does not follow an incomplete worker/u);
   state = store.recordAttemptResult(state.runId, state.revision, result);
   assert.equal(state.attempts[0]?.status, 'settled');
   assert.equal(store.readEvents(state.runId, 0).at(-1)?.message, 'Settled implementation attempt 1: passed.');

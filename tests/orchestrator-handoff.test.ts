@@ -57,6 +57,26 @@ test('a report with changes says they are uncommitted and what a diff against HE
   assert.doesNotMatch(renderAttemptForParent(result(), []), /Uncommitted/u);
 });
 
+test('a cumulative handoff explains that its measured changes include the original worker baseline', () => {
+  const text = renderAttemptForParent(result(), DIFFSTAT, true);
+  assert.match(text, /Changes \(cumulative since the original worker started\):/u);
+  assert.match(text, /The counts above include earlier attempts in this handoff chain and exclude changes from other tasks\./u);
+});
+
+test('an incomplete historical report marks absent blocker details as not recorded', () => {
+  const text = renderAttemptForParent(result({ report: { status: 'incomplete', deviations: [] } }), []);
+  assert.match(text, /Blocker: not recorded\./u);
+  assert.match(text, /Tried: not recorded\./u);
+  assert.match(text, /Remaining: not recorded\./u);
+});
+
+test('an attempt without a usable report marks absent handoff details as not recorded', () => {
+  const text = renderAttemptForParent(result({ report: null }), []);
+  assert.match(text, /Blocker: not recorded\./u);
+  assert.match(text, /Tried: not recorded\./u);
+  assert.match(text, /Remaining: not recorded\./u);
+});
+
 test('a stale check with exit zero shows its actual problem once in the handoff', () => {
   const evidenceProblem = 'Check `npm test` is stale: the workspace changed after it finished.';
   const text = renderAttemptForParent(result({ checks: [{ ...passing, evidenceProblem }], findings: [evidenceProblem] }), []);

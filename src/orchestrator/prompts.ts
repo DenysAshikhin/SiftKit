@@ -6,6 +6,7 @@ import {
   orchestratorCheckFailure,
   type ApprovalMode,
   type OrchestratorBudget,
+  type OrchestratorAttemptResult,
   type OrchestratorCheckResult,
   type OrchestratorChildWork,
   type OrchestratorPlan,
@@ -15,9 +16,10 @@ import {
 } from '@siftkit/contracts';
 
 import { AGENT_SHELL } from '../repo-search/engine/git-bash.ts';
-import { renderCheckOutput, renderReportInstruction } from './handoff.ts';
+import { renderAttemptForParent, renderCheckOutput, renderReportInstruction } from './handoff.ts';
 import { ORCHESTRATOR_MAX_WRITE_PATHS } from './plan.ts';
 import type { PlanWorker } from './scheduler.ts';
+import type { DiffstatEntry } from './workspace.ts';
 
 const CHECK_SHELL_RULE = `Command checks run in ${AGENT_SHELL} from their cwd, using programs on PATH. A cwd is relative to the repository root, usually ".".`;
 
@@ -82,7 +84,10 @@ export function buildOrchestratorPrompt(brief: OrchestratorBrief): string {
     'Flag missed requirements, partial refactors, special cases, shims, duplication, unsafe types or IO, missing tests or a weakened or silenced test.',
     'Judge every deviation and host finding against that list. In particular, a change to a test outside the task is a finding unless the plan asked for it.',
     'Failed checks block acceptance. Reconcile deviations with remaining instructions, criteria and checks. Use plan to correct every affected task before passing review.',
-    `After rejection, dispatch a fix or fresh implementation. Each task allows ${ORCHESTRATOR_MAX_ATTEMPTS} of each. Completed tasks may need later fixes.`,
+    'After a review rejection, choose a fix or a fresh implementation as the plan requires; a failed check alone never triggers an automatic retry.',
+    'An explicit incomplete report starts a fresh worker on the same task and purpose if limits allow. Otherwise you receive the unresolved handoff.',
+    `Each task allows ${ORCHESTRATOR_MAX_ATTEMPTS} implementation and ${ORCHESTRATOR_MAX_ATTEMPTS} fix attempts. Completed tasks may need later fixes.`,
+    'An incomplete worker report cannot pass review even when every recorded check is green; the parent remains responsible for acceptance criteria and final verification.',
     'Keep going until the goal is met. Replace exhausted tasks under new IDs with retire: [{taskId, reason}]. For design failures call change_approach. Keep or roll back work and add tasks for the new approach.',
     'Never repeat a task or an approach that a lesson already ruled out. Completed tasks from past approaches are closed.',
     'After all tasks pass, return {"status":"completed","summary":"what was done"}. If final verification fails, a child must run before you finish again.',
@@ -107,9 +112,10 @@ export function buildChildInstruction(input: {
   scratchPath: string;
   preexistingDirtyPaths: readonly string[];
   fixContext?: OrchestratorFixContext;
+  handoff?: { result: OrchestratorAttemptResult; diffstat: readonly DiffstatEntry[] };
 }): string {
   const { task } = input.work;
-  const fixContext = input.work.kind === 'fix' ? input.fixContext : undefined;
+  const fixContext = input.fixContext;
   const reviewFindings = fixContext?.reviewFindings ?? [];
   const failedChecks = fixContext?.failedChecks ?? [];
   const unmetCriteria = fixContext?.unmetCriteria ?? [];
@@ -128,11 +134,18 @@ export function buildChildInstruction(input: {
     'Checks (the worker runs every command check before reporting; they must pass):', ...task.verification.map((check) => `- ${formatCheck(check)}`),
     'Use run for every declared command check, with its declared cwd; omit cwd only for the repository root. Run each declared command exactly.',
     'Inspect and fix any failure, then rerun the affected checks after changes before finishing.',
-    ...(input.work.kind !== 'fix' ? [] : [
-      'Previous review findings:',
+    ...(input.handoff === undefined ? [] : [
+      'Latest worker handoff:',
+      'Continue the current task from this working tree; do not repeat the failed approach described below.',
+      renderAttemptForParent(input.handoff.result, input.handoff.diffstat, true),
+    ]),
+    ...(fixContext === undefined || (input.handoff && !reviewFindings.length && !unmetCriteria.length) ? [] : [
+      input.handoff === undefined ? 'Previous review findings:' : 'Outstanding review findings:',
       ...(reviewFindings.length === 0 ? ['- none recorded.'] : reviewFindings.map((finding) => `- ${finding.path}:${finding.line} — ${finding.issue}`)),
       'Unmet review criteria from the previous attempt:',
       ...(unmetCriteria.length === 0 ? ['- none recorded.'] : unmetCriteria.map((criterion) => `- criterion ${criterion.index} was not met.`)),
+    ]),
+    ...(fixContext === undefined || input.handoff ? [] : [
       'Failed checks from the previous attempt:',
       ...(failedChecks.length === 0 ? ['- none recorded.'] : failedChecks.map((check) => {
         const failure = orchestratorCheckFailure(check);

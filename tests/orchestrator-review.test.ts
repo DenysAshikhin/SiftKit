@@ -63,6 +63,31 @@ test('a pass needs passing checks, every criterion met with evidence, and no fin
     ['A pass cannot carry findings: record a fail if they must be fixed, or leave them out.']);
 });
 
+test('a passing check record cannot override an explicit incomplete handoff', () => {
+  const repoRoot = createManagedTempDir('siftkit-review-incomplete-');
+  fs.writeFileSync(path.join(repoRoot, 'README.md'), '# Title\nnpm install\n');
+  const rejected = findReviewProblems({
+    repoRoot, task: TASK, attemptPlanHash: 'same', currentPlanHash: 'same', passedRunChecks: [],
+    result: { ...result(true, [commandCheck('npm test', 0)]), report: { status: 'incomplete', deviations: [] } },
+    review: { taskId: TASK.id, verdict: 'pass', criteria: MET, findings: [] },
+  });
+  assert.deepEqual(rejected, ['Attempt 1 reported incomplete work and cannot pass review.']);
+});
+
+test('a fresh worker cannot erase a deviation that still needs reconciliation', () => {
+  const repoRoot = createManagedTempDir('siftkit-cumulative-review-');
+  fs.writeFileSync(path.join(repoRoot, 'README.md'), '# Title\nnpm install\n');
+  const prior = result(false, [], ['The route changed.']);
+  const handoffFrom = { ...prior, report: { ...prior.report, status: 'incomplete' as const, deviations: prior.report?.deviations ?? [] } };
+  const replacement = OrchestratorAttemptResultSchema.parse({
+    ...result(true, [], []), attempt: 2, childRunId: '00000000-0000-4000-8000-000000000003', handoffFromChildRunId: prior.childRunId,
+  });
+  const input = { repoRoot, task: TASK, attemptPlanHash: 'same', currentPlanHash: 'same', passedRunChecks: [],
+    result: replacement, handoffFrom, review: { taskId: TASK.id, verdict: 'pass' as const, criteria: MET, findings: [] } };
+  assert.match(findReviewProblems(input).join(' '), /deviationImpact/u);
+  assert.deepEqual(findReviewProblems({ ...input, review: { ...input.review, deviationImpact: 'none' } }), []);
+});
+
 test('a fail names an unmet criterion or a finding', () => {
   const [first, second] = MET;
   assert.ok(first && second);

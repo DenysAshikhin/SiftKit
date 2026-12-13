@@ -177,6 +177,13 @@ export class OrchestratorRunStore {
       if (attempt.taskId !== result.taskId || attempt.purpose !== result.purpose || attempt.attempt !== result.attempt) {
         throw new Error(`Result for child ${result.childRunId} does not match its reserved attempt.`);
       }
+      if (result.handoffFromChildRunId !== undefined) {
+        const prior = this.requireAttempt(state, result.handoffFromChildRunId);
+        if (prior.taskId !== attempt.taskId || prior.purpose !== attempt.purpose || prior.attempt + 1 !== attempt.attempt
+          || prior.result?.workerStatus !== 'completed' || prior.result.outcome !== 'incomplete') {
+          throw new Error(`Child ${result.childRunId} does not follow an incomplete worker for the same task and purpose.`);
+        }
+      }
       this.writeAttempt(runId, { ...attempt, status: 'settled', result });
       return { stored: state, event: { message: `Settled ${attempt.purpose} attempt ${attempt.attempt}: ${result.outcome.replace(/_/gu, ' ')}.`,
         taskId: attempt.taskId, purpose: attempt.purpose, attempt: attempt.attempt, childRunId: attempt.childRunId } };

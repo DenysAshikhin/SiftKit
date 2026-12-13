@@ -28,6 +28,7 @@ export function findReviewProblems(input: {
   repoRoot: string;
   task: OrchestratorTask;
   result: OrchestratorAttemptResult;
+  handoffFrom?: OrchestratorAttemptResult | null;
   attemptPlanHash: string;
   currentPlanHash: string | null;
   passedRunChecks: readonly string[];
@@ -46,7 +47,8 @@ export function findReviewProblems(input: {
   }
   if (repeated.length > 0) problems.push(`Judge each criterion once; repeated index ${repeated.join(', ')}.`);
   if (review.verdict === 'pass') {
-    if (!result.passed) problems.push(`Attempt ${result.attempt} did not pass its checks (${result.outcome}); it cannot pass review.`);
+    if (result.report?.status === 'incomplete') problems.push(`Attempt ${result.attempt} reported incomplete work and cannot pass review.`);
+    else if (!result.passed) problems.push(`Attempt ${result.attempt} did not pass its checks (${result.outcome}); it cannot pass review.`);
     if (review.criteria.some((criterion) => !criterion.met)) problems.push('A pass needs every criterion met.');
     if (review.criteria.some((criterion) => criterion.evidence.length === 0)) {
       problems.push('A pass needs evidence for every criterion: code at a line, or a command that passed.');
@@ -56,7 +58,7 @@ export function findReviewProblems(input: {
       && (input.currentPlanHash === null || input.currentPlanHash === input.attemptPlanHash)) {
       problems.push('deviationImpact plan_updated requires a plan change after the attempt.');
     }
-    if ((result.report?.deviations.length ?? 0) > 0 && review.deviationImpact === undefined) {
+    if ((result.report?.deviations.length || input.handoffFrom?.report?.deviations.length) && review.deviationImpact === undefined) {
       problems.push("A pass with deviations must declare deviationImpact as 'none' or 'plan_updated'.");
     }
   } else if (review.findings.length === 0 && review.criteria.every((criterion) => criterion.met)) {

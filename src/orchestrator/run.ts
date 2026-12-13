@@ -105,6 +105,7 @@ type LiveChild = {
   attempt: OrchestratorAttempt;
   task: OrchestratorTask;
   baseline: WorkspaceSnapshot;
+  handoffFromChildRunId?: string;
   repository: RepositoryLease;
   submission: WorkerSubmission;
   session: RepoAgentSession;
@@ -119,6 +120,8 @@ type ContinuingDecision = Exclude<RepoAgentDecision, { decision: 'abort' }>;
 type Escalation = { child: LiveChild; approval: RepoAgentApproval; announced: boolean; resolve(decision: OrchestratorDecideArgs): void };
 
 type PendingUserDecision = { approvalId: string; resolve(decision: RepoAgentDecision): void };
+
+type SettledChildReport = { result: OrchestratorAttemptResult; diffstat: readonly DiffstatEntry[]; baseline: WorkspaceSnapshot };
 
 /** How the orchestrator's finish ended; null until a finish is accepted. */
 type FinishOutcome =
@@ -179,7 +182,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
   private child: LiveChild | null = null;
   private escalation: Escalation | null = null;
   /** The child's settled result until the parent's wait hands it over. */
-  private settledReport: { result: OrchestratorAttemptResult; diffstat: DiffstatEntry[] } | null = null;
+  private settledReport: SettledChildReport | null = null;
   /** Reports handed to the parent and not yet reviewed, by task; the digest repeats them after a compaction. */
   private readonly awaitingReview = new Map<string, string>();
   /** run_check commands that passed since the latest child started: review evidence for the tree as it is now. */
@@ -586,6 +589,12 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
   }
 
   private async dispatch(args: OrchestratorDispatchArgs): Promise<OrchestratorToolOutcome> {
+    const refusal = await this.beginDispatch(args);
+    return refusal ?? this.waitForChild();
+  }
+
+  private async beginDispatch(args: OrchestratorDispatchArgs, handoff?: SettledChildReport): Promise<OrchestratorToolOutcome | null> {
+    this.signal.throwIfAborted();
     const { plan, planPath, planHash } = this.state;
     const approach = activeApproach(this.state);
     if (plan === null || planPath === null || planHash === null || approach === null) return this.refuse(['Save a plan first.']);
@@ -617,32 +626,37 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const wording = findStatusTextProblem(update);
     if (wording !== null) return this.refuse([`Rewrite update: ${wording}. Say in one or two plain sentences where the whole run is and what comes next.`]);
     this.activity.setSchedule(describeSchedule(this.workers, plan, this.state.tasks));
-    const startProblem = await this.startChild(plan, { kind: purpose, planPath, planHash, task }, update);
-    if (startProblem !== null) return this.refuse([startProblem]);
-    return this.waitForChild();
+    const startProblem = await this.startChild(plan, { kind: purpose, planPath, planHash, task }, update, handoff);
+    return startProblem === null ? null : this.refuse([startProblem]);
   }
 
   /**
    * Starts one child under the exclusive repository lease. A start that fails before supervision hands the
    * repository and the task back and settles the reserved attempt, returning why instead of throwing.
    */
-  private async startChild(plan: OrchestratorPlan, work: OrchestratorAttempt['work'], update: string): Promise<string | null> {
+  private async startChild(plan: OrchestratorPlan, work: OrchestratorAttempt['work'], update: string,
+    handoff?: SettledChildReport): Promise<string | null> {
     const { task } = work;
     const previousStatus = this.state.tasks.find((entry) => entry.taskId === task.id)?.status ?? 'pending';
     const repository = await this.acquireRepository();
     let attempt: OrchestratorAttempt | null = null;
     let started: LiveChild | null = null;
     try {
+      this.signal.throwIfAborted();
+      if (Date.now() >= budgetDeadlineMs(this.state)) {
+        repository.release();
+        return 'The run has no time left for a worker.';
+      }
       attempt = this.ctx.orchestratorRunStore.reserveAttempt(this.runId, this.state.revision, task.id, work, update);
       this.publish(this.ctx.orchestratorRunStore.read(this.runId));
       this.setTaskStatus(task.id, 'running');
       // The child changes the tree, so a check that passed before it proves nothing about its work.
       this.passedRunChecks = [];
       this.finishNeedsChange = false;
-      const baseline = await captureWorkspace(this.request.repoRoot);
+      const baseline = handoff?.baseline ?? await captureWorkspace(this.request.repoRoot);
       const instruction = buildChildInstruction({ plan, work, attempt: attempt.attempt, repoRoot: this.request.repoRoot,
         scratchPath: orchestratorScratchDir(this.runId),
-        preexistingDirtyPaths: [...baseline.keys()], fixContext: work.kind === 'fix' ? this.fixContext(task.id) : undefined });
+        preexistingDirtyPaths: [...baseline.keys()], fixContext: work.kind === 'fix' || handoff ? this.fixContext(task.id) : undefined, handoff });
       const submission = new WorkerSubmission(this, new WorkerChecks(this.request.repoRoot, task.verification, this.request.approval));
       const session = startOrchestratorChild(this.ctx, this.config, {
         runId: this.runId, taskId: task.id, attempt: attempt.attempt, childRunId: attempt.childRunId,
@@ -650,7 +664,8 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
       }, submission, this.request.sessionId !== null);
       const source = { taskId: task.id, childRunId: attempt.childRunId };
       const detachWarnings = session.attach({ wantsLiveText: false, writeProgress: (event) => this.recordWarning(event, source) });
-      const child: LiveChild = { attempt, task, baseline, repository, submission, session, detachWarnings };
+      const child: LiveChild = { attempt, task, baseline, repository, submission, session, detachWarnings,
+        ...(handoff === undefined ? {} : { handoffFromChildRunId: handoff.result.childRunId }) };
       started = child;
       this.activity.track(session, source);
       this.publish(this.ctx.orchestratorRunStore.markAttemptRunning(this.runId, this.state.revision, attempt.childRunId));
@@ -734,41 +749,61 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
       ],
       changedPaths: changes.paths,
       changeDigest: changes.digest,
+      ...(child.handoffFromChildRunId === undefined ? {} : { handoffFromChildRunId: child.handoffFromChildRunId }),
     };
     this.publish(this.ctx.orchestratorRunStore.recordAttemptResult(this.runId, this.state.revision, result));
     this.setTaskStatus(child.task.id, 'reviewing');
     const diffstat = await diffstatWorkspace({ repoRoot: this.request.repoRoot, baseline: child.baseline, paths: changes.paths,
       scratchDir: orchestratorScratchDir(this.runId) });
-    this.settledReport = { result, diffstat };
+    this.settledReport = { result, diffstat, baseline: child.baseline };
   }
 
   /** Releases the parent's model until the child has settled or needs the parent's decision. */
   private async waitForChild(): Promise<OrchestratorToolOutcome> {
+    const sections: string[] = [];
     await this.withModelReleased(async () => {
-      while (this.child !== null && this.childFailure === null && (this.escalation === null || this.escalation.announced)) {
-        await new Promise<void>((resolve) => {
-          this.wakeWaiter = resolve;
-        });
-        this.signal.throwIfAborted();
+      for (;;) {
+        while (this.child !== null && this.childFailure === null && (this.escalation === null || this.escalation.announced)) {
+          await new Promise<void>((resolve) => {
+            this.wakeWaiter = resolve;
+          });
+          this.signal.throwIfAborted();
+        }
+        if (this.childFailure !== null) throw this.childFailure;
+        const escalation = this.escalation;
+        if (escalation !== null && !escalation.announced) {
+          escalation.announced = true;
+          sections.push(renderEscalation(escalation));
+          break;
+        }
+        const settled = this.settledReport;
+        if (settled === null) break;
+        this.settledReport = null;
+        const { result, diffstat } = settled;
+        let refusal: OrchestratorToolOutcome | null = null;
+        if (result.workerStatus === 'completed' && result.outcome === 'incomplete' && result.report?.status === 'incomplete') {
+          refusal = await this.beginDispatch({ taskId: result.taskId, purpose: result.purpose }, settled);
+          if (refusal === null) continue;
+        }
+        const prior = this.handoffFrom(result);
+        const report = [renderAttemptForParent(result, diffstat, prior !== null)];
+        if (prior?.report?.deviations.length) {
+          report.push('Deviations from the original worker:', ...prior.report.deviations.map(({ what, why }) => `- ${what} Why: ${why}`));
+        }
+        if (refusal) report.push(`Fresh replacement was not started. ${refusal.output}`);
+        const text = report.join('\n');
+        this.awaitingReview.set(result.taskId, text);
+        sections.push(text);
+        break;
       }
     });
-    if (this.childFailure !== null) throw this.childFailure;
-    const sections: string[] = [];
-    const { escalation, settledReport, child } = this;
-    if (escalation !== null && !escalation.announced) {
-      escalation.announced = true;
-      sections.push(renderEscalation(escalation));
-    }
-    if (settledReport !== null) {
-      this.settledReport = null;
-      const report = renderAttemptForParent(settledReport.result, settledReport.diffstat);
-      if (this.state.tasks.some((task) => task.taskId === settledReport.result.taskId && task.status === 'reviewing')) {
-        this.awaitingReview.set(settledReport.result.taskId, report);
-      }
-      sections.push(report);
-    }
-    if (child !== null) sections.push(`Still running: ${child.task.id} (${child.attempt.purpose} attempt ${child.attempt.attempt}).`);
+    if (this.child !== null) sections.push(`Still running: ${this.child.task.id} (${this.child.attempt.purpose} attempt ${this.child.attempt.attempt}).`);
     return { ok: true, output: [...sections, this.ledger()].join('\n\n') };
+  }
+
+  private handoffFrom(result: OrchestratorAttemptResult): OrchestratorAttemptResult | null {
+    if (!result.handoffFromChildRunId) return null;
+    return this.state.attempts.find((attempt) => attempt.childRunId === result.handoffFromChildRunId)?.result ?? null;
   }
 
   /**
@@ -893,7 +928,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const attempt = this.state.attempts.filter((entry) => entry.taskId === args.taskId && entry.result !== null).at(-1);
     const result = attempt?.result ?? null;
     if (attempt === undefined || result === null) return this.refuse([`Task '${args.taskId}' has no settled attempt.`]);
-    const problems = findReviewProblems({ repoRoot: this.request.repoRoot, task, result, attemptPlanHash: attempt.work.planHash,
+    const problems = findReviewProblems({ repoRoot: this.request.repoRoot, task, result, handoffFrom: this.handoffFrom(result), attemptPlanHash: attempt.work.planHash,
       currentPlanHash: this.state.planHash, passedRunChecks: this.passedRunChecks, review: args });
     if (problems.length > 0) return this.refuse(problems);
     const exhausted = OrchestratorChildPurposeSchema.options.every((purpose) => orchestratorAttemptsSpent(this.state.attempts, args.taskId, purpose));

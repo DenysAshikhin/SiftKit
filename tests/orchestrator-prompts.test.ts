@@ -5,6 +5,7 @@ import {
   ORCHESTRATOR_STATUS_LINE_MAX_CHARS,
   ORCHESTRATOR_WHY_MAX_CHARS,
   type OrchestratorCheckResult,
+  type OrchestratorAttemptResult,
   type OrchestratorReviewFinding,
   type ApprovalMode,
   type OrchestratorChildWork,
@@ -22,6 +23,19 @@ const model = config.Server.ModelPresets.Presets[0];
 const worker = config.Presets.find((preset) => preset.id === 'repo-agent');
 const task = makeOrchestratorTask({ id: 'greeting', title: 'Add greeting', writePaths: ['src/greeting.ts'],
   acceptance: ['greet() returns a greeting.', 'A test covers it.'] });
+
+const handoffFailedCheck: OrchestratorCheckResult = { check: { kind: 'command', command: 'npm test -- greeting', cwd: '.', expectedExitCode: 0 },
+  executed: true, exitCode: 1, timedOut: false, output: 'expected hello', digest: 'failed' };
+
+const handoffResult: OrchestratorAttemptResult = {
+  taskId: 'greeting', purpose: 'implementation', attempt: 1, childRunId: '00000000-0000-4000-8000-000000000002',
+  workerStatus: 'completed', workerOutput: '{}', outcome: 'checks_failed', submissions: 3, passed: false,
+  checks: [handoffFailedCheck],
+  findings: ['The greeting is still not exported.'], changedPaths: ['src/greeting.ts'], changeDigest: 'd',
+  report: { status: 'incomplete', deviations: [{ what: 'Kept the old export.', why: 'The CLI still imports it.' }],
+    blocker: 'The export remains coupled to the CLI.', tried: 'Changed the implementation without moving the export.',
+    remaining: 'Move the export and update its test.' },
+};
 
 function brief(overrides: Partial<OrchestratorBrief> = {}): OrchestratorBrief {
   assert.ok(model && worker);
@@ -207,6 +221,24 @@ test('a fix assignment includes the prior review findings and failed checks', ()
   assert.ok(instruction.includes('Check `npm test -- greeting` exited 1; expected 0.'));
   assert.ok(instruction.includes('expected hello'));
   assert.ok(instruction.includes('criterion 1 was not met'));
+});
+
+test('a fresh child receives the latest handoff and is told to continue without repeating its failed approach', () => {
+  const finding: OrchestratorReviewFinding = { path: 'src/greeting.ts', line: 3, issue: 'The return value is not stable.' };
+  const instruction = buildChildInstruction({ plan, work: work('implementation'), attempt: 2, repoRoot: 'C:/work/repo', scratchPath: 's',
+    preexistingDirtyPaths: [], handoff: { result: handoffResult, diffstat: [{ path: 'src/greeting.ts', change: 'modified', added: 4, removed: 1 }] },
+    fixContext: { reviewFindings: [finding], failedChecks: [handoffFailedCheck], unmetCriteria: [{ index: 1 }] } });
+  assert.match(instruction, /Continue the current task from this working tree; do not repeat the failed approach described below\./u);
+  assert.match(instruction, /Blocker: The export remains coupled to the CLI\./u);
+  assert.match(instruction, /Tried: Changed the implementation without moving the export\./u);
+  assert.match(instruction, /Remaining: Move the export and update its test\./u);
+  assert.match(instruction, /Deviations:\n- Kept the old export\. Why: The CLI still imports it\./u);
+  assert.match(instruction, /Changes \(cumulative since the original worker started\):/u);
+  assert.match(instruction, /Worker checks:\n- FAIL `npm test -- greeting`/u);
+  assert.match(instruction, /The greeting is still not exported\./u);
+  assert.match(instruction, /Outstanding review findings:\n- src\/greeting\.ts:3 .*The return value is not stable\./u);
+  assert.equal(instruction.split('`npm test -- greeting` exited 1').length - 1, 1);
+  assert.doesNotMatch(instruction, /conversation history/u);
 });
 
 // Real case (run e85529c8): one call per turn for 50 turns, and the spec opened at turn 30.

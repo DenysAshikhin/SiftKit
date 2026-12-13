@@ -23,17 +23,7 @@ Compare live follow-up calls, file attribution mistakes, edit failures and task 
 
 Benchmark comparable live tasks with the fixed tool set. Compare rendered and generated tokens, invalid calls, retries, total calls, elapsed time and task success. Check whether incremental planning increases round trips or misses dependencies.
 
-## 7. Hand off unfinished work
-
-### C. Fresh worker on an explicit handoff
-
-When a worker reports it cannot finish via `finish` with status `incomplete`, end that attempt and automatically dispatch a fresh worker for the same task. A failed check alone does not trigger replacement while the worker can still fix it. An incomplete report cannot pass even if every recorded check is green.
-
-Give the new worker a fresh context and turn budget. Preserve the working tree. Supply the current plan task, the blocker, what was tried, remaining work and relevant deviations. Attach measured changes, verification results and outstanding review findings. Keep the original attempt on record. Carry forward the latest handoff without replaying entire conversations or accumulating earlier reports.
-
-Count the replacement against existing attempt, dispatch and time limits. If no attempt remains, return the unresolved task and handoff to the orchestrator. Do not restart cancelled work or bypass approvals. Review the cumulative changes before accepting the task.
-
-### D. Remove terminal synthesis only after validation
+## 7D. Remove worker terminal synthesis after validating handoffs
 
 Remove the extra terminal synthesis call for orchestrated workers only after proving the replacement preserves usable handoffs. Keep other execution modes unchanged. If an attempt ends without a valid finish, test whether the harness can build an accurate incomplete record from the last valid report, observed changes, checks and termination reason. Explicitly mark missing information.
 

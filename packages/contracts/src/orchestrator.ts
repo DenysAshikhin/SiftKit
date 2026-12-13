@@ -220,6 +220,7 @@ export type OrchestratorSubmissionOutcome = z.infer<typeof OrchestratorSubmissio
 export const OrchestratorAttemptResultSchema = z.object({
   taskId: z.string().min(1), purpose: OrchestratorChildPurposeSchema, attempt: OrchestratorAttemptNumberSchema,
   childRunId: z.string().uuid(), workerStatus: OrchestratorWorkerStatusSchema, workerOutput: z.string(),
+  handoffFromChildRunId: z.string().uuid().optional(),
   report: OrchestratorHandoffReportSchema.nullable(), outcome: OrchestratorSubmissionOutcomeSchema,
   submissions: z.number().int().nonnegative().max(ORCHESTRATOR_MAX_RESUBMITS + 1),
   passed: z.boolean(), checks: z.array(OrchestratorCheckResultSchema),

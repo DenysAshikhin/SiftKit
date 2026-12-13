@@ -123,6 +123,13 @@ function writeFile(content: string, file = TARGET): MockPlannerResponseInput {
 }
 
 const AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'completed', deviations: [] });
+const INCOMPLETE_AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'incomplete', deviations: [],
+  blocker: 'The implementation is only partial.', tried: 'Created the module and ran its declared check.',
+  remaining: 'Finish the module before review.' });
+const INCOMPLETE_DEVIATING_AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'incomplete',
+  deviations: [{ what: 'The first attempt left the implementation partial.', why: 'The worker ran out of time.' }],
+  blocker: 'The implementation is only partial.', tried: 'Created the module and ran its declared check.',
+  remaining: 'Finish the module before review.' });
 const DEVIATING_AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'completed',
   deviations: [{ what: 'Updated the route shape.', why: 'The existing route contract was stale.' }] });
 
@@ -330,6 +337,10 @@ test('a worker content response is rejected until it calls the native finish too
   assertCompleted(state, engine);
   assert.equal(state.attempts[0]?.result?.outcome, 'passed');
   assert.equal(state.attempts[0]?.result?.submissions, 1);
+  const messages = await childTranscriptMessages(context, state.attempts[0]?.childRunId ?? '');
+  assert.equal(messages.at(-2)?.role, 'assistant');
+  assert.equal(messages.at(-2)?.tool_calls, undefined, 'content-only response has no accepted tool call');
+  assert.equal(messages.at(-1)?.role, 'user', 'the worker receives a parser rejection before its native finish');
 });
 
 test('the native finish tool is exposed to the orchestrated worker, not the parent', async (t) => {
@@ -402,6 +413,62 @@ test('failing checks go back to the same child, which fixes them and resubmits i
     && finishIds.has(message.tool_call_id)).map((message) => message.tool_call_id);
   assert.equal(finishCalls.length, 1);
   assert.ok(finishResults.includes(finishCalls[0]?.id ?? ''), 'the rejected finish has its matching tool result in the transcript');
+});
+
+test('an incomplete worker is replaced with a fresh context and cumulative changes', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-incomplete-handoff-');
+  const { engine } = context;
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass', { deviationImpact: 'none' }), COMPLETE]);
+  engine.children.push(
+    [writeFile('export const greeting = "partial";\n'), APPROVING_VERDICT, writeFile('export const extra = true;\n', 'src/extra.ts'),
+      APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, INCOMPLETE_DEVIATING_AGENT_REPORT],
+    WRITER,
+  );
+
+  const { state } = await followRun(context, (await startRun(context, 'off', { budget: { minutes: 60, dispatches: 2 } })).runId);
+
+  assertCompleted(state, engine);
+  assert.equal(state.attempts.length, 2, 'the incomplete report consumes the first dispatch and starts one replacement');
+  assert.notEqual(state.attempts[0]?.childRunId, state.attempts[1]?.childRunId, 'the replacement has a fresh child run');
+  assert.equal(state.attempts[1]?.result?.handoffFromChildRunId, state.attempts[0]?.childRunId, 'the replacement links its handoff');
+  assert.equal(state.attempts[1]?.result?.outcome, 'passed', 'the replacement can finish the task');
+  assert.deepEqual(state.attempts[1]?.result?.changedPaths, ['src/extra.ts', TARGET], 'the replacement reports cumulative changes from the initial baseline');
+  assert.equal(fs.readFileSync(path.join(context.repo, TARGET), 'utf8'), GREETING, 'the replacement completes the partial implementation');
+  assert.match(engine.prompts('children')[1] ?? '', /The first attempt left the implementation partial|The implementation is only partial/u,
+    'the replacement receives the latest incomplete handoff');
+  assert.ok(engine.parentToolOutputs().some((output) => /Deviations from the original worker[\s\S]*The first attempt left the implementation partial/u.test(output)),
+    `the parent receives prior deviations when the replacement report omits them: ${JSON.stringify(engine.parentToolOutputs())}`);
+});
+
+test('an incomplete handoff returns unresolved when the dispatch budget is spent', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-incomplete-dispatch-budget-');
+  const { engine } = context;
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), { content: '{"status":"blocked","reason":"The handoff is unresolved."}' }]);
+  engine.children.push([writeFile('export const greeting = "partial";\n'), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS),
+    APPROVING_VERDICT, INCOMPLETE_AGENT_REPORT]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off', { budget: { minutes: 60, dispatches: 1 } })).runId);
+
+  assert.equal(state.failure?.code, 'blocked');
+  assert.equal(state.attempts.length, 1, 'a spent dispatch budget starts no replacement');
+  assert.equal(engine.prompts('children').length, 1, 'the incomplete worker is not retried');
+  assert.ok(engine.parentToolOutputs().some((output) => /The run's dispatch budget is spent/u.test(output)), JSON.stringify(engine.parentToolOutputs()));
+});
+
+test('an incomplete handoff stops after the task attempt limit', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-incomplete-attempt-limit-');
+  const { engine } = context;
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), { content: '{"status":"blocked","reason":"The handoff is unresolved."}' }]);
+  const incomplete = [writeFile('export const greeting = "partial";\n'), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS),
+    APPROVING_VERDICT, INCOMPLETE_AGENT_REPORT];
+  engine.children.push(incomplete, incomplete);
+
+  const { state } = await followRun(context, (await startRun(context, 'off', { budget: { minutes: 60, dispatches: 3 } })).runId);
+
+  assert.equal(state.failure?.code, 'blocked');
+  assert.equal(state.attempts.length, 2, 'the replacement is bounded by the implementation attempt limit');
+  assert.equal(engine.prompts('children').length, 2, 'no third worker starts after attempts are exhausted');
+  assert.ok(engine.parentToolOutputs().some((output) => /Task 'greeting' used all 2 implementation attempts/u.test(output)), JSON.stringify(engine.parentToolOutputs()));
 });
 
 test('a writer that edits a test outside its writePaths reaches the orchestrator as a host finding naming that test', async (t) => {
@@ -1174,4 +1241,25 @@ test('change_approach without rollback keeps the files, closes completed tasks, 
   assert.ok(engine.parentToolOutputs().some((output) => /Task 'greeting' was completed in approach 1, which has ended/u.test(output)),
     'a closed task takes no fix');
   assert.equal(state.attempts.length, 2, 'the refused fix started no child');
+});
+
+test('a replacement still needs approval and cancellation cannot restart a parked write', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-handoff-approval-');
+  context.engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), COMPLETE]);
+  context.engine.children.push([tool('finish', { status: 'incomplete', deviations: [],
+    blocker: 'The module needs a different design.', tried: 'Inspected the plan.', remaining: 'Write and test the module.' })],
+  ESCALATING_WRITER_INTERACTIVE);
+  const { runId } = await startRun(context, 'interactive');
+  const pending = await waitForApproval(context, runId);
+  assert.equal(pending.attempts.length, 2);
+  assert.equal(pending.attempts[0]?.result?.outcome, 'incomplete');
+  assert.equal(pending.approval?.kind, 'child');
+  if (pending.approval?.kind === 'child') assert.equal(pending.approval.childRunId, pending.attempts[1]?.childRunId);
+  const aborted = await requestJson(`${context.baseUrl}/orchestrator/abort`, { method: 'POST', body: JSON.stringify({ runId }) });
+  assert.equal(aborted.statusCode, 200);
+  const { state } = await followRun(context, runId);
+  assert.equal(state.phase, 'aborted');
+  assert.equal(state.attempts.length, 2);
+  assert.equal(fs.existsSync(path.join(context.repo, TARGET)), false);
+  assert.deepEqual(context.harness.describeLiveWork(), []);
 });

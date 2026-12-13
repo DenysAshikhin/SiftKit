@@ -20,7 +20,7 @@ export function renderReportInstruction(): string {
 }
 
 /** One settled attempt as the orchestrator reads it: the child's status and deviations, the measured diffstat, the gate's last checks. */
-export function renderAttemptForParent(result: OrchestratorAttemptResult, diffstat: readonly DiffstatEntry[]): string {
+export function renderAttemptForParent(result: OrchestratorAttemptResult, diffstat: readonly DiffstatEntry[], cumulative = false): string {
   const checkFailures = new Set(result.checks.map((check) => orchestratorCheckFailure(check)));
   const findings = result.findings.filter((finding) => !checkFailures.has(finding));
   const commandChecks = result.checks.filter(isCommandCheck);
@@ -30,7 +30,8 @@ export function renderAttemptForParent(result: OrchestratorAttemptResult, diffst
     ...(result.report === null
       ? [`No usable report. End of the final answer:\n${result.workerOutput.slice(-FINAL_ANSWER_TAIL_CHARS)}`]
       : renderReport(result.report)),
-    renderChanges(diffstat),
+    renderChanges(diffstat, cumulative),
+    ...(result.report === null ? ['Blocker: not recorded.', 'Tried: not recorded.', 'Remaining: not recorded.'] : []),
     ...(findings.length > 0 ? [`Host findings:\n${findings.map((finding) => `- ${finding}`).join('\n')}`] : []),
     ...(commandChecks.length > 0 ? [`Worker checks:\n${commandChecks.map(renderCheck).join('\n')}`] : []),
   ].join('\n');
@@ -45,10 +46,10 @@ function renderReport(report: OrchestratorHandoffReport): string[] {
     `Status: ${report.status}`,
     ...(report.deviations.length === 0 ? ['Deviations: none.']
       : list('Deviations', report.deviations.map((deviation) => `${deviation.what} Why: ${deviation.why}`))),
-    ...(report.status !== 'incomplete' || !('blocker' in report) ? [] : [
-      `Blocker: ${report.blocker}`,
-      `Tried: ${report.tried}`,
-      `Remaining: ${report.remaining}`,
+    ...(report.status !== 'incomplete' ? [] : [
+      `Blocker: ${'blocker' in report ? report.blocker : 'not recorded.'}`,
+      `Tried: ${'tried' in report ? report.tried : 'not recorded.'}`,
+      `Remaining: ${'remaining' in report ? report.remaining : 'not recorded.'}`,
     ]),
   ];
 }
@@ -58,12 +59,16 @@ const UNCOMMITTED_CHANGES_NOTE = 'Uncommitted, like every change in this run: th
   + ' and also shows earlier tasks\' changes to that path; the counts above are this attempt\'s own.';
 
 /** Measured line counts per path; the code itself stays in the workspace for the orchestrator to read. */
-function renderChanges(diffstat: readonly DiffstatEntry[]): string {
+function renderChanges(diffstat: readonly DiffstatEntry[], cumulative: boolean): string {
   if (diffstat.length === 0) return 'Changes: none.';
-  return `Changes (measured since the attempt began):\n${diffstat.map((entry) => {
+  const heading = cumulative ? 'Changes (cumulative since the original worker started):' : 'Changes (measured since the attempt began):';
+  const note = cumulative
+    ? 'The counts above include earlier attempts in this handoff chain and exclude changes from other tasks.'
+    : UNCOMMITTED_CHANGES_NOTE;
+  return `${heading}\n${diffstat.map((entry) => {
     const counts = entry.added === null || entry.removed === null ? 'binary' : `+${entry.added} -${entry.removed}`;
     return `- ${entry.path} ${counts}${entry.change === 'modified' ? '' : ` (${entry.change === 'added' ? 'new' : 'deleted'})`}`;
-  }).join('\n')}\n${UNCOMMITTED_CHANGES_NOTE}`;
+  }).join('\n')}\n${note}`;
 }
 
 type CommandCheckResult = OrchestratorCheckResult & { check: OrchestratorCommandCheck };
