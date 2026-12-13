@@ -6,7 +6,7 @@ import {
   MAX_JOB_WAIT_MS,
   MAX_RUN_TIMEOUT_MS,
 } from '../src/repo-search/engine/run-limits.ts';
-import { JsonObjectSchema, type JsonValue } from '../src/lib/json-types.ts';
+import { assertPlannerSchema } from './helpers/planner-schema.ts';
 import { z } from '../src/lib/zod.ts';
 import {
   GitToolArgsSchema,
@@ -88,17 +88,7 @@ test('every repo planner parameter schema is generated from its runtime Zod sche
       throw new Error(`Missing planner definition for ${toolName}.`);
     }
     const argsSchema = REPO_TOOL_ARGUMENT_SCHEMAS[toolName];
-    // `$schema` is a document-root dialect key; provider `function.parameters` is a subschema,
-    // so it is dropped rather than re-sent on every tool, every turn.
-    const { $schema, ...expected } = z.toJSONSchema(argsSchema, { io: 'input' });
-    assert.equal(typeof $schema, 'string');
-    // Compare to Zod independently. The wire schema omits implicit safe integer bounds only.
-    const wire = JSON.stringify(JsonObjectSchema.parse(expected), (key, value: JsonValue) => {
-      if (key === 'maximum' && value === Number.MAX_SAFE_INTEGER) return undefined;
-      if (key === 'minimum' && value === Number.MIN_SAFE_INTEGER) return undefined;
-      return value;
-    });
-    assert.equal(JSON.stringify(definition.function.parameters), wire, toolName);
+    assertPlannerSchema(definition.function.parameters, argsSchema, toolName);
     assert.deepEqual(
       RepoNativeToolCallSchema.parse({ toolName, args: definition.exampleArgs }),
       { toolName, args: definition.exampleArgs },

@@ -13,6 +13,8 @@ test('the preflight rejects checks that do not parse or name no command in the c
   const problems = await findUnrunnableChecks(createManagedTempDir('siftkit-preflight-'), [
     command('node --version'),
     command('node --test 2>&1 | siftkit-missing-tool -E "greets by name"'),
+    command('node --test 2>&1 | tail -20'),
+    command('echo hello | siftkit-missing-tool'),
     command('if [ -f README.md ]; then exit 0; else exit 1; fi'),
     command('exit 0'),
     command('ls | head -1'),
@@ -22,9 +24,10 @@ test('the preflight rejects checks that do not parse or name no command in the c
     { kind: 'evidence', instruction: 'Read it.', paths: ['README.md'] },
   ], new AbortController().signal);
 
-  assert.equal(problems.length, 2, problems.join('\n'));
-  assert.match(problems[0] ?? '', /^Check `node --test 2>&1 \| siftkit-missing-tool -E "greets by name"` cannot run in bash: 'siftkit-missing-tool' is not a command or a program on PATH\.$/u);
-  assert.match(problems[1] ?? '', /^Check `echo "unterminated` cannot run in bash: does not parse as bash: /u);
+  assert.equal(problems.length, 3, problems.join('\n'));
+  assert.match(problems[0] ?? '', /^Check `node --test 2>&1 \| siftkit-missing-tool -E "greets by name"`.*cuts the output/u);
+  assert.match(problems[1] ?? '', /^Check `echo hello \| siftkit-missing-tool` cannot run in bash: 'siftkit-missing-tool' is not a command or a program on PATH\.$/u);
+  assert.match(problems[2] ?? '', /^Check `echo "unterminated` cannot run in bash: does not parse as bash: /u);
 });
 
 test('the preflight maps each problem back to its own check, whatever characters the checks contain', async () => {

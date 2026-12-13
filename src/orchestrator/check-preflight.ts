@@ -35,14 +35,15 @@ const PREFLIGHT_SCRIPT = [
 export async function findUnrunnableChecks(repoRoot: string, checks: readonly OrchestratorVerificationCheck[],
   abortSignal: AbortSignal): Promise<string[]> {
   const distinct = new Set<string>();
+  const refused = new Set<string>();
   for (const check of checks) {
     if (check.kind !== 'command') continue;
     const prepared = prepareValidationCommand(check.command);
-    if (!prepared.ok) return [prepared.reason];
-    distinct.add(prepared.command);
+    if (prepared.ok) distinct.add(prepared.command);
+    else refused.add(`Check \`${check.command}\` cannot run in ${AGENT_SHELL}: ${prepared.reason}`);
   }
   const commands = [...distinct];
-  if (commands.length === 0) return [];
+  if (commands.length === 0) return [...refused];
   const names = [...new Set(commands.flatMap(commandNames))];
   const stdinData = [...commands.map((command) => `S${command}\0`), ...names.map((name) => `N${name}\0`)].join('');
   const result = await runAgentCommand(PREFLIGHT_SCRIPT, { cwd: repoRoot, abortSignal, timeoutMs: PREFLIGHT_TIMEOUT_MS, stdinData,
@@ -58,11 +59,12 @@ export async function findUnrunnableChecks(repoRoot: string, checks: readonly Or
     if (record[1] === 'S') parseErrors.set(recordItem(commands, record[2]), record[3] ?? '');
     else missing.add(recordItem(names, record[5]));
   }
-  return commands.flatMap((command) => {
+  const unavailable = commands.flatMap((command) => {
     const parseError = parseErrors.get(command);
     const problems = parseError === undefined
       ? [...new Set(commandNames(command))].filter((name) => missing.has(name)).map((name) => `'${name}' is not a command or a program on PATH`)
       : [`does not parse as ${AGENT_SHELL}: ${parseError}`];
     return problems.map((problem) => `Check \`${command}\` cannot run in ${AGENT_SHELL}: ${problem}.`);
   });
+  return [...refused, ...unavailable];
 }

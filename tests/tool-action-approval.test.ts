@@ -195,7 +195,7 @@ test('deny blocks execution, feeds the reason to the model, and the run continue
   }
 });
 
-test('a run reaching outside the repository or cutting check output is refused before any approval is asked', async () => {
+test('a run reaching outside the repository or chaining validation filters is refused before any approval is asked', async () => {
   const tempRoot = createManagedTempDir('siftkit-approval-run-policy-');
   try {
     const writer = new AutoRespondingWriter(() => ({ kind: 'approve' }));
@@ -203,7 +203,7 @@ test('a run reaching outside the repository or cutting check output is refused b
     writer.gate = gate;
     const result = await runTaskLoop(makeTask('run checks'), makeLoopOptions(tempRoot, [
       { toolCalls: [{ name: 'run', arguments: { command: 'cd /c/elsewhere/repo; npm test' } }] },
-      { toolCalls: [{ name: 'run', arguments: { command: 'npm test 2>&1 | tail -20' } }] },
+      { toolCalls: [{ name: 'run', arguments: { command: 'npm test 2>&1 | tail -20 | head -2' } }] },
       { content: 'stopped' },
     ], writer, gate));
 

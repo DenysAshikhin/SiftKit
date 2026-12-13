@@ -330,7 +330,7 @@ test('buildChatPromptContext follows the session web-search toggle for repo-agen
 
   session.webSearchEnabled = true;
   const withWeb = buildChatPromptContext(config, session, NO_CHAT_GMAIL);
-  assert.match(withWeb.content, /expert coding assistant operating inside SiftKit/u);
+  assert.match(withWeb.content, /expert coding assistant operating as a repository coding agent/u);
   assert.match(withWeb.content.split('## Tool schema')[1] || '', /"web_search"/u);
 
   session.webSearchEnabled = false;

@@ -23,8 +23,7 @@ import {
 } from '../src/planner-protocol/summary-tools.ts';
 import { asObject } from './helpers/dashboard-http.ts';
 import { buildTabbyUsage } from './helpers/streaming-client.ts';
-import { JsonObjectSchema } from '../src/lib/json-types.ts';
-import { z } from '../src/lib/zod.ts';
+import { assertPlannerSchema } from './helpers/planner-schema.ts';
 import { TEST_THROUGHPUT_AUDIT } from './_test-helpers.ts';
 
 const TOOL_STEP_ARGUMENTS = {
@@ -859,9 +858,7 @@ test('every summary planner parameter schema is generated from its runtime Zod s
   const definitions = buildSummaryPlannerToolDefinitions();
   for (const definition of definitions) {
     if (definition.function.name === 'finish') {
-      const { $schema, ...expected } = z.toJSONSchema(SummaryFinishToolArgsSchema, { io: 'input' });
-      assert.equal(typeof $schema, 'string');
-      assert.deepEqual(definition.function.parameters, JsonObjectSchema.parse(expected), 'finish');
+      assertPlannerSchema(definition.function.parameters, SummaryFinishToolArgsSchema, 'finish');
       assert.deepEqual(
         SummaryFinishToolArgsSchema.parse(definition.exampleArgs),
         definition.exampleArgs,
@@ -870,10 +867,7 @@ test('every summary planner parameter schema is generated from its runtime Zod s
     }
     const toolName = SummaryPlannerToolNameSchema.parse(definition.function.name);
     const argsSchema = SUMMARY_TOOL_ARGUMENT_SCHEMAS[toolName];
-    // `$schema` is a document-root dialect key; provider `function.parameters` is a subschema.
-    const { $schema, ...expected } = z.toJSONSchema(argsSchema, { io: 'input' });
-    assert.equal(typeof $schema, 'string');
-    assert.deepEqual(definition.function.parameters, JsonObjectSchema.parse(expected), toolName);
+    assertPlannerSchema(definition.function.parameters, argsSchema, toolName);
     assert.deepEqual(
       SummaryNativeToolCallSchema.parse({
         toolName,

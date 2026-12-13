@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { closeAllRuntimeDatabases, getRuntimeDatabase, getSchemaVersion } from '../src/state/runtime-db.ts';
+import { closeAllRuntimeDatabases, CURRENT_SCHEMA_VERSION, getRuntimeDatabase, getSchemaVersion } from '../src/state/runtime-db.ts';
 import { readConfig, writeConfig } from '../src/status-server/config-store.ts';
 import { getDefaultServerConfig } from './helpers/mock-config.ts';
 import { withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
@@ -74,7 +74,7 @@ test('schema 107 moves the global KV cap to eligible presets and removes the eng
   db.exec('UPDATE runtime_schema SET version = 106');
   closeAllRuntimeDatabases();
   const saved = readConfig(dbPath).Server;
-  assert.equal(getSchemaVersion(getRuntimeDatabase(dbPath)), 107);
+  assert.equal(getSchemaVersion(getRuntimeDatabase(dbPath)), CURRENT_SCHEMA_VERSION);
   assert.deepEqual(saved.ModelPresets.Presets.map(preset => preset.KvOffloadLayers), [10, 0, 4]);
   assert.equal(saved.Engines.Exl3.Environment.EXL3_SPARSE_KV_SYSMEM_LAYERS, undefined);
   assert.equal(saved.Engines.Exl3.Environment.OTHER, '1');
