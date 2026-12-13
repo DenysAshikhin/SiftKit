@@ -11,7 +11,9 @@ import {
   TranscriptCompactor,
 } from '../src/repo-search/engine/transcript-compactor.ts';
 import type { ChatDeliveredMessage, ChatMessageQueueDelivery } from '../src/repo-search/engine/queue-delivery.ts';
-import { TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
+import { COMPACTION_WINDOW_MARGIN_TOKENS, TurnBudget } from '../src/repo-search/engine/turn-budget.ts';
+import { countPlannerPromptTokens } from '../src/repo-search/prompt-budget.ts';
+import { buildCompactionSummaryInstruction } from '../src/repo-search/prompts.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import { SilentProgressWriter } from '../src/lib/progress-writer.ts';
 import type { JsonSerializable } from '../src/lib/json-types.ts';
@@ -110,8 +112,7 @@ function withKind(prepared: PreparedTurnBudget, kind: PreparedTurnBudget['kind']
   return prepared;
 }
 
-// Sized to overflow a 32,000-token window: the 17,636-token preflight exceeds the 17,000 prompt
-// limit, while the summary request still fits inside the window.
+// The transcript exceeds the prompt budget but leaves room for the summary request.
 function makeCompactableTranscript(): TranscriptManager {
   return new TranscriptManager({
     systemPromptContent: 'SYSTEM',
@@ -149,6 +150,11 @@ test('prepareTurn returns a token count and output budget for a small prompt', a
 
 test('prepareTurn compacts an overflowing transcript to system, summary, and an instruction to continue', async () => {
   const transcript = makeCompactableTranscript();
+  const summaryPrompt = await countPlannerPromptTokens({
+    messages: [...transcript.getMessages(), { role: 'user', content: buildCompactionSummaryInstruction() }],
+    tools: toProtocolTools(resolveRepoSearchPlannerToolDefinitions()), thinking: NO_THINKING,
+    promptTokenCounter: new PromptTokenCounter(),
+  });
   const events: Array<Record<string, JsonSerializable>> = [];
   const preparer = makePreparer(
     new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }),
@@ -184,7 +190,7 @@ test('prepareTurn compacts an overflowing transcript to system, summary, and an 
   assert.equal(Number(applied.summaryTokenCount) > 0, true);
   assert.equal(applied.summaryOutputTokenBudget, 5_000);
   // The window leaves the full 5,000-token output share and the rest for thinking, below the 15,000 reserve.
-  assert.equal(Number(applied.summaryReasoningTokenBudget), 7_998);
+  assert.equal(applied.summaryReasoningTokenBudget, 32_000 - summaryPrompt.promptTokenCeiling - COMPACTION_WINDOW_MARGIN_TOKENS - 5_000);
   assert.equal(
     applied.summaryGenerationTokenBudget,
     Number(applied.summaryReasoningTokenBudget) + Number(applied.summaryOutputTokenBudget),
