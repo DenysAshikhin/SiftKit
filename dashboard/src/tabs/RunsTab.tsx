@@ -2,7 +2,7 @@ import React from 'react';
 import { MarkdownContent } from '../components/MarkdownContent.tsx';
 
 import { RUN_LOG_TYPE_PRESETS, normalizeRunLogTypeFilter } from '../run-log-admin.ts';
-import { StatusDot } from '../components/StatusDot.tsx';
+import { statusTone } from '../components/StatusDot.tsx';
 import { FilterChips, type FilterChipItem } from '../components/FilterChips.tsx';
 import {
   extractRunFinalOutput,
@@ -16,11 +16,26 @@ import {
 } from '../lib/format.ts';
 import type { RepoSearchChatStep } from '../lib/chat-steps.ts';
 import { ENGINE_EVENT_KIND_LABELS, type EngineEventGroup } from '../lib/engine-events.ts';
-import { PromptCacheBreakSchema } from '@siftkit/contracts';
+import { attemptOutcomeLabel, PromptCacheBreakSchema } from '@siftkit/contracts';
 import { summarizePromptCacheBreak } from '../../../src/repo-search/engine/prompt-cache-watch.ts';
 import type { RunDetailResponse, RunGroupFilter, RunRecord } from '../types.ts';
 
 type RunGroupKey = Exclude<RunGroupFilter, ''>;
+
+function runOutcomeLabel(run: RunRecord): string {
+  if (run.attemptOutcome !== null && run.attemptOutcome !== undefined) {
+    return attemptOutcomeLabel(run.attemptOutcome);
+  }
+  return run.status === 'completed' ? 'Completed' : run.status;
+}
+
+function runTone(run: RunRecord) {
+  const outcome = run.attemptOutcome;
+  if (!outcome) return statusTone(run.status);
+  if (outcome === 'successful') return 'ok';
+  return outcome === 'unknown' || outcome.startsWith('pending_') ? 'run' : 'bad';
+}
+
 const RUN_GROUP_KEYS = ['summary', 'repo_search', 'planner', 'chat', 'other'] as const satisfies readonly RunGroupKey[];
 const STATUS_CHIPS = [
   { value: 'completed', label: 'Done' },
@@ -154,7 +169,7 @@ export function RunsTab({
                   >
                     <span className="t">{run.title}</span>
                     <span className="m">
-                      <StatusDot status={run.status} /> · {formatDurationHms(run.durationMs)} · {formatShortTime(run.startedAtUtc)}
+                      <span className={`dot ${runTone(run)}`} title={run.status} />{runOutcomeLabel(run)} · {formatDurationHms(run.durationMs)} · {formatShortTime(run.startedAtUtc)}
                       {run.promptCacheBreakCount > 0 ? <span className="cache-break-badge"> · ⚠ cache ×{run.promptCacheBreakCount}</span> : null}
                     </span>
                   </div>
@@ -194,7 +209,8 @@ export function RunsTab({
             <div className="meta-line">
               <span>{selectedRunDetail.run.id}</span>
               <span>{selectedRunDetail.run.kind}</span>
-              <span>{selectedRunDetail.run.status}</span>
+              <span>{runOutcomeLabel(selectedRunDetail.run)}</span>
+              {selectedRunDetail.run.attemptOutcome ? <span>Execution {selectedRunDetail.run.status}</span> : null}
               <span>started {formatShortTime(selectedRunDetail.run.startedAtUtc)}</span>
               <span>{formatDurationHms(selectedRunDetail.run.durationMs)}</span>
             </div>

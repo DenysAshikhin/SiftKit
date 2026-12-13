@@ -166,6 +166,7 @@ export class RepoAgentSession implements ApprovalGateObserver, ApprovalParkLease
   private admittedModelPresetId: string | null = null;
   // In-memory only on purpose: large thinking text must never land in the persisted run state.
   private executionResult: RepoSearchExecutionResult | null = null;
+  private executionError = false;
   private state: RepoAgentRunState;
   private unpersistedTerminalState = false;
   private settledPromise: Promise<void> | null = null;
@@ -248,6 +249,10 @@ export class RepoAgentSession implements ApprovalGateObserver, ApprovalParkLease
 
   getExecutionResult(): RepoSearchExecutionResult | null {
     return this.executionResult;
+  }
+
+  getExecutionEndReason() {
+    return this.executionError ? 'execution_error' as const : this.executionResult?.scorecard.tasks[0]?.reason;
   }
 
   hasUnpersistedTerminalState(): boolean {
@@ -497,6 +502,7 @@ export class RepoAgentSession implements ApprovalGateObserver, ApprovalParkLease
     if (isTerminalStatus(this.state.status)) {
       return;
     }
+    this.executionError = true;
     const pid = this.state.pid;
     const failedState = {
       runId: this.runId,

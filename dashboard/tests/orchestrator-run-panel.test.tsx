@@ -107,7 +107,30 @@ test('a passing review says every criterion was met, and a settled attempt state
     criteria: [{ index: 0, met: true, evidence: [{ path: 'src/a.ts', line: 1, snippet: 'greet' }] }], findings: [] };
   renderPanel(runState({ tasks: [orchestratorTaskState(TASK.id, 'completed', { review })], attempts: [attempt('implementation', 1, false)] }));
   screen.getByText('Review passed: 1 of 1 criteria met');
-  screen.getByText('Attempt 1: checks failed after 3 submissions');
+  screen.getByText('Implementation · Attempt 1 · Verification failed');
+  screen.getByText('Submission: checks failed · 3 submissions');
+});
+
+test('a task keeps earlier attempts beside the latest and separates derived outcome from submission facts', () => {
+  const failedReview: OrchestratorReviewRecord = { attempt: 1, purpose: 'implementation', verdict: 'fail',
+    criteria: [{ index: 0, met: false, evidence: [] }], findings: [] };
+  const passedReview: OrchestratorReviewRecord = { attempt: 1, purpose: 'fix', verdict: 'pass',
+    criteria: [{ index: 0, met: true, evidence: [] }], findings: [] };
+  const first = { ...attempt('implementation', 1, false), review: failedReview };
+  const latestBase = attempt('fix', 1, true);
+  if (latestBase.result === null) throw new Error('Expected a settled fix attempt.');
+  const latest = { ...latestBase, result: { ...latestBase.result, report: { status: 'completed' as const, deviations: [] } }, review: passedReview };
+  renderPanel(runState({ tasks: [orchestratorTaskState(TASK.id, 'completed', { review: passedReview })], attempts: [first, latest] }));
+
+  screen.getByText('1 task attempted · 0 passed first try · 1 eventually passed · 0 execution failures');
+  const history = screen.getByRole('list', { name: 'Attempt history' });
+  assert.doesNotMatch(history.textContent ?? '', /Attempt 1 passed/u);
+  assert.match(history.textContent ?? '', /Attempt 1[^A-Za-z]+Verification failed/u);
+  assert.match(history.textContent ?? '', /Attempt 1[^A-Za-z]+Successful/u);
+  assert.match(history.textContent ?? '', /Submission: checks failed/u);
+  assert.match(history.textContent ?? '', /Submission: passed/u);
+  assert.match(history.textContent ?? '', /Review failed: 0 of 1 criteria met/u);
+  assert.match(history.textContent ?? '', /Review passed: 1 of 1 criteria met/u);
 });
 
 const PARENT: OrchestratorParentActivity = {

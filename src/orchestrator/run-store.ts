@@ -19,7 +19,9 @@ import {
   type OrchestratorChildWork,
   type OrchestratorEvent,
   type OrchestratorPlan,
+  type OrchestratorReviewRecord,
   type OrchestratorRunState,
+  type OrchestratorTaskStatus,
   type OrchestratorStartRequest,
 } from '@siftkit/contracts';
 
@@ -28,6 +30,7 @@ import { digestStableJson } from '../lib/json-digest.ts';
 import { parseJsonValueText } from '../lib/json.ts';
 import { z } from '../lib/zod.ts';
 import type { RuntimeDatabase } from '../state/database-handle.ts';
+import { STORED_ATTEMPT_COLUMNS, StoredAttemptRowSchema, parseStoredOrchestratorAttempt } from './stored-attempt.ts';
 import { dispatchBudgetSpent } from './budget.ts';
 import type { PlanState } from './plan-state.ts';
 
@@ -36,7 +39,7 @@ const StoredRunStateSchema = OrchestratorRunStateSchema.omit({ attempts: true })
 type StoredRunState = z.infer<typeof StoredRunStateSchema>;
 
 const RunRowSchema = z.object({ run_id: z.string(), request_digest: z.string(), state_json: z.string() });
-const AttemptRowsSchema = z.array(z.object({ attempt_json: z.string() }));
+const AttemptRowsSchema = z.array(StoredAttemptRowSchema);
 const EventRowsSchema = z.array(z.object({ event_json: z.string() }));
 const MaxSequenceRowSchema = z.object({ sequence: z.number().int().nullable() });
 const RunIdRowsSchema = z.array(z.object({ run_id: z.string() }));
@@ -190,6 +193,24 @@ export class OrchestratorRunStore {
     });
   }
 
+  recordReview(runId: string, revision: number, childRunId: string, review: OrchestratorReviewRecord,
+    status: OrchestratorTaskStatus): OrchestratorRunState {
+    return this.mutate(runId, revision, (state) => {
+      const attempt = this.requireAttempt(state, childRunId);
+      const { taskId, purpose } = attempt;
+      const latest = state.attempts.filter((item) => item.taskId === taskId).at(-1);
+      if (!state.tasks.some((item) => item.taskId === taskId) || attempt !== latest || attempt.status !== 'settled'
+        || purpose !== review.purpose || attempt.attempt !== review.attempt) {
+        throw new Error(`Review does not match the latest settled attempt for '${taskId}'.`);
+      }
+      const tasks = state.tasks.map((task) => task.taskId === taskId ? { ...task, status, review } : task);
+      this.writeAttempt(runId, { ...attempt, review });
+      return { stored: { ...state, tasks }, event: {
+        message: `Task ${taskId}: review ${review.verdict}.`, taskId, purpose, attempt: attempt.attempt, childRunId,
+      } };
+    });
+  }
+
   markInterrupted(runId: string, revision: number, reason: string): OrchestratorRunState {
     return this.update(runId, revision, {
       phase: 'interrupted', approval: null,
@@ -240,9 +261,9 @@ export class OrchestratorRunStore {
 
   private readAttempts(runId: string): OrchestratorAttempt[] {
     const rows = AttemptRowsSchema.parse(this.database.prepare(
-      'SELECT attempt_json FROM orchestrator_attempts WHERE run_id = ? ORDER BY rowid',
+      `SELECT ${STORED_ATTEMPT_COLUMNS} FROM orchestrator_attempts a WHERE a.run_id = ? ORDER BY a.rowid`,
     ).all(runId));
-    return rows.map((row) => OrchestratorAttemptSchema.parse(parseJsonValueText(row.attempt_json)));
+    return rows.map(parseStoredOrchestratorAttempt);
   }
 
   private requireAttempt(state: OrchestratorRunState, childRunId: string): OrchestratorAttempt {

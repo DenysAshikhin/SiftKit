@@ -18,6 +18,7 @@ export * from './system.ts';
 export * from './config.ts';
 export * from './model-profile.ts';
 export * from './orchestrator.ts';
+export * from './orchestrator-outcomes.ts';
 export * from './image.ts';
 export * from './assistant.ts';
 export * from './assistant-desktop.ts';

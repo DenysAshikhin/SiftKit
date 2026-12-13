@@ -2,6 +2,7 @@ import React from 'react';
 
 import {
   isOrchestratorTerminalPhase,
+  summarizeOrchestratorOutcomes,
   type OrchestratorActivity,
   type OrchestratorPendingApproval,
   type OrchestratorPhase,
@@ -49,6 +50,7 @@ export function OrchestratorRunPanel({ state, activity, workPhase, lastMessage, 
   const live = !isOrchestratorTerminalPhase(state.phase);
   const now = useNow(CLOCK_TICK_MS, live);
   const completed = state.tasks.filter((task) => task.status === 'completed').length;
+  const outcomes = summarizeOrchestratorOutcomes(state);
   const approach = approachLabel(state);
   const ended = endedApproaches(state);
   const parent = activity?.parent ?? null;
@@ -98,6 +100,13 @@ export function OrchestratorRunPanel({ state, activity, workPhase, lastMessage, 
             <span className="orch-title">Tasks</span>
             <span className="hint">{taskCounts(state.tasks)}</span>
           </header>
+          {outcomes.attemptedTasks > 0 ? (
+            <div className="hint orch-outcomes">
+              {`${outcomes.attemptedTasks} task${outcomes.attemptedTasks === 1 ? '' : 's'} attempted · `}
+              {`${outcomes.firstAttemptSuccesses} passed first try · ${outcomes.eventualSuccesses} eventually passed · `}
+              {`${outcomes.infrastructureFailures} execution failure${outcomes.infrastructureFailures === 1 ? '' : 's'}`}
+            </div>
+          ) : null}
           <ol className="orch-tasks">
             {state.tasks.map((task) => <OrchestratorTaskRow key={task.taskId} task={task} state={state} activity={activity} now={now} />)}
           </ol>

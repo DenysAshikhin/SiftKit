@@ -29,25 +29,6 @@ Compare incremental token IDs with full encoding and counts with actual generati
 
 Only after parity, use one resident counter for budgeting and reporting. Remove estimates and drift allowances. If rendering cannot be reproduced, request an authoritative backend count or report that exact preflight is unavailable. Use a maintained tokenizer binding before shipping.
 
-## 8B. Derive run and task outcomes from recorded evidence
-
-Persist how execution ended, the worker's structured report, mandatory check results and the review verdict for the applicable attempt. Use one deterministic function in `packages/contracts` for the dashboard, CLI, run reports and historical analytics. Never infer success from answer prose.
-
-For finished worker attempts, apply the following rules in order. Keep all underlying facts visible even when a higher-priority status applies.
-
-1. Explicit user cancellation → Cancelled.
-2. Provider crash or unexpected execution error → Execution failed.
-3. Approval deadline expired → Approval timeout.
-4. Turn or context limit reached, or worker reported incomplete → Incomplete.
-5. Mandatory checks failed → Verification failed.
-6. Orchestrator rejected the implementation → Review failed.
-7. Required verification or review is outstanding → Pending verification or Pending review.
-8. Normal completion with all required checks and acceptance review passed → Successful.
-
-Use the specific termination cause to distinguish a crash from a generic failed worker status. Standalone agents that finish normally without independent verification display Completed. Preserve missing historical evidence as unknown.
-
-Keep each attempt's result separate from eventual task success. Match a review to the correct task, purpose and attempt. The implementation `7df02b40` was incomplete with failed checks. The fix `8051984b` passed verification and review, so the overall task succeeded. Track first-attempt success, eventual success and infrastructure failures separately.
-
 ## 9. Forward actionable diagnostics for all EXL3 and TabbyAPI failures
 
 Scope is diagnostics only. Leave EXL3 crash fixes, speculative decoding settings and retry behavior unchanged.

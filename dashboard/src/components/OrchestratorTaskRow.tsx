@@ -1,8 +1,11 @@
 import React from 'react';
 
 import {
+  attemptOutcomeLabel,
+  deriveAttemptOutcome,
   isOrchestratorOpenTaskStatus,
   orchestratorCheckFailure,
+  reviewForAttempt,
   type OrchestratorActivity,
   type OrchestratorAttempt,
   type OrchestratorChildActivity,
@@ -79,19 +82,27 @@ function AgentCard({ child, claim, attempt, workerPresetId, writePaths, now }: {
   );
 }
 
-function AttemptResult({ attempt }: { attempt: OrchestratorAttempt }) {
+function AttemptResult({ attempt, task, phase }: { attempt: OrchestratorAttempt; task: OrchestratorTaskState; phase: OrchestratorRunState['phase'] }) {
   const { result } = attempt;
-  if (result === null) return null;
+  const outcome = deriveAttemptOutcome(attempt, task, phase);
+  const review = reviewForAttempt(attempt, task);
   return (
-    <div className="orch-checks">
-      {result.checks.map((check, index) => {
-        if (check.check.kind !== 'command') return null;
-        const failure = orchestratorCheckFailure(check);
-        return <div key={index} className={failure === null ? 'ok' : 'bad'}>{failure ?? `✓ ${check.check.command}`}</div>;
-      })}
-      {result.passed
-        ? <div className="ok">Attempt {attempt.attempt} passed · {result.changedPaths.length} files changed</div>
-        : <div className="bad">{`Attempt ${attempt.attempt}: ${result.outcome.replace(/_/gu, ' ')} after ${result.submissions} submissions`}</div>}
+    <div className="orch-attempt">
+      <div className={outcome === 'successful' ? 'ok' : outcome === 'unknown' || outcome.startsWith('pending_') ? 'hint' : 'bad'}>
+        {`${attempt.purpose === 'fix' ? 'Fix' : 'Implementation'} · Attempt ${attempt.attempt} · ${attemptOutcomeLabel(outcome)}`}
+      </div>
+      {result === null ? null : (
+        <div className="orch-checks">
+          <span>Submission: {result.outcome.replace(/_/gu, ' ')} · {result.submissions} {result.submissions === 1 ? 'submission' : 'submissions'}</span>
+          <span>Worker {result.workerStatus} · {result.endReason ?? 'no end reason'} · {result.changedPaths.length} files changed</span>
+          {result.checks.map((check, index) => {
+            if (check.check.kind !== 'command') return null;
+            const failure = orchestratorCheckFailure(check);
+            return <div key={index} className={failure === null ? 'ok' : 'bad'}>{failure ?? `✓ ${check.check.command}`}</div>;
+          })}
+        </div>
+      )}
+      {review === null ? null : <ReviewSummary review={review} />}
     </div>
   );
 }
@@ -105,7 +116,9 @@ export function OrchestratorTaskRow({ task, state, activity, now }: {
   const planned = state.plan?.tasks.find((candidate) => candidate.id === task.taskId);
   const child = activity?.children.find((candidate) => candidate.taskId === task.taskId) ?? null;
   const claim = activity?.schedule?.claims.find((candidate) => candidate.taskId === task.taskId);
-  const latest = state.attempts.filter((attempt) => attempt.taskId === task.taskId).at(-1);
+  const historyAttempts = state.attempts.filter((attempt) => attempt.taskId === task.taskId
+    && (attempt.result !== null || attempt.status === 'abandoned'));
+  const taskReviewIsAttached = historyAttempts.some((attempt) => reviewForAttempt(attempt, task) !== null);
   const open = isOrchestratorOpenTaskStatus(task.status);
   // Opens when the task starts; after that the user's toggle wins, so settling never collapses the row.
   const [expanded, setExpanded] = React.useState(open);
@@ -129,8 +142,16 @@ export function OrchestratorTaskRow({ task, state, activity, now }: {
           <AgentCard child={child} claim={claim} now={now} workerPresetId={planned?.workerPresetId} writePaths={planned?.writePaths ?? []}
             attempt={state.attempts.find((attempt) => attempt.childRunId === child.childRunId)} />
         ) : null}
-        {child === null && latest !== undefined ? <AttemptResult attempt={latest} /> : null}
-        {task.review ? <ReviewSummary review={task.review} /> : null}
+        {historyAttempts.length === 0 ? null : (
+          <ol className="orch-attempt-history" aria-label="Attempt history">
+            {historyAttempts.map((attempt) => (
+              <li key={`${attempt.purpose}-${attempt.attempt}-${attempt.childRunId}`}>
+                <AttemptResult attempt={attempt} task={task} phase={state.phase} />
+              </li>
+            ))}
+          </ol>
+        )}
+        {task.review && !taskReviewIsAttached ? <ReviewSummary review={task.review} /> : null}
       </details>
     </li>
   );

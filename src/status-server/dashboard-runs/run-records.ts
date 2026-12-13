@@ -5,7 +5,13 @@ import { parseJsonValueText } from '../../lib/json.ts';
 import type { JsonObject, OptionalJsonValue } from '../../lib/json-types.ts';
 import { toNullableNonNegativeInteger } from '../../lib/telemetry-metrics.ts';
 import type { JsonlEvent } from '../../state/jsonl-transcript.ts';
-import { InferenceThroughputSchema, RunOperationTypeSchema, type InferenceThroughput, type RunOperationType } from '@siftkit/contracts';
+import {
+  AttemptOutcomeSchema,
+  InferenceThroughputSchema,
+  RunOperationTypeSchema,
+  type InferenceThroughput,
+  type RunOperationType,
+} from '@siftkit/contracts';
 import { getErrorMessage } from '../../lib/errors.ts';
 import type { RunLogDbRow, RunRecord } from './types.ts';
 
@@ -32,6 +38,7 @@ export function normalizeRunRecord(record: JsonObject): RunRecord {
     id: String(record.id),
     kind: String(record.kind),
     status: String(record.status),
+    attemptOutcome: AttemptOutcomeSchema.safeParse(record.attemptOutcome).data ?? null,
     operationType: optionalOperationTypeField(record.operationType),
     operationPresetId: optionalStringField(record.operationPresetId),
     modelPresetId: optionalStringField(record.modelPresetId),
@@ -149,6 +156,7 @@ export function normalizeRunRecordFromDbRow(row: RunLogDbRow, promptCacheBreakCo
     id: String(row.run_id || ''),
     kind: String(row.run_kind || 'unknown'),
     status: normalizeStatusForRunRecord(String(row.terminal_state || 'unknown')),
+    attemptOutcome: null,
     operationType: row.operation_type ?? null,
     operationPresetId: row.operation_preset_id ?? null,
     modelPresetId: row.model_preset_id ?? null,

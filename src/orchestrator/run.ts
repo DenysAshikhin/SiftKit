@@ -400,13 +400,9 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     this.ctx.orchestratorRuns.publish(state);
   }
 
-  private setTask(taskId: string, change: Partial<Omit<OrchestratorRunState['tasks'][number], 'taskId'>>, message: string): void {
-    const tasks = this.state.tasks.map((task) => (task.taskId === taskId ? { ...task, ...change } : task));
-    this.commit({ tasks }, message, { taskId });
-  }
-
   private setTaskStatus(taskId: string, status: OrchestratorTaskStatus): void {
-    this.setTask(taskId, { status }, `Task ${taskId}: ${status}.`);
+    const tasks = this.state.tasks.map((task) => task.taskId === taskId ? { ...task, status } : task);
+    this.commit({ tasks }, `Task ${taskId}: ${status}.`, { taskId });
   }
 
   /** The parent and its one child each hold the repository exclusively, never at the same time. */
@@ -689,7 +685,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
       if (attempt !== null) {
         this.publish(this.ctx.orchestratorRunStore.recordAttemptResult(this.runId, this.state.revision, {
           taskId: task.id, purpose: attempt.purpose, attempt: attempt.attempt, childRunId: attempt.childRunId,
-          workerStatus: 'aborted', workerOutput: '', report: null, outcome: 'not_submitted', submissions: 0,
+          workerStatus: 'failed', endReason: 'execution_error', workerOutput: '', report: null, outcome: 'not_submitted', submissions: 0,
           passed: false, checks: [], findings: [`The child never started: ${toError(error).message}`],
           changedPaths: [], changeDigest: null,
         }));
@@ -736,7 +732,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const record = await child.submission.settle();
     const { changes, outcome, report, submissions, checks } = record;
     const outsideScope = findTestPathsOutsideScope(child.task, changes.paths);
-    const endReason = child.session.getExecutionResult()?.scorecard.tasks[0]?.reason;
+    const endReason = child.session.getExecutionEndReason();
     const result: OrchestratorAttemptResult = {
       taskId: child.task.id, purpose: child.attempt.purpose, attempt: child.attempt.attempt, childRunId: child.attempt.childRunId,
       workerStatus, workerOutput, report, outcome, submissions, checks,
@@ -935,7 +931,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const status: OrchestratorTaskStatus = args.verdict === 'pass' ? 'completed' : exhausted ? 'failed' : 'reviewing';
     const review = { attempt: attempt.attempt, purpose: attempt.purpose, verdict: args.verdict, criteria: args.criteria, findings: args.findings,
       ...(args.deviationImpact === undefined ? {} : { deviationImpact: args.deviationImpact }) };
-    this.setTask(args.taskId, { status, review }, `Task ${args.taskId}: review ${args.verdict}.`);
+    this.publish(this.ctx.orchestratorRunStore.recordReview(this.runId, this.state.revision, attempt.childRunId, review, status));
     this.awaitingReview.delete(args.taskId);
     if (status === 'completed') this.cleanupTaskTemporaries(task);
     const hint = status === 'failed' ? ' It is out of attempts: retire it with plan and add a replacement task that does it differently.' : '';

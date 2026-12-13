@@ -95,6 +95,22 @@ test('attempt results settle exactly once and must name a reserved child', (t) =
   assert.throws(() => store.recordAttemptResult(state.runId, state.revision, result), /already settled/u);
   assert.throws(() => store.recordAttemptResult(state.runId, state.revision, { ...result, childRunId: randomUUID() }),
     /Unknown orchestrator child/u);
+
+  const review = { attempt: 1, purpose: attempt.purpose, verdict: 'fail' as const, criteria: [], findings: [] };
+  assert.throws(() => store.recordReview(state.runId, state.revision, attempt.childRunId, { ...review, purpose: 'fix' }, 'reviewing'),
+    /does not match/u);
+  assert.equal(store.read(state.runId).revision, state.revision);
+  state = store.recordReview(state.runId, state.revision, attempt.childRunId, review, 'reviewing');
+  assert.deepEqual(state.attempts[0]?.review, review);
+  assert.deepEqual(state.tasks.find((task) => task.taskId === 'inspect')?.review, review);
+  const fix = store.reserveAttempt(state.runId, state.revision, 'inspect', work('fix'), 'Repair the defect.');
+  state = store.read(state.runId);
+  assert.throws(() => store.recordReview(state.runId, state.revision, attempt.childRunId, review, 'reviewing'), /does not match/u);
+  state = store.recordAttemptResult(state.runId, state.revision, { ...result, purpose: fix.purpose, childRunId: fix.childRunId });
+  const accepted = { ...review, purpose: fix.purpose, verdict: 'pass' as const };
+  state = store.recordReview(state.runId, state.revision, fix.childRunId, accepted, 'completed');
+  assert.deepEqual(store.read(state.runId).attempts.map((entry) => entry.review), [review, accepted]);
+  assert.equal(store.readEvents(state.runId, 0).at(-1)?.childRunId, fix.childRunId);
 });
 
 test('committed events replay in increasing sequence from any cursor', (t) => {

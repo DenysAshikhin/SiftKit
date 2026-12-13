@@ -1,19 +1,20 @@
 import { randomUUID } from 'node:crypto';
 
-import type { OrchestratorHandoffReport, OrchestratorRunState } from '@siftkit/contracts';
+import {
+  attemptOutcomeLabel,
+  deriveAttemptOutcome,
+  summarizeOrchestratorOutcomes,
+  reviewForAttempt,
+  type OrchestratorRunState,
+} from '@siftkit/contracts';
 
 import { budgetUsage, runClockMs } from '../orchestrator/budget.ts';
 import type { OrchestratorInvocation } from './orchestrator-args.ts';
 import { StatusServerApiClient } from './status-server-api-client.ts';
 
-/** The handoff report of the task's latest passing attempt. */
-function taskReport(state: OrchestratorRunState, taskId: string): OrchestratorHandoffReport | null {
-  const passing = state.attempts.filter((attempt) => attempt.taskId === taskId && attempt.result?.passed === true);
-  return passing[passing.length - 1]?.result?.report ?? null;
-}
-
 /** The typed summary printed on stdout; the exit code follows the parent phase, never a child's exit. */
 export function renderOrchestratorResult(state: OrchestratorRunState, nowMs: number): string {
+  const latest = new Map(state.attempts.map((attempt) => [attempt.taskId, attempt]));
   return JSON.stringify({
     runId: state.runId, status: state.phase, planPath: state.planPath, summary: state.summary, failure: state.failure,
     budget: budgetUsage(state, runClockMs(state, nowMs)),
@@ -27,12 +28,30 @@ export function renderOrchestratorResult(state: OrchestratorRunState, nowMs: num
     },
     approaches: state.approaches.map((approach) => ({ number: approach.number, title: approach.title,
       outcome: approach.outcome?.kind ?? 'active', lesson: approach.outcome?.lesson ?? null })),
-    tasks: state.tasks.map((task) => ({ taskId: task.taskId, approach: task.approach, status: task.status,
-      review: task.review?.verdict ?? null, report: taskReport(state, task.taskId) })),
+    outcomeSummary: summarizeOrchestratorOutcomes(state),
+    tasks: state.tasks.map((task) => {
+      const attempt = latest.get(task.taskId);
+      const outcome = attempt ? deriveAttemptOutcome(attempt, task, state.phase) : null;
+      return { taskId: task.taskId, approach: task.approach, status: task.status,
+        review: attempt ? reviewForAttempt(attempt, task)?.verdict ?? null : task.review?.verdict ?? null,
+        report: attempt?.result?.report ?? null, outcome, outcomeLabel: outcome && attemptOutcomeLabel(outcome) };
+    }),
     retiredTasks: state.retiredTasks.map((task) => ({ taskId: task.taskId, approach: task.approach, status: task.status,
       reason: task.reason })),
-    attempts: state.attempts.map((attempt) => ({ taskId: attempt.taskId, purpose: attempt.purpose, attempt: attempt.attempt,
-      childRunId: attempt.childRunId, outcome: attempt.result?.outcome ?? null })),
+    attempts: state.attempts.map((attempt) => {
+      const task = state.tasks.find((candidate) => candidate.taskId === attempt.taskId);
+      const outcome = deriveAttemptOutcome(attempt, task, state.phase);
+      const result = attempt.result;
+      return { taskId: attempt.taskId, purpose: attempt.purpose, attempt: attempt.attempt,
+        childRunId: attempt.childRunId, outcome, outcomeLabel: attemptOutcomeLabel(outcome),
+        submissionOutcome: result?.outcome ?? null, passed: result?.passed ?? null,
+        submissions: result?.submissions ?? null, workerStatus: result?.workerStatus ?? null,
+        endReason: result?.endReason ?? null, reportStatus: result?.report?.status ?? null,
+        checks: result?.checks.map(({ check, executed, exitCode, timedOut, evidenceProblem }) => ({
+          check, executed, exitCode, timedOut, evidenceProblem: evidenceProblem ?? null,
+        })) ?? [],
+        changedPaths: result?.changedPaths ?? [], findings: result?.findings ?? [], review: reviewForAttempt(attempt, task) };
+    }),
   }, null, 2);
 }
 

@@ -221,7 +221,7 @@ export type OrchestratorSubmissionOutcome = z.infer<typeof OrchestratorSubmissio
 export const OrchestratorAttemptResultSchema = z.object({
   taskId: z.string().min(1), purpose: OrchestratorChildPurposeSchema, attempt: OrchestratorAttemptNumberSchema,
   childRunId: z.string().uuid(), workerStatus: OrchestratorWorkerStatusSchema, workerOutput: z.string(),
-  handoffFromChildRunId: z.string().uuid().optional(), endReason: TaskEndReasonSchema.optional(),
+  handoffFromChildRunId: z.string().uuid().optional(), endReason: TaskEndReasonSchema.or(z.literal('execution_error')).optional(),
   report: OrchestratorHandoffReportSchema.nullable(), outcome: OrchestratorSubmissionOutcomeSchema,
   submissions: z.number().int().nonnegative().max(ORCHESTRATOR_MAX_RESUBMITS + 1),
   passed: z.boolean(), checks: z.array(OrchestratorCheckResultSchema),
@@ -230,12 +230,31 @@ export const OrchestratorAttemptResultSchema = z.object({
 }).strict();
 export type OrchestratorAttemptResult = z.infer<typeof OrchestratorAttemptResultSchema>;
 
+export const OrchestratorReviewFindingSchema = z.object({
+  path: z.string().min(1), line: z.number().int().positive(), issue: z.string().trim().min(1),
+}).strict();
+export type OrchestratorReviewFinding = z.infer<typeof OrchestratorReviewFindingSchema>;
+
+const OrchestratorDeviationImpactSchema = z.enum(['none', 'plan_updated']);
+
+/** The orchestrator's judgement of every acceptance criterion of one settled attempt. */
+export const OrchestratorReviewRecordSchema = z.object({
+  attempt: OrchestratorAttemptNumberSchema, purpose: OrchestratorChildPurposeSchema, verdict: z.enum(['pass', 'fail']),
+  deviationImpact: OrchestratorDeviationImpactSchema.optional(),
+  criteria: z.array(z.object({
+    index: ReportIndexSchema, met: z.boolean(), evidence: z.array(OrchestratorCriterionEvidenceSchema),
+  }).strict()),
+  findings: z.array(OrchestratorReviewFindingSchema),
+}).strict();
+export type OrchestratorReviewRecord = z.infer<typeof OrchestratorReviewRecordSchema>;
+
 export const OrchestratorAttemptSchema = z.object({
   taskId: z.string().min(1), purpose: OrchestratorChildPurposeSchema, attempt: OrchestratorAttemptNumberSchema,
   childRunId: z.string().uuid(), work: OrchestratorChildWorkSchema,
   /** Historical dispatch text, never part of a new assignment. */
   archivedInstruction: z.string().min(1).optional(),
   status: z.enum(['reserved', 'running', 'settled', 'abandoned']), result: OrchestratorAttemptResultSchema.nullable(),
+  review: OrchestratorReviewRecordSchema.optional(),
   reservedAtUtc: z.string().datetime(),
 }).strict();
 export type OrchestratorAttempt = z.infer<typeof OrchestratorAttemptSchema>;
@@ -264,24 +283,6 @@ export const OrchestratorFailureSchema = z.object({
   code: OrchestratorFailureCodeSchema, message: z.string().min(1), taskId: z.string().nullable(),
 }).strict();
 export type OrchestratorFailure = z.infer<typeof OrchestratorFailureSchema>;
-
-export const OrchestratorReviewFindingSchema = z.object({
-  path: z.string().min(1), line: z.number().int().positive(), issue: z.string().trim().min(1),
-}).strict();
-export type OrchestratorReviewFinding = z.infer<typeof OrchestratorReviewFindingSchema>;
-
-const OrchestratorDeviationImpactSchema = z.enum(['none', 'plan_updated']);
-
-/** The orchestrator's judgement of every acceptance criterion of one settled attempt. */
-export const OrchestratorReviewRecordSchema = z.object({
-  attempt: OrchestratorAttemptNumberSchema, purpose: OrchestratorChildPurposeSchema, verdict: z.enum(['pass', 'fail']),
-  deviationImpact: OrchestratorDeviationImpactSchema.optional(),
-  criteria: z.array(z.object({
-    index: ReportIndexSchema, met: z.boolean(), evidence: z.array(OrchestratorCriterionEvidenceSchema),
-  }).strict()),
-  findings: z.array(OrchestratorReviewFindingSchema),
-}).strict();
-export type OrchestratorReviewRecord = z.infer<typeof OrchestratorReviewRecordSchema>;
 
 /** One way of reaching the goal: the tasks added while it was active, and how it ended. */
 export const OrchestratorApproachSchema = z.object({

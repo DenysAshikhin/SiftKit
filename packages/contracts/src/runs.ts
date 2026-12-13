@@ -3,6 +3,7 @@ import { InferenceBackendIdSchema } from './config.ts';
 import { JsonDataSchema, JsonObjectSchema } from './primitives.ts';
 import { RunOperationTypeSchema } from './operation-types.ts';
 import { InferenceThroughputSchema } from './inference-throughput.ts';
+import { AttemptOutcomeSchema } from './orchestrator-outcomes.ts';
 
 export const RunGroupFilterSchema = z.enum(['', 'summary', 'repo_search', 'planner', 'chat', 'other']);
 export type RunGroupFilter = z.infer<typeof RunGroupFilterSchema>;
@@ -26,6 +27,8 @@ export type RunLogDeleteResponse = z.infer<typeof RunLogDeleteResponseSchema>;
 
 export const RunRecordSchema = z.object({
   id: z.string(), kind: z.string(), status: z.string(),
+  /** Derived only for a run that is recorded as an orchestrator attempt. */
+  attemptOutcome: AttemptOutcomeSchema.nullable().optional(),
   operationType: RunOperationTypeSchema.nullable(),
   operationPresetId: z.string().nullable(), modelPresetId: z.string().nullable(),
   operationPresetJson: z.string().nullable(), modelPresetJson: z.string().nullable(),

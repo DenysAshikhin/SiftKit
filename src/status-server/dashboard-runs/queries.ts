@@ -4,6 +4,9 @@ import { z } from '../../lib/zod.ts';
 import { getRuntimeDatabasePath } from '../../config/paths.ts';
 import { type JsonlEvent } from '../../state/jsonl-transcript.ts';
 import { countPromptCacheBreaksByRun } from '../../state/engine-events.ts';
+import { OrchestratorPhaseSchema, OrchestratorTaskStateSchema, deriveAttemptOutcome, type AttemptOutcome } from '@siftkit/contracts';
+import { parseJsonText } from '../../lib/json.ts';
+import { STORED_ATTEMPT_COLUMNS, StoredAttemptRowSchema, parseStoredOrchestratorAttempt } from '../../orchestrator/stored-attempt.ts';
 import {
   RunLogDbRowSchema,
   type DashboardRunsQueryOptions,
@@ -92,6 +95,28 @@ const RUN_LOG_DETAIL_SELECT_COLUMNS = `
   repo_search_transcript_jsonl
 `;
 
+const HistoryRowsSchema = z.array(StoredAttemptRowSchema.extend({
+  phase: OrchestratorPhaseSchema, task_json: z.string().nullable(),
+}));
+
+function loadAttemptOutcomes(database: DatabaseInstance, ids: string[]): Map<string, AttemptOutcome> {
+  if (ids.length === 0) return new Map();
+  const rows = HistoryRowsSchema.parse(database.prepare(`
+    SELECT ${STORED_ATTEMPT_COLUMNS}, r.phase,
+      (SELECT t.value FROM json_each(r.state_json, '$.tasks') t
+       WHERE json_extract(t.value, '$.taskId') = a.task_id) AS task_json
+    FROM orchestrator_attempts a JOIN orchestrator_runs r ON r.run_id = a.run_id
+    WHERE a.child_run_id IN (SELECT value FROM json_each(?))
+  `).all(JSON.stringify(ids)));
+  const outcomes = new Map<string, AttemptOutcome>();
+  for (const row of rows) {
+    const attempt = parseStoredOrchestratorAttempt(row);
+    const task = row.task_json === null ? undefined : parseJsonText(row.task_json, OrchestratorTaskStateSchema);
+    outcomes.set(attempt.childRunId, deriveAttemptOutcome(attempt, task, row.phase));
+  }
+  return outcomes;
+}
+
 function normalizeSearchToken(value: string | undefined): string {
   return String(value || '').trim().toLowerCase();
 }
@@ -161,8 +186,13 @@ export function queryDashboardRunsFromDb(
         ORDER BY COALESCE(started_at_utc, '1970-01-01T00:00:00.000Z') DESC, id DESC
       `).all(...params));
     })();
-  const breakCounts = countPromptCacheBreaksByRun(database, rows.map((row) => String(row.run_id || '')));
-  return rows.map((row) => normalizeRunRecordFromDbRow(row, breakCounts.get(String(row.run_id || '')) ?? 0));
+  const ids = rows.map((row) => row.run_id ?? '');
+  const breakCounts = countPromptCacheBreaksByRun(database, ids);
+  const outcomes = loadAttemptOutcomes(database, ids);
+  return rows.map((row) => ({
+    ...normalizeRunRecordFromDbRow(row, breakCounts.get(row.run_id ?? '') ?? 0),
+    attemptOutcome: outcomes.get(row.run_id ?? '') ?? null,
+  }));
 }
 
 export function queryDashboardRunDetailFromDb(
@@ -179,7 +209,10 @@ export function queryDashboardRunDetailFromDb(
     return null;
   }
   const row = RunLogDbRowSchema.parse(rawRow);
-  const run = normalizeRunRecordFromDbRow(row, countPromptCacheBreaksByRun(database, [runId]).get(runId) ?? 0);
+  const run = {
+    ...normalizeRunRecordFromDbRow(row, countPromptCacheBreaksByRun(database, [runId]).get(runId) ?? 0),
+    attemptOutcome: loadAttemptOutcomes(database, [runId]).get(runId) ?? null,
+  };
   const events: JsonlEvent[] = [];
   events.push(...parseJsonlEventsFromText(typeof row.repo_search_transcript_jsonl === 'string' ? row.repo_search_transcript_jsonl : null));
   const requestPayload = parseJsonObjectText(typeof row.request_json === 'string' ? row.request_json : null);

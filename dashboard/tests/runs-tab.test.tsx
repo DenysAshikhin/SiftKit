@@ -67,6 +67,18 @@ test('runs tab renders list pane, one chip row, grouped rows and detail meta-lin
   assert.doesNotMatch(markup, /panel-grid/);
 });
 
+test('run detail labels a recorded attempt outcome and standalone completion', () => {
+  const attempted = makeRun({ attemptOutcome: 'verification_failed' });
+  const attemptedMarkup = renderToStaticMarkup(<RunsTab {...PROPS} selectedRunDetail={{ run: attempted, events: [] }} />);
+  assert.match(attemptedMarkup, /Verification failed/u);
+
+  const standaloneMarkup = renderToStaticMarkup(<RunsTab {...PROPS} selectedRunDetail={DETAIL} />);
+  assert.match(standaloneMarkup, /Completed/u);
+  assert.doesNotMatch(standaloneMarkup, /completed · Completed/u);
+  const list = renderToStaticMarkup(<RunsTab {...PROPS} groupedRuns={{ ...PROPS.groupedRuns, repo_search: [attempted] }} />);
+  assert.match(list, /class="dot bad"[^>]*><\/span>Verification failed/u);
+});
+
 const ENGINE_GROUPS = groupEngineEvents([
   { id: 'e2', occurredAtUtc: '2026-11-18T10:00:02Z', kind: 'engine_error', inferenceRunId: 'eng-1', runId: null, turn: null, summary: 'Exception in ASGI application', detail: 'TRACE-TEXT' },
   { id: 'e1', occurredAtUtc: '2026-11-18T10:00:01Z', kind: 'engine_error', inferenceRunId: 'eng-1', runId: null, turn: null, summary: 'Exception in ASGI application', detail: 'older' },

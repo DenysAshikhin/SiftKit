@@ -620,6 +620,7 @@ test('a child start that loses the repository settles the attempt and hands the 
     [['implementation', 1, 'settled', 'not_submitted'], ['implementation', 2, 'settled', 'passed']],
     'the failed start settles its attempt, and the retry works only if the gate was handed back');
   assert.match(state.attempts[0]?.result?.findings[0] ?? '', /git status failed/u, 'the settled attempt names why the child never started');
+  assert.equal(state.attempts[0]?.result?.endReason, 'execution_error');
   assert.equal(fs.readFileSync(path.join(context.repo, TARGET), 'utf8'), GREETING);
 });
 
@@ -648,6 +649,7 @@ test('a child out of resubmits reports its failing checks, and the orchestrator 
   assertCompleted(state, engine);
   assert.deepEqual(state.attempts.map((attempt) => [attempt.purpose, attempt.attempt, attempt.result?.outcome, attempt.result?.submissions]),
     [['implementation', 1, 'checks_failed', 3], ['implementation', 2, 'passed', 1]]);
+  assert.deepEqual(state.attempts.map((attempt) => attempt.review?.verdict), ['fail', 'pass']);
   const reported = engine.parentToolOutputs()[1] ?? '';
   assert.match(reported, /## greeting \(implementation attempt 1\): checks_failed/u);
   assert.ok(reported.includes(`- FAIL \`${TARGET_EXISTS.command}\` exited 1\n`), 'the parent reads the failing check output');
@@ -1070,6 +1072,21 @@ test('a run_check of a real passing suite returns its verdict and a bounded tail
   assert.match(check, /ℹ duration_ms 40987\.0442/u);
 });
 
+test('an exception during worker execution is recorded separately from a failed submission', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-worker-exception-');
+  const { engine } = context;
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }),
+    { content: '{"status":"blocked","reason":"The worker could not execute."}' }]);
+  engine.children.push(new Error('Worker provider disconnected.'));
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+  assert.equal(state.attempts.length, 1);
+  const result = state.attempts[0]?.result;
+  assert.equal(result?.workerStatus, 'failed');
+  assert.equal(result?.endReason, 'execution_error');
+  assert.match(result?.workerOutput ?? '', /Worker provider disconnected/u);
+  assert.match(engine.parentToolOutputs()[1] ?? '', /Worker provider disconnected/u);
+});
+
 test('an engine failure in the orchestrator conversation fails the run as infrastructure', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-infra-');
   const { engine } = context;
@@ -1131,10 +1148,20 @@ test('the CLI starts a run, streams committed events, and prints the typed resul
 
   assert.equal(exitCode, 0, stderr.text);
   const result = z.object({ runId: z.string().uuid(), status: z.string(),
-    tasks: z.array(z.object({ taskId: z.string(), review: z.string().nullable(), report: z.object({ status: z.string() }).loose().nullable() })),
-    attempts: z.array(z.object({ outcome: z.string().nullable() }).loose()) }).loose().parse(parseJsonValueText(stdout.text));
+    outcomeSummary: z.object({ firstAttemptSuccesses: z.number(), eventualSuccesses: z.number(), infrastructureFailures: z.number(), attemptedTasks: z.number() }),
+    tasks: z.array(z.object({ taskId: z.string(), review: z.string().nullable(), report: z.object({ status: z.string() }).loose().nullable(),
+      outcome: z.string().nullable(), outcomeLabel: z.string().nullable() })),
+    attempts: z.array(z.object({ outcome: z.string(), outcomeLabel: z.string(), submissionOutcome: z.string().nullable(),
+      workerStatus: z.string().nullable(), reportStatus: z.string().nullable(),
+      checks: z.array(z.object({ check: z.object({ kind: z.string(), command: z.string() }).loose(), executed: z.boolean(),
+        exitCode: z.number().nullable(), timedOut: z.boolean(), evidenceProblem: z.string().nullable() }).loose()) }).loose()) }).loose().parse(parseJsonValueText(stdout.text));
   assert.equal(result.status, 'completed');
-  assert.deepEqual([result.tasks[0]?.review, result.tasks[0]?.report?.status, result.attempts[0]?.outcome], ['pass', 'completed', 'passed']);
+  assert.deepEqual(result.outcomeSummary, { firstAttemptSuccesses: 1, eventualSuccesses: 1, infrastructureFailures: 0, attemptedTasks: 1 });
+  assert.deepEqual([result.tasks[0]?.review, result.tasks[0]?.report?.status, result.tasks[0]?.outcome, result.tasks[0]?.outcomeLabel,
+    result.attempts[0]?.outcome, result.attempts[0]?.outcomeLabel, result.attempts[0]?.submissionOutcome],
+  ['pass', 'completed', 'successful', 'Successful', 'successful', 'Successful', 'passed']);
+  assert.deepEqual([result.attempts[0]?.workerStatus, result.attempts[0]?.reportStatus, result.attempts[0]?.checks[0]?.executed,
+    result.attempts[0]?.checks[0]?.exitCode, result.attempts[0]?.checks[0]?.evidenceProblem], ['completed', 'completed', true, 0, null]);
   assert.match(stderr.text, /\[orchestrator #1\] preparing_plan: Orchestrator run created\./u);
   assert.match(stderr.text, /Reserved implementation attempt 1\./u);
   const status = new CollectingStream();
