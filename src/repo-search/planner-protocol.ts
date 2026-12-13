@@ -2,7 +2,7 @@ import type { SiftConfig } from '../config/types.ts';
 import { getConfiguredEngineNumCtx } from '../config/getters.ts';
 import { resolveGenerationTokenLimit } from '../lib/context-token-budget.ts';
 import { estimateTokenCount } from '../lib/token-estimate.ts';
-import { InferenceClient } from '../llm-protocol/inference-client.ts';
+import { CHAT_COMPLETIONS_PATH, InferenceClient } from '../llm-protocol/inference-client.ts';
 import { completeLiveContent, type LiveContentSnapshot } from '../llm-protocol/live-narration.ts';
 import type { InferenceActivityObserver } from '../lib/progress-writer.ts';
 import type { JsonObject, InferenceChatMessage, InferenceChatRequest, InferenceChatRole, InferenceToolCall, InferenceToolDefinition, StreamStop } from '../llm-protocol/types.ts';
@@ -617,8 +617,8 @@ export async function requestRepoSearchPlannerProtocolAction(options: PlannerReq
   const stage = options.stage;
   const allowedToolNames = options.tools.map((toolDefinition) => toolDefinition.function.name);
   const responseFormat = buildPlannerResponseFormat(options);
-  const requestUrlForLog = `${options.baseUrl.replace(/\/$/u, '')}/v1` + '/chat/completions';
-  const requestPathForLog = new URL(requestUrlForLog).pathname;
+  const requestPathForLog = CHAT_COMPLETIONS_PATH;
+  const requestUrlForLog = `${new URL(options.baseUrl).origin}${requestPathForLog}`;
   const startedAt = Date.now();
   options.logger?.write({ kind: 'provider_request_start', stage, method: 'POST', url: requestUrlForLog, path: requestPathForLog });
 

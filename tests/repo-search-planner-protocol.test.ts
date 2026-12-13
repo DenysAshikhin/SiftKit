@@ -240,6 +240,34 @@ test('repo-search tool registry exposes the pi tool surface and withholds the mu
   assert.equal(JSON.stringify(gitParameters).includes('ls_files'), true);
 });
 
+test('a planner abort forwards the request diagnostic once without leaking input or traceback', async () => {
+  let attempts = 0;
+  await withServer((_req, res) => {
+    attempts++;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const error = { message: 'Chat completion aborted. Please check the server console.', trace: [
+      'Traceback (most recent call last):', '  File "/private/exl3/draft_confidence.py", line 103, in step',
+      '    score(secret_input)', 'OverflowError: math range error',
+    ] };
+    res.end(`data: ${JSON.stringify({ error })}\n\n`);
+  }, async (baseUrl) => {
+    await assert.rejects(requestRepoSearchPlannerProtocolAction({
+      throughputAudit: { ...TEST_THROUGHPUT_AUDIT_OPERATION, requestId: '6dc11af4' },
+      ...PLANNER_REQUEST_DEFAULTS, config: buildTestConfig(), baseUrl, model: 'mock-model',
+      messages: [{ role: 'user', content: 'secret_input' }], timeoutMs: 5000, maxTokens: 512,
+    }), (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /stage=planner_action/u);
+      assert.match(error.message, /request_id=6dc11af4/u);
+      assert.match(error.message, /OverflowError/u);
+      assert.match(error.message, /draft_confidence\.py:103/u);
+      assert.doesNotMatch(error.message, /secret_input|Traceback|\/private|exited unexpectedly/u);
+      return true;
+    });
+  });
+  assert.equal(attempts, 1);
+});
+
 test('requestRepoSearchPlannerProtocolAction preserves a native batch from multi-tool responses', async () => {
   await withServer(
     (req, res) => {

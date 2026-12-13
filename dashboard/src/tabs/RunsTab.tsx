@@ -10,6 +10,8 @@ import {
   formatDurationHms,
   formatRunEventPayload,
   formatShortTime,
+  isRecord,
+  readStringField,
   normalizeFinalOutputText,
   plural,
   runGroupLabel,
@@ -92,6 +94,8 @@ export function RunsTab({
   onSelectEngineGroup,
 }: RunsTabProps) {
   const selectedEngineGroup = engineGroups.find((group) => group.key === selectedEngineGroupKey) ?? null;
+  const failure = selectedRunDetail?.events.find((event) => event.kind === 'failed_request')?.payload;
+  const error = isRecord(failure) ? readStringField(failure, 'error') : null;
   const chipItems: FilterChipItem[] = [
     ...RUN_LOG_TYPE_PRESETS.map((preset) => ({
       value: `kind:${preset.value}`,
@@ -214,6 +218,7 @@ export function RunsTab({
               <span>started {formatShortTime(selectedRunDetail.run.startedAtUtc)}</span>
               <span>{formatDurationHms(selectedRunDetail.run.durationMs)}</span>
             </div>
+            {error ? <div className="err-banner" role="alert">{error}</div> : null}
             {(() => {
               const breaks = selectedRunDetail.events
                 .filter((event) => event.kind === 'prompt_cache_break')

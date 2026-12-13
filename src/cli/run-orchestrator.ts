@@ -46,6 +46,7 @@ export function renderOrchestratorResult(state: OrchestratorRunState, nowMs: num
         childRunId: attempt.childRunId, outcome, outcomeLabel: attemptOutcomeLabel(outcome),
         submissionOutcome: result?.outcome ?? null, passed: result?.passed ?? null,
         submissions: result?.submissions ?? null, workerStatus: result?.workerStatus ?? null,
+        executionError: result?.endReason === 'execution_error' ? result.workerOutput || result.findings[0] : null,
         endReason: result?.endReason ?? null, reportStatus: result?.report?.status ?? null,
         checks: result?.checks.map(({ check, executed, exitCode, timedOut, evidenceProblem }) => ({
           check, executed, exitCode, timedOut, evidenceProblem: evidenceProblem ?? null,

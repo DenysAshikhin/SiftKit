@@ -21,9 +21,11 @@ import { assertDeadlineFitsBudget, computeRequiredGenerationMs } from './stream-
 import {
   buildStreamErrorFrameError,
   ProviderStreamDegenerateError,
+  ProviderStreamErrorFrameError,
   ProviderStreamDeadlineError,
   type ProviderStreamDegenerateReason,
 } from './stream-errors.ts';
+import { formatProviderDiagnostic, formatProviderResponse, readProviderDiagnostic } from './provider-diagnostic.ts';
 import { readStreamErrorFrame } from './stream-error-frame.ts';
 import { z } from '../lib/zod.ts';
 import {
@@ -56,6 +58,8 @@ import { LiveNarration, toLiveContentResult, type LiveContentSnapshot } from './
 import type { InferenceActivityObserver } from '../lib/progress-writer.ts';
 
 type InferenceHttpClient = Pick<typeof httpClient, 'requestJsonFull' | 'streamSse'>;
+
+export const CHAT_COMPLETIONS_PATH = '/v1/chat/completions';
 
 /** TabbyAPI's token endpoint; the passthrough route serves the same path. */
 export const TABBY_TOKEN_ENCODE_PATH = '/v1/token/encode';
@@ -165,7 +169,7 @@ export class InferenceClient {
         ...(target.authorization ? { headers: { authorization: target.authorization } } : {}),
       }, JsonValueSchema);
       if (isTransientProviderHttpResponse(response.statusCode, response.rawText)) {
-        throw buildTransientProviderHttpError(response.statusCode, response.rawText);
+        throw buildTransientProviderHttpError(response.statusCode, formatProviderResponse(response.rawText, { code: 'tokenization_failed' }));
       }
       return response;
     }, options.retryMaxWaitMs ? { maxWaitMs: options.retryMaxWaitMs } : undefined);
@@ -178,7 +182,7 @@ export class InferenceClient {
   ): Promise<TabbyTokenEncodeResponse> {
     const response = await this.postTokenEncode(target, body, options);
     if (response.statusCode >= 400) {
-      throw new Error(`HTTP ${response.statusCode}: ${response.rawText.trim()}`);
+      throw new Error(`HTTP ${response.statusCode}: ${formatProviderResponse(response.rawText, { code: 'tokenization_failed' })}`);
     }
     return TabbyTokenEncodeResponseSchema.parse(response.body);
   }
@@ -192,12 +196,12 @@ export class InferenceClient {
     const response = await retryProviderRequest(async () => {
       const nextResponse = await this.probeModelsAtBaseUrl(baseUrl, timeoutMs);
       if (isTransientProviderHttpResponse(nextResponse.statusCode, nextResponse.rawText)) {
-        throw buildTransientProviderHttpError(nextResponse.statusCode, nextResponse.rawText);
+        throw buildTransientProviderHttpError(nextResponse.statusCode, formatProviderResponse(nextResponse.rawText, { code: 'model_list_failed' }));
       }
       return nextResponse;
     });
     if (response.statusCode >= 400) {
-      throw new Error(`HTTP ${response.statusCode}: ${response.rawText.trim()}`);
+      throw new Error(`HTTP ${response.statusCode}: ${formatProviderResponse(response.rawText, { code: 'model_list_failed' })}`);
     }
     return response.models;
   }
@@ -296,7 +300,9 @@ export class InferenceClient {
     const startedAt = Date.now();
     const totalDeadlineMs = options.totalDeadlineMs ?? computeRequiredGenerationMs(options.maxTokens);
     assertDeadlineFitsBudget({ maxTokens: options.maxTokens, totalDeadlineMs });
-    const url = `${baseUrl.replace(/\/$/u, '')}/v1/chat/completions`;
+    const endpoint = `${baseUrl.replace(/\/$/u, '')}${CHAT_COMPLETIONS_PATH}`;
+    const url = `${new URL(baseUrl).origin}${CHAT_COMPLETIONS_PATH}`;
+    const { requestId } = options.throughputAudit;
     const body = JSON.stringify(this.buildChatRequest(options, reasoningBudget));
     const narration = new LiveNarration();
     const toolChunks = new Map<number, { id: string; name: string; argumentsText: string }>();
@@ -324,7 +330,7 @@ export class InferenceClient {
 
     try {
       for await (const frame of this.client.streamSse({
-        url,
+        url: endpoint,
         body,
         idleTimeoutMs: Math.max(1, options.idleTimeoutSeconds ?? 300) * 1000,
         abortSignal: options.abortSignal,
@@ -354,14 +360,16 @@ export class InferenceClient {
         // before the packet can be misread as a usage or delta frame.
         const errorFrame = readStreamErrorFrame(packet);
         if (errorFrame !== null) {
+          const failure = buildStreamErrorFrameError(url, errorFrame, requestId);
           options.logger?.write({
             kind: 'provider_stream_error_frame',
+            diagnostic: failure.message,
             url,
             frameIndex: frameCount,
             serverMessage: errorFrame.message,
             serverCode: errorFrame.code,
           });
-          throw buildStreamErrorFrameError(url, errorFrame);
+          throw failure;
         }
         options.activityObserver?.recordActivity();
         const promptUsage = getPromptUsageFromResponseBody(packet);
@@ -436,15 +444,19 @@ export class InferenceClient {
     } catch (error) {
       // Once a frame has been delivered the caller may already have seen deltas,
       // so a replay would duplicate them. Only a pre-first-frame failure is retryable.
-      if (frameCount === 0
-        && error instanceof HttpResponseError
-        && isTransientProviderHttpResponse(error.statusCode, error.rawText)) {
-        throw buildTransientProviderHttpError(error.statusCode, error.rawText);
-      }
       if (error instanceof HttpResponseError) {
-        throw new InferenceHttpError(error.statusCode, error.rawText);
+        const detail = formatProviderResponse(error.rawText, { code: 'generation_failed', requestId });
+        if (frameCount === 0 && isTransientProviderHttpResponse(error.statusCode, error.rawText)) {
+          throw buildTransientProviderHttpError(error.statusCode, detail);
+        }
+        throw new InferenceHttpError(error.statusCode, detail);
       }
-      throw error instanceof Error ? error : new Error(String(error));
+      const failure = error instanceof Error ? error : new Error(String(error));
+      if (options.abortSignal?.aborted || failure instanceof ProviderStreamErrorFrameError) throw failure;
+      const code = failure instanceof ProviderStreamDegenerateError ? failure.reason
+        : failure instanceof ProviderStreamDeadlineError ? 'generation_deadline' : 'transport_error';
+      failure.message = formatProviderDiagnostic(readProviderDiagnostic(failure.message), { code, requestId });
+      throw failure;
     }
 
     const finishedAt = Date.now();

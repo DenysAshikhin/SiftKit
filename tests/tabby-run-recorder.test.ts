@@ -165,16 +165,44 @@ test('an ERROR record still open when its stream ends is recorded', async () => 
 });
 
 test('an engine that exits on its own after becoming ready records one engine_exit event', async () => {
-  await withTabbyRecorder((recorder, { stderr }) => {
+  await withTabbyRecorder(async (recorder, { stderr }) => {
     recorder.finish({ status: 'ready', baseUrl: DEAD_BASE_URL });
-    stderr.write(TRACEBACK);
+    stderr.end(TRACEBACK);
+    await recorder.waitForEngineStderrEnd(1_000);
     recorder.finish({ status: 'failed', exitCode: 1 });
 
     const events = engineEvents();
     assert.deepEqual(events.map((event) => [event.kind, event.summary]), [[
       'engine_exit', 'Engine exited with code 1: RuntimeError: Insufficient VRAM in split for model and cache',
     ]]);
-    assert.match(events[0]?.detail ?? '', /Traceback/u);
+    assert.match(events[0]?.detail ?? '', /main\.py:12/u);
+    assert.doesNotMatch(events[0]?.detail ?? '', /Traceback|C:\\tabby|raise RuntimeError/u);
+  });
+});
+
+test('an unrelated earlier runtime traceback is never used to explain a later exit', async () => {
+  await withTabbyRecorder(async (recorder, { stderr }) => {
+    recorder.finish({ status: 'ready', baseUrl: DEAD_BASE_URL });
+    stderr.write(TRACEBACK);
+    stderr.end('08:54:18.879 INFO: Request completed\n');
+    await recorder.waitForEngineStderrEnd(1_000);
+    recorder.finish({ status: 'failed', exitCode: 1 });
+    const event = engineEvents().find((entry) => entry.kind === 'engine_exit');
+    assert.ok(event);
+    assert.doesNotMatch(event.summary + event.detail, /RuntimeError|Traceback|VRAM/u);
+  });
+});
+
+test('a pre-ready stderr exception is not attributed to a later process exit', async () => {
+  await withTabbyRecorder((recorder, { stderr }) => {
+    stderr.write('RuntimeError: stale startup warning\n');
+    recorder.finish({ status: 'ready', baseUrl: DEAD_BASE_URL });
+    recorder.finish({ status: 'failed', exitCode: 1 });
+
+    const events = engineEvents();
+    assert.deepEqual(events.map((event) => [event.kind, event.summary]), [[
+      'engine_exit', 'Engine exited with code 1',
+    ]]);
   });
 });
 

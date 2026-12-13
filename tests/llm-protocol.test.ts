@@ -254,7 +254,7 @@ test('inference client counts tokens only from a TabbyAPI encode response, plus 
   const status = await new InferenceClient(new CapturingHttpClient([
     jsonResponse({ error: 'bad' }, 500, 'server exploded'),
   ])).getStatus(protocolConfig);
-  assert.deepEqual(status, { ok: false, models: [], error: 'HTTP 500: server exploded' });
+  assert.deepEqual(status, { ok: false, models: [], error: 'HTTP 500: server exploded (code=model_list_failed)' });
 });
 
 test('inference client accepts current object-valued model lists', async () => {
@@ -427,6 +427,73 @@ test('replay tool-call helper keeps quoted and escaped values and rejects unpars
     () => buildReplayToolCall({ id: 'empty', command: '' }),
     /Cannot replay unknown persisted tool command/u,
   );
+});
+
+const PROVIDER_ABORT = 'Chat completion aborted. Please check the server console.';
+const TRACE = [
+  'Traceback (most recent call last):',
+  '  File "C:/private-user/backend/draft_confidence.py", line 103, in score',
+  '    score(prompt="secret-prompt")',
+  'OverflowError: math range error',
+].join('\n');
+
+test('concurrent stream and HTTP failures carry only the matching diagnostic and never retry a trace', async () => {
+  const traced = { error: { message: PROVIDER_ABORT, trace: TRACE } };
+  const second = { error: { message: PROVIDER_ABORT, trace: TRACE.replace('OverflowError: math range error', 'NewBackendError: ECONNRESET in generator') } };
+  const http = new CapturingHttpClient([], [[JSON.stringify(traced)], [JSON.stringify(second)], new HttpResponseError(500, JSON.stringify(traced)),
+    [JSON.stringify({ error: { message: PROVIDER_ABORT, trace: null } })]]);
+  const client = new InferenceClient(http);
+  const results = await Promise.allSettled(['first', 'second', 'third', 'fourth'].map((requestId) => client.chat({
+    throughputAudit: { ...TEST_THROUGHPUT_AUDIT, requestId }, config: protocolConfig, model: 'local',
+    messages: [{ role: 'user', content: 'secret-prompt' }], tools: [], maxTokens: 16, allowedToolNames: [],
+  })));
+  assert.equal(http.requests.length, 4);
+  for (const [index, result] of results.entries()) {
+    assert.equal(result.status, 'rejected');
+    assert.ok(result.reason instanceof Error);
+    const message = result.reason.message;
+    assert.match(message, new RegExp('request_id=' + ['first', 'second', 'third', 'fourth'][index], 'u'));
+    assert.doesNotMatch(message, /private-user|secret-prompt|Traceback|exited unexpectedly/u);
+    if (index === 3) {
+      assert.match(message, /generation_failed/u);
+      assert.doesNotMatch(message, /OverflowError|NewBackendError|draft_confidence/u);
+    } else {
+      assert.match(message, /draft_confidence\.py:103/u);
+      assert.match(message, index === 1 ? /NewBackendError/u : /OverflowError/u);
+      assert.doesNotMatch(message, index === 1 ? /OverflowError/u : /NewBackendError/u);
+    }
+  }
+});
+
+test('token and model endpoints preserve safe causes without echoing the response', async () => {
+  const body = { error: { code: 'template_error', message: 'Unsupported image input', trace: TRACE }, prompt: 'secret-prompt' };
+  const http = new CapturingHttpClient([jsonResponse(body, 422, JSON.stringify(body)), jsonResponse(body, 500, JSON.stringify(body))]);
+  const client = new InferenceClient(http);
+  for (const pending of [client.encodeTokens(protocolTarget, { text: 'secret-prompt' }), client.listModels(protocolConfig)]) {
+    await assert.rejects(pending, (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /code=template_error/u);
+      assert.match(error.message, /draft_confidence\.py:103/u);
+      assert.doesNotMatch(error.message, /private-user|secret-prompt|Traceback/u);
+      return true;
+    });
+  }
+});
+
+test('transport failures retain their type and request identity without inventing a process exit', async () => {
+  const error = Object.assign(new Error('SSE response aborted before completion.'), { code: 'ECONNRESET' });
+  const http = new CapturingHttpClient([], [error]);
+  await assert.rejects(new InferenceClient(http).chat({
+    throughputAudit: { ...TEST_THROUGHPUT_AUDIT, requestId: 'abrupt' }, config: protocolConfig, model: 'local',
+    messages: [{ role: 'user', content: 'hi' }], tools: [], maxTokens: 16, allowedToolNames: [], retry: false,
+  }), (failure) => {
+    assert.ok(failure instanceof Error && 'code' in failure);
+    assert.equal(failure.code, 'ECONNRESET');
+    assert.match(failure.message, /request_id=abrupt/u);
+    assert.doesNotMatch(failure.message, /exited unexpectedly|OverflowError/u);
+    return true;
+  });
+  assert.equal(http.requests.length, 1);
 });
 
 test('inference client covers chat HTTP errors and status success branches', async () => {

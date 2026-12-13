@@ -33,6 +33,7 @@ export function renderAttemptForParent(result: OrchestratorAttemptResult, diffst
     ...(result.report === null
       ? [`No usable report. End of the final answer:\n${result.workerOutput.slice(-FINAL_ANSWER_TAIL_CHARS)}`]
       : renderReport(result.report)),
+    ...(result.report && result.endReason === 'execution_error' ? [result.workerOutput] : []),
     renderChanges(diffstat, cumulative),
     ...(result.report === null
       ? ['Blocker: unknown.', 'Tried: unknown.', 'Remaining: unknown.']

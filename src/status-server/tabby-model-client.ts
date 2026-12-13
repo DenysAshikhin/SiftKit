@@ -1,9 +1,15 @@
 import { z } from 'zod';
 
+import { JsonValueSchema } from '../lib/json-types.ts';
 import {
   Exl3LoadRequestSchema,
   type Exl3LoadRequest,
 } from '../inference-presets/exl3-preset-adapter.ts';
+import {
+  formatProviderDiagnostic,
+  formatProviderResponse,
+  readProviderDiagnostic,
+} from '../llm-protocol/provider-diagnostic.ts';
 
 const TabbyModelCardSchema = z.object({
   id: z.string(),
@@ -24,6 +30,14 @@ const TabbyLoadProgressSchema = z.object({
   status: z.enum(['processing', 'finished']),
 });
 
+const DIAGNOSTIC_CODES = {
+  processReadiness: 'tabby_process_readiness',
+  modelProbe: 'tabby_model_probe',
+  modelLoad: 'tabby_model_load',
+  modelLoadStream: 'tabby_model_load_stream',
+  modelUnload: 'tabby_model_unload',
+} as const;
+
 function buildEndpoint(baseUrl: string, pathname: string): string {
   const url = new URL(baseUrl);
   url.username = '';
@@ -41,10 +55,13 @@ function buildHeaders(adminApiKey: string, json: boolean): Record<string, string
   return headers;
 }
 
-async function readError(response: Response): Promise<string> {
+async function readError(response: Response, code: string, instanceId?: string): Promise<string> {
   const text = (await response.text()).trim();
-  return text ? `: ${text}` : '';
+  return `: ${formatProviderResponse(text, { code, instanceId })}`;
 }
+
+/** Already carries a sanitized provider code and request identity. */
+export class TabbyRequestError extends Error {}
 
 export class TabbyModelClient {
   private readonly adminApiKey: string;
@@ -53,7 +70,7 @@ export class TabbyModelClient {
     this.adminApiKey = adminApiKey;
   }
 
-  async isProcessReady(baseUrl: string, timeoutMs: number): Promise<boolean> {
+  async isProcessReady(baseUrl: string, timeoutMs: number, instanceId?: string): Promise<boolean> {
     let response: Response;
     try {
       response = await fetch(buildEndpoint(baseUrl, '/v1/models'), {
@@ -64,7 +81,7 @@ export class TabbyModelClient {
       return false;
     }
     if (!response.ok) {
-      throw new Error(`Tabby process readiness probe failed with HTTP ${response.status}${await readError(response)}`);
+      throw new TabbyRequestError(`Tabby process readiness probe failed with HTTP ${response.status}${await readError(response, DIAGNOSTIC_CODES.processReadiness, instanceId)}`);
     }
     return true;
   }
@@ -78,17 +95,28 @@ export class TabbyModelClient {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      throw new Error(`Tabby model load failed with HTTP ${response.status}${await readError(response)}`);
+      throw new TabbyRequestError(`Tabby model load failed with HTTP ${response.status}${await readError(response, DIAGNOSTIC_CODES.modelLoad)}`);
     }
 
-    const packets = (await response.text())
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trim())
-      .filter((line) => line !== '' && line !== '[DONE]')
-      .map((line) => TabbyLoadProgressSchema.parse(JSON.parse(line)));
-    if (!packets.some((packet) => packet.status === 'finished' && packet.module === packet.modules)) {
+    let finished = false;
+    for (const line of (await response.text()).split(/\r?\n/u).map((entry) => entry.trim())) {
+      if (!line.startsWith('data:')) continue;
+      const rawPayload = line.slice(5).trim();
+      if (rawPayload === '' || rawPayload === '[DONE]') continue;
+      let payload;
+      try {
+        payload = JsonValueSchema.parse(JSON.parse(rawPayload));
+      } catch {
+        throw new TabbyRequestError(`Tabby model load stream returned malformed data: ${formatProviderResponse(rawPayload, { code: DIAGNOSTIC_CODES.modelLoadStream })}`);
+      }
+      const progress = TabbyLoadProgressSchema.safeParse(payload);
+      if (!progress.success) {
+        const diagnostic = readProviderDiagnostic(payload);
+        throw new TabbyRequestError(`Tabby model load failed: ${formatProviderDiagnostic(diagnostic, { code: DIAGNOSTIC_CODES.modelLoadStream })}`);
+      }
+      if (progress.data.status === 'finished' && progress.data.module === progress.data.modules) finished = true;
+    }
+    if (!finished) {
       throw new Error('Tabby model load ended without a terminal finished event.');
     }
     assertResidentMatches(await this.getResidentModel(baseUrl, timeoutMs), request);
@@ -101,7 +129,7 @@ export class TabbyModelClient {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      throw new Error(`Tabby model unload failed with HTTP ${response.status}${await readError(response)}`);
+      throw new TabbyRequestError(`Tabby model unload failed with HTTP ${response.status}${await readError(response, DIAGNOSTIC_CODES.modelUnload)}`);
     }
     const card = await this.getResidentModel(baseUrl, timeoutMs);
     if (card !== null) {
@@ -109,14 +137,14 @@ export class TabbyModelClient {
     }
   }
 
-  async getResidentModel(baseUrl: string, timeoutMs: number): Promise<TabbyModelCard | null> {
+  async getResidentModel(baseUrl: string, timeoutMs: number, instanceId?: string): Promise<TabbyModelCard | null> {
     const response = await fetch(buildEndpoint(baseUrl, '/v1/model'), {
       headers: buildHeaders(this.adminApiKey, false),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status === 503) return null;
     if (!response.ok) {
-      throw new Error(`Tabby current-model probe failed with HTTP ${response.status}${await readError(response)}`);
+      throw new TabbyRequestError(`Tabby current-model probe failed with HTTP ${response.status}${await readError(response, DIAGNOSTIC_CODES.modelProbe, instanceId)}`);
     }
     return TabbyModelCardSchema.parse(await response.json());
   }
@@ -138,7 +166,7 @@ export function assertResidentMatches(card: TabbyModelCard | null, request: Exl3
     { field: 'chunk_size', expected: request.chunk_size, applied: card.parameters.chunk_size },
   ].filter((entry) => entry.expected !== entry.applied);
   if (divergences.length > 0) {
-    throw new Error(`Tabby model '${card.id}' diverges from the preset: ${divergences
+    throw new TabbyRequestError(`Tabby model '${card.id}' diverges from the preset: ${divergences
       .map((entry) => `${entry.field} expected ${entry.expected} but Tabby applied ${entry.applied}`)
       .join('; ')}.`);
   }

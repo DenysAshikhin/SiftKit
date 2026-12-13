@@ -95,6 +95,7 @@ function AttemptResult({ attempt, task, phase }: { attempt: OrchestratorAttempt;
         <div className="orch-checks">
           <span>Submission: {result.outcome.replace(/_/gu, ' ')} · {result.submissions} {result.submissions === 1 ? 'submission' : 'submissions'}</span>
           <span>Worker {result.workerStatus} · {result.endReason ?? 'no end reason'} · {result.changedPaths.length} files changed</span>
+          {result.endReason === 'execution_error' ? <div className="bad">{result.workerOutput || result.findings[0]}</div> : null}
           {result.checks.map((check, index) => {
             if (check.check.kind !== 'command') return null;
             const failure = orchestratorCheckFailure(check);

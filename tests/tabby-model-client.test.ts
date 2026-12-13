@@ -299,3 +299,75 @@ test('Tabby model client rejects a load stream without terminal completion', asy
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Tabby model client forwards a structured HTTP load diagnostic without a traceback', async () => {
+  const server = http.createServer((request, response) => {
+    if (request.url === '/v1/model/load') {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({
+        error: {
+          message: 'CUDA allocation failed',
+          code: 'GPU_MEMORY_EXHAUSTED',
+          request_id: 'load-42',
+          exception: 'OutOfMemoryError',
+          source: 'tabby.load',
+          cause: 'not enough free VRAM',
+        },
+      }));
+      return;
+    }
+    response.statusCode = 503;
+    response.end('No models are currently loaded');
+  });
+  const port = await listenOnEphemeralPort(server);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await assert.rejects(
+      new TabbyModelClient('').load(baseUrl, {
+        model_name: 'model-a',
+        max_seq_len: 8192,
+        cache_size: 8192,
+        cache_mode: 'FP16',
+        chunk_size: 512,
+      }, LOCAL_SERVER_TIMEOUT_MS),
+      (error: Error) => {
+        assert.match(error.message, /CUDA allocation failed/u);
+        assert.match(error.message, /GPU_MEMORY_EXHAUSTED/u);
+        assert.match(error.message, /load-42/u);
+        assert.match(error.message, /OutOfMemoryError/u);
+        assert.doesNotMatch(error.message, /traceback|C:\\|\/home\//iu);
+        return true;
+      },
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Tabby model client forwards a structured model-load SSE diagnostic', async () => {
+  const server = http.createServer((request, response) => {
+    if (request.url === '/v1/model/load') {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end('data: {"error":{"message":"model weights rejected","code":"MODEL_LOAD_FAILED","request_id":"load-43","source":"tabby.load"}}\n\n');
+      return;
+    }
+    response.statusCode = 503;
+    response.end('No models are currently loaded');
+  });
+  const port = await listenOnEphemeralPort(server);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await assert.rejects(
+      new TabbyModelClient('').load(baseUrl, {
+        model_name: 'model-a',
+        max_seq_len: 8192,
+        cache_size: 8192,
+        cache_mode: 'FP16',
+        chunk_size: 512,
+      }, LOCAL_SERVER_TIMEOUT_MS),
+      /model weights rejected.*MODEL_LOAD_FAILED.*load-43/su,
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

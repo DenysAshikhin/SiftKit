@@ -68,6 +68,14 @@ test('runs tab renders list pane, one chip row, grouped rows and detail meta-lin
   assert.doesNotMatch(markup, /panel-grid/);
 });
 
+test('the selected failed request exposes its diagnostic without expanding raw event data', () => {
+  const error = 'OverflowError: math range error (code=generation_failed, request_id=6dc11af4, source=draft_confidence.py:103)';
+  const detail: RunDetailResponse = { run: makeRun({ status: 'failed' }),
+    events: [{ kind: 'failed_request', at: null, payload: { error, prompt: 'unrelated input' } }] };
+  const markup = renderToStaticMarkup(<RunsTab {...PROPS} selectedRunDetail={detail} />);
+  assert.match(markup, /role="alert"[^>]*>OverflowError: math range error [^<]*draft_confidence\.py:103\)<\/div>/u);
+});
+
 test('an acceptance review changes the run list even after execution completed', () => {
   assert.notEqual(buildRunsSignature([makeRun({ attemptOutcome: 'pending_review' })]),
     buildRunsSignature([makeRun({ attemptOutcome: 'successful' })]));

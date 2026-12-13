@@ -3,6 +3,10 @@ import { existsSync } from 'node:fs';
 import type { Exl3EngineConfig, ModelRuntimePreset } from '../config/types.ts';
 import { toError } from '../lib/errors.ts';
 import {
+  formatProviderDiagnostic,
+  readProviderDiagnostic,
+} from '../llm-protocol/provider-diagnostic.ts';
+import {
   Exl3PresetAdapter,
   type Exl3LaunchEnvironment,
 } from '../inference-presets/exl3-preset-adapter.ts';
@@ -12,7 +16,7 @@ import type { InferenceRunFlushQueue } from './inference-run-flush-queue.ts';
 import type { EngineProcess, ManagedEngineHost } from './engine-process.ts';
 import { RamDiskCache } from './ram-disk-cache.ts';
 import { serverLogger } from './server-logger.ts';
-import { assertResidentMatches, TabbyModelClient, type TabbyModelCard } from './tabby-model-client.ts';
+import { assertResidentMatches, TabbyModelClient, TabbyRequestError, type TabbyModelCard } from './tabby-model-client.ts';
 import { TabbyRunRecorder } from './tabby-run-recorder.ts';
 
 const STARTUP_LOG_POLL_INTERVAL_MS = 25;
@@ -22,6 +26,12 @@ const VRAM_RELEASE_TOLERANCE_BYTES = 1_024 * MIB;
 const VRAM_RELEASE_POLL_MS = 250;
 /** How long an exit waits for engine stderr to end, so the traceback's last line is read. */
 const EXIT_STDERR_DRAIN_MS = 1_000;
+
+const DIAGNOSTIC_CODES = {
+  processSpawn: 'tabby_process_spawn',
+  startupTimeout: 'tabby_startup_timeout',
+  modelLoad: 'tabby_model_load',
+} as const;
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -35,6 +45,12 @@ function withoutCpuThreadOverrides(environment: Readonly<NodeJS.ProcessEnv>) {
   return Object.fromEntries(Object.entries(environment).filter(([key]) => (
     key.toUpperCase() !== 'EXL3_MOE_CPU_THREADS' && key.toUpperCase() !== 'TABBY_MODEL_CPU_MOE_THREADS'
   )));
+}
+
+function runtimeFailure(error: Error, code: string, instanceId?: string): Error {
+  if (error instanceof TabbyRequestError) return error;
+  const diagnostic = readProviderDiagnostic({ message: error.message, exception: error.name === 'Error' ? null : error.name });
+  return new TabbyRequestError(formatProviderDiagnostic(diagnostic, { code, instanceId }), { cause: error });
 }
 
 export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
@@ -104,6 +120,7 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
         serverLogger.warning({ scope: 'exl3', id: preset.id, event: 'engine_priority_partial', fields: '', alert: priorityProblem });
       }
     } catch (error) {
+      const failure = runtimeFailure(toError(error), 'tabby_startup_failed', this.recorder?.runId);
       try {
         await this.stopProcess();
       } catch (stopError) {
@@ -112,7 +129,7 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
       } finally {
         this.transitionProcessTo('failed');
       }
-      throw error;
+      throw failure;
     }
   }
 
@@ -296,18 +313,18 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
 
   private spawnProcess(launchEnvironment: Exl3LaunchEnvironment): void {
     if (!existsSync(this.engine.PythonPath)) {
-      throw new Error(`Configured EXL3 Python interpreter does not exist: ${this.engine.PythonPath}`);
+      throw new Error(`Configured EXL3 Python interpreter does not exist.`);
     }
     const compatibility = this.capabilities.inspectDeviceResidentPastIds(this.engine.PythonPath);
     if (compatibility === 'interpreter-unavailable') {
-      throw new Error(`Configured EXL3 Python interpreter cannot run the package probe: ${this.engine.PythonPath}`);
+      throw new Error(`Configured EXL3 Python interpreter cannot run the package probe.`);
     }
     if (compatibility === 'package-missing') {
-      throw new Error(`Configured EXL3 Python interpreter has no importable exllamav3 package: ${this.engine.PythonPath}`);
+      throw new Error(`Configured EXL3 Python interpreter has no importable exllamav3 package.`);
     }
     if (compatibility === 'incompatible') {
       throw new Error(
-        `${this.engine.PythonPath} has no exllamav3 with turboderp-org/exllamav3@8e08af9 `
+        `The configured Python interpreter has no exllamav3 with turboderp-org/exllamav3@8e08af9 `
         + '(no pinned_ids_valid watermark in generator/job.py). SiftKit no longer ships OMP_NUM_THREADS=1, '
         + 'KMP_BLOCKTIME=1 or penalty_range, so this build would burn ~11.5 CPU cores per decode step with an '
         + 'unbounded penalty window. Install exllamav3 at or after 8e08af9 — see '
@@ -336,8 +353,8 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
     recorder.attachEngineStdout(child.stdout);
     recorder.attachEngineStderr(child.stderr);
     child.once('error', (error) => {
-      this.startupError = error;
-      recorder.finalize({ status: 'failed', errorMessage: error.message });
+      this.startupError = runtimeFailure(error, DIAGNOSTIC_CODES.processSpawn, recorder.runId);
+      recorder.finalize({ status: 'failed', errorMessage: this.startupError.message });
       this.transitionProcessTo('failed');
     });
     child.once('exit', (code, signal) => {
@@ -350,15 +367,14 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
     code: number | null, signal: NodeJS.Signals | null): Promise<void> {
     await recorder.waitForEngineStderrEnd(EXIT_STDERR_DRAIN_MS);
     const exitStatus = `TabbyAPI exited unexpectedly (code=${String(code)}, signal=${String(signal)})`;
-    const engineError = recorder.lastEngineError();
-    const exitMessage = engineError === null ? `${exitStatus}.` : `${exitStatus}: ${engineError}`;
+    const diagnosticMessage = recorder.exitDiagnostic(exitStatus);
     recorder.finalize({
       status: stopping ? 'stopped' : 'failed',
       exitCode: Number.isFinite(code) ? Number(code) : null,
-      errorMessage: stopping ? null : exitMessage,
+      errorMessage: stopping ? null : diagnosticMessage,
     });
     if (stopping || this.child !== child) return;
-    this.startupError = new Error(exitMessage);
+    if (this.startupError === null) this.startupError = new TabbyRequestError(diagnosticMessage);
     this.processBaseUrl = null;
     this.processManaged = null;
     this.processSignature = null;
@@ -374,7 +390,7 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
       : null;
     while (Date.now() < deadline) {
       if (this.startupError) throw this.startupError;
-      const processReady = await this.client.isProcessReady(baseUrl, preset.HealthcheckTimeoutMs);
+      const processReady = await this.client.isProcessReady(baseUrl, preset.HealthcheckTimeoutMs, this.recorder?.runId);
       if (processReady) {
         const card = expectedModel === null ? null : await this.probeResidentModel(preset);
         const modelReady = expectedModel === null || (card !== 'busy' && card?.id === expectedModel);
@@ -393,7 +409,8 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
     const waitedFor = expectedModel === null
       ? `Preset '${preset.id}' points at an external server whose process probe never answered.`
       : `Preset '${preset.id}' never reported its expected resident model '${expectedModel}'.`;
-    throw new Error(`Timed out waiting for the TabbyAPI process. ${waitedFor}`);
+    throw runtimeFailure(new Error(`Timed out waiting for the TabbyAPI process. ${waitedFor}`),
+      DIAGNOSTIC_CODES.startupTimeout, this.recorder?.runId);
   }
 
   private async loadPreset(preset: ModelRuntimePreset): Promise<void> {
@@ -402,7 +419,7 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
       const request = this.adapter.buildLoadRequest(preset);
       if (this.shouldManage(preset)) {
         // A one-shot check gets the load budget: a busy engine answers late, and an abandoned probe only adds load.
-        assertResidentMatches(await this.client.getResidentModel(getBaseUrl(preset), preset.StartupTimeoutMs), request);
+        assertResidentMatches(await this.client.getResidentModel(getBaseUrl(preset), preset.StartupTimeoutMs, this.recorder?.runId), request);
         if (preset.SpeculativeEnabled) await this.assertDraftingActive(preset);
       } else {
         await this.client.load(getBaseUrl(preset), request, preset.StartupTimeoutMs);
@@ -411,14 +428,14 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
       this.transitionModelTo('ready');
     } catch (error) {
       this.transitionModelTo('failed');
-      throw error;
+      throw runtimeFailure(toError(error), DIAGNOSTIC_CODES.modelLoad, this.recorder?.runId);
     }
   }
 
   /** Polls the resident card, or 'busy' when the probe times out: a cold first generation blocks the engine's HTTP loop for seconds. */
   private async probeResidentModel(preset: ModelRuntimePreset): Promise<TabbyModelCard | null | 'busy'> {
     try {
-      return await this.client.getResidentModel(getBaseUrl(preset), preset.HealthcheckTimeoutMs);
+      return await this.client.getResidentModel(getBaseUrl(preset), preset.HealthcheckTimeoutMs, this.recorder?.runId);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'TimeoutError') return 'busy';
       throw error;

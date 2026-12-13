@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { formatProviderDiagnostic, readProviderDiagnostic } from '../llm-protocol/provider-diagnostic.ts';
 import { getErrorMessage } from '../lib/errors.ts';
 import { insertEngineEvent, type EngineEventInput } from '../state/engine-events.ts';
 import type { InferenceRunStatus, InferenceRunStreamKind } from '../state/inference-runs.ts';
@@ -40,6 +41,7 @@ export class TabbyRunRecorder extends InferenceRunRecorder {
   /** Each disk cache problem is recorded once per engine run, though the engine keeps reporting it. */
   private readonly diskCacheProblems = new Set<'budget' | 'space'>();
   private lastEngineErrorLine: string | null = null;
+  private stderrDrained = false;
   private readyReached = false;
   private engineStderrEnd: Promise<void> = Promise.resolve();
 
@@ -50,6 +52,17 @@ export class TabbyRunRecorder extends InferenceRunRecorder {
   /** The last Python exception line the engine wrote to stderr, e.g. `RuntimeError: ...`. */
   lastEngineError(): string | null {
     return this.lastEngineErrorLine;
+  }
+
+  private terminalException(): string | null {
+    const last = this.recentStderrLines.at(-1);
+    return this.stderrDrained && last?.replace(TRACEBACK_PREFIX, '') === this.lastEngineErrorLine ? this.lastEngineErrorLine : null;
+  }
+
+  exitDiagnostic(status: string): string {
+    const trace = this.terminalException() ? this.recentStderrLines : [];
+    const diagnostic = readProviderDiagnostic({ message: status, trace });
+    return formatProviderDiagnostic(diagnostic, { code: 'tabby_process_exit', instanceId: this.runId });
   }
 
   override attachEngineStdout(stream: NodeJS.ReadableStream | null): void {
@@ -76,13 +89,18 @@ export class TabbyRunRecorder extends InferenceRunRecorder {
 
   /** An engine that was ready and then failed without being stopped is recorded as an engine exit. */
   override finish(options: { status: InferenceRunStatus; exitCode?: number | null; errorMessage?: string | null; baseUrl?: string | null }): void {
-    if (options.status === 'ready') this.readyReached = true;
+    if (options.status === 'ready') {
+      this.readyReached = true;
+      this.recentStderrLines.length = 0;
+    }
     if (options.status === 'failed' && this.readyReached) {
-      const engineError = this.lastEngineErrorLine === null ? '' : `: ${this.lastEngineErrorLine}`;
+      const status = `Engine exited with code ${String(options.exitCode ?? null)}`;
+      const exception = this.terminalException();
+      const terminal = exception && readProviderDiagnostic(exception).message;
       this.recordEngineEvent({
         kind: 'engine_exit', inferenceRunId: this.runId, runId: null, turn: null,
-        summary: `Engine exited with code ${String(options.exitCode ?? null)}${engineError}`,
-        detail: this.recentStderrLines.join('\n'),
+        summary: terminal ? `${status}: ${terminal}` : status,
+        detail: this.exitDiagnostic(status),
       });
     }
     super.finish(options);
@@ -103,6 +121,7 @@ export class TabbyRunRecorder extends InferenceRunRecorder {
   private endEngineStream(streamKind: EngineStreamKind): void {
     this.observeEngineText(streamKind, '\n');
     this.closeErrorRecord(streamKind);
+    if (streamKind === 'engine_stderr') this.stderrDrained = true;
   }
 
   private observeEngineText(streamKind: EngineStreamKind, chunkText: string): void {
@@ -116,7 +135,8 @@ export class TabbyRunRecorder extends InferenceRunRecorder {
     const isException = PYTHON_EXCEPTION_LINE.test(exceptionCandidate) && !CLIENT_DISCONNECT_EXCEPTION.test(exceptionCandidate);
     if (streamKind === 'engine_stderr') {
       if (isException) this.lastEngineErrorLine = exceptionCandidate;
-      this.recentStderrLines.push(line);
+      if (LOG_RECORD_START.test(line) || line.startsWith('Traceback ')) this.recentStderrLines.length = 0;
+      if (line.trim()) this.recentStderrLines.push(line);
       if (this.recentStderrLines.length > EXIT_DETAIL_LINES) this.recentStderrLines.shift();
     }
     this.observeDiskCacheLine(line);
@@ -140,8 +160,9 @@ export class TabbyRunRecorder extends InferenceRunRecorder {
     if (record.clientDisconnect || record.message === NO_MODEL_REPLY) return;
     this.recordEngineEvent({
       kind: 'engine_error', inferenceRunId: this.runId, runId: null, turn: null,
-      summary: record.exception === null ? record.message : `${record.message} — ${record.exception}`,
-      detail: record.lines.join('\n'),
+      summary: readProviderDiagnostic(record.exception === null ? record.message : `${record.message} — ${record.exception}`).message,
+      detail: formatProviderDiagnostic(readProviderDiagnostic({ message: record.message, trace: record.lines }),
+        { code: 'tabby_engine_error', instanceId: this.runId }),
     });
   }
 

@@ -1,4 +1,5 @@
 import type { StreamErrorFrame } from './stream-error-frame.ts';
+import { formatProviderDiagnostic } from './provider-diagnostic.ts';
 
 export type ProviderStreamDegenerateReason = 'no_frames' | 'missing_done_sentinel';
 
@@ -52,51 +53,33 @@ export class ProviderStreamDeadlineError extends Error {
 /** OpenAI's code for a prompt that exceeds the served context window. */
 export const CONTEXT_LENGTH_EXCEEDED_CODE = 'context_length_exceeded';
 
-/**
- * The provider terminated the stream with an `{"error": ...}` frame. The server
- * failed; the message is whatever it chose to tell us.
- */
+/** Preserve the original server message separately from the diagnostic used for display. */
 export class ProviderStreamErrorFrameError extends Error {
   readonly url: string;
   readonly serverMessage: string;
   readonly serverCode: string | null;
+  readonly requestId?: string;
 
-  constructor(
-    url: string,
-    serverMessage: string,
-    serverCode: string | null,
-  ) {
-    super(
-      `Provider stream returned an error frame: ${serverMessage} `
-      + `(code=${serverCode ?? 'none'}, url=${url})`,
-    );
+  constructor(url: string, frame: StreamErrorFrame, requestId?: string) {
+    const prefix = frame.code === CONTEXT_LENGTH_EXCEEDED_CODE
+      ? 'Provider rejected the prompt as too long' : 'Provider stream returned an error frame';
+    super(`${prefix}: ${formatProviderDiagnostic(frame, { code: 'generation_failed', requestId })}`);
+    this.name = new.target.name;
     this.url = url;
-    this.serverMessage = serverMessage;
-    this.serverCode = serverCode;
-    this.name = 'ProviderStreamErrorFrameError';
+    this.serverMessage = frame.message;
+    this.serverCode = frame.code;
+    this.requestId = frame.requestId ?? requestId;
+  }
+
+  get retryMessage(): string {
+    return this.serverMessage;
   }
 }
 
-/**
- * The provider rejected the prompt as longer than its context window. Unlike a
- * server abort this is our bug: the prompt budget let an over-length request
- * through. Kept distinct so budget failures stay greppable in run_logs.
- */
-export class ProviderContextLengthError extends Error {
-  readonly url: string;
-  readonly serverMessage: string;
+export class ProviderContextLengthError extends ProviderStreamErrorFrameError {}
 
-  constructor(url: string, serverMessage: string) {
-    super(`Provider rejected the prompt as too long: ${serverMessage} (url=${url})`);
-    this.url = url;
-    this.serverMessage = serverMessage;
-    this.name = 'ProviderContextLengthError';
-  }
-}
-
-/** Maps a parsed error frame onto the failure class that matches its cause. */
-export function buildStreamErrorFrameError(url: string, frame: StreamErrorFrame): Error {
+export function buildStreamErrorFrameError(url: string, frame: StreamErrorFrame, requestId?: string): ProviderStreamErrorFrameError {
   return frame.code === CONTEXT_LENGTH_EXCEEDED_CODE
-    ? new ProviderContextLengthError(url, frame.message)
-    : new ProviderStreamErrorFrameError(url, frame.message, frame.code);
+    ? new ProviderContextLengthError(url, frame, requestId)
+    : new ProviderStreamErrorFrameError(url, frame, requestId);
 }

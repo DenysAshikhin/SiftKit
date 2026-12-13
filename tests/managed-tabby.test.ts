@@ -649,7 +649,13 @@ test('managed Tabby refuses to launch a preset whose thinking settings the chat 
 
     await assert.rejects(
       fixture.runtime.ensurePresetReady({ ...fixture.exl3Preset, Reasoning: 'on', ReasoningEffort: 'xhigh' }),
-      /ReasoningEffort=xhigh is not distinguished by .* chat template; use low, high, max or UnlockAllSettings/u,
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /ReasoningEffort=xhigh is not distinguished by .* chat template; use low, high, max or UnlockAllSettings/u);
+        assert.match(error.message, /code=tabby_startup_failed/u);
+        assert.ok(!error.message.includes(root));
+        return true;
+      },
     );
     assert.equal(fixture.runtime.getProcessState(), 'failed');
   });
@@ -674,9 +680,8 @@ test('managed Tabby names the engine exception when the process exits during sta
       exitStderrLine: 'RuntimeError: Insufficient VRAM in split for model and cache',
       exitCode: 1,
     });
-    await assert.rejects(fixture.runtime.ensurePresetReady(fixture.exl3Preset), {
-      message: 'TabbyAPI exited unexpectedly (code=1, signal=null): RuntimeError: Insufficient VRAM in split for model and cache',
-    });
+    await assert.rejects(fixture.runtime.ensurePresetReady(fixture.exl3Preset),
+      /TabbyAPI exited unexpectedly \(code=1, signal=null\).*code=tabby_process_exit, instance=[\da-f-]+, exception=RuntimeError, cause=Insufficient VRAM in split for model and cache/u);
   });
 });
 
@@ -688,9 +693,8 @@ test('managed Tabby names the engine exception even when stderr drains after the
       stderrAfterExit: true,
       exitCode: 1,
     });
-    await assert.rejects(fixture.runtime.ensurePresetReady(fixture.exl3Preset), {
-      message: 'TabbyAPI exited unexpectedly (code=1, signal=null): RuntimeError: Insufficient VRAM in split for model and cache',
-    });
+    await assert.rejects(fixture.runtime.ensurePresetReady(fixture.exl3Preset),
+      /TabbyAPI exited unexpectedly \(code=1, signal=null\).*code=tabby_process_exit, instance=[\da-f-]+, exception=RuntimeError, cause=Insufficient VRAM in split for model and cache/u);
   });
 });
 
@@ -1067,7 +1071,7 @@ test('overlapping starts make one RAM disk; a declined one fails them all, leave
     fixture.ramDisk.failNext = 'create';
     const declined = await Promise.allSettled([1, 2, 3].map(() => fixture.runtime.ensurePresetReady(preset)));
     assert.deepEqual(declined.map((result) => result.status === 'rejected' && String(result.reason)),
-      Array.from({ length: 3 }, () => 'Error: create failed: The operation was canceled by the user.'));
+      Array.from({ length: 3 }, () => 'Error: create failed: The operation was canceled by the user. (code=tabby_startup_failed)'));
     assert.equal(creates(), 1);
     assert.equal(fixture.launcher.launches.length, 0);
     // GET /config retries nothing while the process reads failed.

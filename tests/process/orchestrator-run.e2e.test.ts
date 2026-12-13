@@ -22,6 +22,7 @@ import {
   type OrchestratorVerificationCheck,
 } from '@siftkit/contracts';
 import { DEFAULT_MAX_INVALID_RESPONSES } from '../../src/repo-search/engine/runtime-profile.ts';
+import { renderOrchestratorResult } from '../../src/cli/run-orchestrator.ts';
 import { runCli } from '../../src/cli/dispatch.ts';
 import { parseJsonText, parseJsonValueText } from '../../src/lib/json.ts';
 import { JsonObjectSchema, type JsonObject } from '../../src/lib/json-types.ts';
@@ -1077,7 +1078,8 @@ test('an exception during worker execution is recorded separately from a failed 
   const { engine } = context;
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }),
     { content: '{"status":"blocked","reason":"The worker could not execute."}' }]);
-  engine.children.push(new Error('Worker provider disconnected.'));
+  const message = 'Worker provider disconnected. (code=transport_error, request_id=worker-283)';
+  engine.children.push(new Error(message));
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
   assert.equal(state.attempts.length, 1);
   const result = state.attempts[0]?.result;
@@ -1085,6 +1087,7 @@ test('an exception during worker execution is recorded separately from a failed 
   assert.equal(result?.endReason, 'execution_error');
   assert.match(result?.workerOutput ?? '', /Worker provider disconnected/u);
   assert.match(engine.parentToolOutputs()[1] ?? '', /Worker provider disconnected/u);
+  assert.ok(renderOrchestratorResult(state, Date.now()).includes(message));
 });
 
 test('an engine failure in the orchestrator conversation fails the run as infrastructure', async (t) => {

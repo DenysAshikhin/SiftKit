@@ -86,7 +86,9 @@ export class TransientProviderHttpError extends Error {
 }
 
 export function isTransientProviderError(error: Error): boolean {
-  const message = error.message.toUpperCase();
+  // Supplemental traceback text can mention a network code even when the request itself was not retryable.
+  const original = 'retryMessage' in error && typeof error.retryMessage === 'string' ? error.retryMessage : error.message;
+  const message = original.toUpperCase();
   const code = String(readErrorString(error, 'code') ?? '').toUpperCase();
   if (TRANSIENT_PROVIDER_ERROR_CODES.some((item) => message.includes(item) || code === item)) {
     return true;

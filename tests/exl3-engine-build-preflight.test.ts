@@ -120,7 +120,12 @@ test('managed Tabby reports a missing configured Python interpreter before check
         BaseUrl: `http://127.0.0.1:${port}`,
         Model: 'model-a',
         ModelPath: path.join(root, 'model-a'),
-      }), new RegExp(`Configured EXL3 Python interpreter does not exist: ${missingPythonPath.replaceAll('\\', '\\\\')}`, 'u'));
+      }), (error) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /Configured EXL3 Python interpreter does not exist\. \(code=tabby_startup_failed\)/u);
+        assert.ok(!error.message.includes(root));
+        return true;
+      });
       assert.deepEqual(fakeTabby.launcher.launches, []);
       assert.equal(runtime.getProcessState(), 'failed');
     } finally {
