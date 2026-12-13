@@ -1,4 +1,5 @@
 import type { MutableJsonObject } from '../lib/json-types.ts';
+import { parseJsonValueText } from '../lib/json.ts';
 import type { InferenceToolCall } from './types.ts';
 import { INTERACTIVE_REPO_TOOL_NAMES, WEB_CHAT_TOOL_NAMES } from '../planner-protocol/repo-search.ts';
 
@@ -62,7 +63,10 @@ type ParsedReplayCommand = {
  * synthetic `<tool> key=<json>` form built by buildRepoToolRequestedCommand.
  */
 const REPLAY_NATIVE_TOOL_NAMES = new Set<string>([...INTERACTIVE_REPO_TOOL_NAMES, ...WEB_CHAT_TOOL_NAMES]);
-const REPLAY_ARGUMENT_PATTERN = /([A-Za-z][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|true|false|-?\d+(?:\.\d+)?)/gu;
+const QUOTED = /"(?:\\.|[^"\\])*"/u.source;
+const REPLAY_ARGUMENT_PATTERN = new RegExp(
+  String.raw`\s+([A-Za-z][A-Za-z0-9_]*)=(${QUOTED}|\[${QUOTED}(?:,${QUOTED})*\]|true|false|-?\d+(?:\.\d+)?)`, 'gyu',
+);
 
 export function buildReplayToolCall(input: ReplayToolCallInput): InferenceToolCall {
   const parsed = parseReplayCommand(input.command);
@@ -91,16 +95,16 @@ function parseReplayCommand(command: string): ParsedReplayCommand | null {
 
 function parseNativeReplayArguments(argumentText: string): MutableJsonObject | null {
   const args: MutableJsonObject = {};
-  let matched = false;
+  let consumed = 0;
   for (const match of argumentText.matchAll(REPLAY_ARGUMENT_PATTERN)) {
     try {
-      args[match[1]] = JSON.parse(match[2]);
+      args[match[1]] = parseJsonValueText(match[2]);
     } catch {
       return null;
     }
-    matched = true;
+    consumed += match[0].length;
   }
-  return matched ? args : null;
+  return consumed > 0 && consumed === argumentText.length ? args : null;
 }
 
 function getFirstCommandToken(command: string): string {

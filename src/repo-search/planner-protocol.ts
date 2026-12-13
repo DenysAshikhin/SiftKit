@@ -126,8 +126,8 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   grep: buildRepoToolDefinition({
     toolName: 'grep',
-    description: 'Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignored paths are excluded automatically. Output is capped at limit matches (default 100).',
-    exampleArgs: { pattern: 'buildPlanner', path: 'src', glob: '*.ts', context: 2 },
+    description: 'Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignored paths are excluded automatically. Use context for symmetric lines, or before/after for asymmetric lines; these modes cannot be combined. Set filesOnly to return each matching filename once. maxLines caps displayed lines; limit caps matches or filenames (default 100).',
+    exampleArgs: { pattern: 'buildPlanner', path: 'src', glob: '*.ts', before: 1, after: 2, maxLines: 120 },
   }),
   find: buildRepoToolDefinition({
     toolName: 'find',
@@ -136,8 +136,8 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   ls: buildRepoToolDefinition({
     toolName: 'ls',
-    description: "List directory contents one level deep. Entries are sorted alphabetically with a '/' suffix on directories, dotfiles included. Output is capped at limit entries (default 500). Files end with their line count; directories do not.",
-    exampleArgs: { path: 'src' },
+    description: "List directory contents one level deep, optionally filtered by a case-insensitive glob on immediate names. Entries are sorted alphabetically with a '/' suffix on directories, dotfiles included, and output is capped at limit entries (default 500). Files end with their line count; directories do not. To count specific files in one call, pass path as a non-empty bounded array of file names; every named file must be inside the repository, unignored, and readable, and no file is omitted.",
+    exampleArgs: { path: 'src', glob: '*.ts', limit: 50 },
   }),
   write: buildRepoToolDefinition({
     toolName: 'write',
@@ -161,8 +161,8 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   git: buildRepoToolDefinition({
     toolName: 'git',
-    description: 'Inspect repository state with one typed read-only operation: status, log, show, diff, blame, grep, or ls_files.',
-    exampleArgs: { operation: 'status' },
+    description: 'Inspect repository state with one typed read-only operation: status (stable porcelain v1, optionally scoped and line-limited), log, show, diff (optionally stat and path-scoped), blame, grep, or ls_files. Git flags cannot be supplied; path scopes are literal repository-relative paths.',
+    exampleArgs: { operation: 'status', path: ['src', 'README.md'], limit: 20 },
   }),
   web_search: buildRepoToolDefinition({
     toolName: 'web_search',

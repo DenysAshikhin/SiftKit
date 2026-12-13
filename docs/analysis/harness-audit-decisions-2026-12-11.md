@@ -58,11 +58,11 @@ Keep explicit background startup for long-lived services and retain manual escal
 
 ## 5B. Keep read-only shell restrictions and close structured tool gaps
 
-Agreed approach, pending implementation. Keep the read-only restriction on `run` and `run_check`. Use existing structured operations where possible, including multiple independent calls in one response. Add only the capabilities needed to cover the observed requests. Preserve repository boundaries, output limits and the structured Git argument restrictions.
+Read-only shell requests remain restricted in both `run` and `run_check`. Send independent structured calls together. Use `ls` with a file array for line counts or a directory and `glob` to filter immediate entries. Git status uses porcelain v1. Both status and diff accept a single path or an array of literal paths, and diff accepts `stat`. Arrays are limited to 32 paths. Use `grep` with `filesOnly` for matching names or `before`, `after` and `maxLines` for bounded context.
 
 ### Regression cases
 
-Use all 11 rejected calls as behavioral test cases. Each reference gives the run prefix and turn. Verify the agent can obtain the requested information through structured calls while the original read-only shell call still fails with a useful tool suggestion.
+The tests in `tests/process/*-audit-cases.test.ts` exercise the 11 original shell requests and their structured equivalents. The two identical porcelain requests are retained because they occurred in separate runs.
 
 | Run and turn | Required coverage |
 |---|---|

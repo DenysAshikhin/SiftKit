@@ -11,6 +11,7 @@ import type {
 } from '../src/llm-protocol/types.ts';
 import { CLEAN_STREAM_STOP, INFERENCE_PROTOCOL_FORMAT } from '../src/llm-protocol/types.ts';
 import { buildReplayToolCall, containsToolCallMarkup } from '../src/llm-protocol/tool-call-parser.ts';
+import { formatToolCommand } from '../src/repo-search/engine/tool-command.ts';
 import { InferenceClient } from '../src/llm-protocol/inference-client.ts';
 import { HttpResponseError, type FullJsonResponse, type RequestJsonOptions, type SseStreamOptions } from '../src/lib/http-client.ts';
 import type { JsonValue } from '../src/lib/json-types.ts';
@@ -75,6 +76,15 @@ test('llm protocol types model text, reasoning, and tool-call responses', () => 
   assert.equal(response.toolCalls[0]?.function.name, 'grep');
 });
 
+test('replay preserves a path array and never accepts a partial path list', () => {
+  const path = ['src/a b.ts', 'examples/x]y.ts', 'docs/a"quoted".ts', 'src\\folder', 'x,stat=true'];
+  const command = formatToolCommand('git', [['operation', 'diff'], ['path', path], ['stat', true]]);
+  const replay = buildReplayToolCall({ id: 'scoped', command });
+  assert.equal(replay.function.arguments, JSON.stringify({ operation: 'diff', path, stat: true }));
+  assert.throws(() => buildReplayToolCall({ id: 'bad', command: 'git operation="diff" path=["a" stat=true' }),
+    /Cannot replay/u);
+});
+
 test('replay tool-call helper emits real tool protocol names and rejects unknown commands', () => {
   const searchCall = buildReplayToolCall({ id: 'call_search', command: 'web_search query="local inference"' });
   const fetchCall = buildReplayToolCall({ id: 'call_fetch', command: 'web_fetch url="https://example.test/page"' });
@@ -82,7 +92,7 @@ test('replay tool-call helper emits real tool protocol names and rejects unknown
   const gitCall = buildReplayToolCall({ id: 'call_git', command: 'git operation="status"' });
   const writeCall = buildReplayToolCall({ id: 'call_write', command: 'write path="note.txt" bytes=8 sha="abcd1234"' });
   const editCall = buildReplayToolCall({ id: 'call_edit', command: 'edit path="note.txt" edits=2 sha="efgh5678"' });
-  const runCall = buildReplayToolCall({ id: 'call_run', command: 'run command="npm test" outputMode="full" timeoutMs=30000' });
+  const runCall = buildReplayToolCall({ id: 'call_run', command: 'run command="npm test" cwd="dashboard" timeoutMs=30000' });
 
   assert.equal(searchCall.function.name, 'web_search');
   assert.equal(searchCall.function.arguments, '{"query":"local inference"}');
@@ -97,7 +107,7 @@ test('replay tool-call helper emits real tool protocol names and rejects unknown
   assert.equal(editCall.function.name, 'edit');
   assert.equal(editCall.function.arguments, '{"path":"note.txt","edits":2,"sha":"efgh5678"}');
   assert.equal(runCall.function.name, 'run');
-  assert.equal(runCall.function.arguments, '{"command":"npm test","outputMode":"full","timeoutMs":30000}');
+  assert.equal(runCall.function.arguments, '{"command":"npm test","cwd":"dashboard","timeoutMs":30000}');
   assert.throws(
     () => buildReplayToolCall({ id: 'call_unknown', command: 'not-a-tool: x' }),
     /Cannot replay unknown persisted tool command/u,

@@ -230,6 +230,18 @@ test('a redirect to cmd\'s nul device is refused, since bash writes a file named
   }
 });
 
+test('both shell tools point rejected reads to the structured options that cover them', () => {
+  for (const [command, guidance] of [
+    ['wc -l a.ts b.ts', /ls.*path.*array/u],
+    ['ls tests | grep -i route', /ls.*glob/u],
+    ['grep -An test src', /grep.*before.*after.*filesOnly/u],
+    ['git status --short; git diff --stat', /git.*stat.*path/u],
+  ] as const) {
+    assert.match(findShellReadCommand(run(command)) ?? '', guidance);
+    assert.match(findShellReadCommand({ toolName: 'run_check', args: { command, cwd: '.' } }) ?? '', guidance);
+  }
+});
+
 test('tools other than run and run_check are not judged', () => {
   assert.equal(findShellCommandProblem({ toolName: 'read', args: { path: '../x.txt' } }, makeRoot()), null);
 });

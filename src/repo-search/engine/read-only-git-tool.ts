@@ -5,6 +5,7 @@ import {
   isRepoRelativePathIgnored,
   resolveRepoScopedPath,
 } from './repo-paths.ts';
+import { formatToolCommand, type CommandArg } from './tool-command.ts';
 import type { RepoToolExecution } from './repo-tools.ts';
 
 export const SAFE_GIT_BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--no-optional-locks'];
@@ -25,14 +26,11 @@ type RejectedGitInvocation = {
   reason: string;
 };
 
-function quote(value: string | number | boolean): string {
-  return typeof value === 'string' ? JSON.stringify(value) : String(value);
-}
-
 export function buildReadOnlyGitCommand(args: GitToolArgs): string {
-  const fields: Array<[string, string | number | boolean | undefined]> = [];
+  const fields: CommandArg[] = [];
   switch (args.operation) {
     case 'status':
+      fields.push(['path', args.path], ['limit', args.limit]);
       break;
     case 'log':
       fields.push(['limit', args.limit], ['ref', args.ref], ['path', args.path], ['patches', args.patches]);
@@ -41,7 +39,7 @@ export function buildReadOnlyGitCommand(args: GitToolArgs): string {
       fields.push(['ref', args.ref], ['path', args.path]);
       break;
     case 'diff':
-      fields.push(['base', args.base], ['target', args.target], ['path', args.path]);
+      fields.push(['base', args.base], ['target', args.target], ['path', args.path], ['stat', args.stat]);
       break;
     case 'blame':
       fields.push(['path', args.path], ['startLine', args.startLine], ['endLine', args.endLine]);
@@ -56,10 +54,7 @@ export function buildReadOnlyGitCommand(args: GitToolArgs): string {
       fields.push(['path', args.path], ['limit', args.limit]);
       break;
   }
-  return ['git', `operation=${quote(args.operation)}`, ...fields
-    .filter((field): field is [string, string | number | boolean] => field[1] !== undefined)
-    .map(([key, value]) => `${key}=${quote(value)}`)]
-    .join(' ');
+  return formatToolCommand('git', [['operation', args.operation], ...fields]);
 }
 
 export function scrubGitEnvironment(): Record<string, string> {
@@ -90,6 +85,21 @@ function resolveGitPath(
   return { ok: true, path: resolved.relativePath || '.' };
 }
 
+function resolveGitPaths(
+  repoRoot: string,
+  ignorePolicy: IgnorePolicy,
+  rawPath: string | readonly string[],
+): { ok: true; paths: string[] } | { ok: false; reason: string } {
+  const rawPaths = typeof rawPath === 'string' ? [rawPath] : rawPath;
+  const paths: string[] = [];
+  for (const candidate of rawPaths) {
+    const resolved = resolveGitPath(repoRoot, ignorePolicy, candidate);
+    if (!resolved.ok) return resolved;
+    paths.push(resolved.path);
+  }
+  return { ok: true, paths };
+}
+
 export function buildReadOnlyGitInvocation(
   repoRoot: string,
   ignorePolicy: IgnorePolicy,
@@ -97,40 +107,42 @@ export function buildReadOnlyGitInvocation(
 ): GitInvocation | RejectedGitInvocation {
   const command = buildReadOnlyGitCommand(args);
   const pathValue = 'path' in args ? args.path : undefined;
-  const resolvedPath = pathValue === undefined ? undefined : resolveGitPath(repoRoot, ignorePolicy, pathValue);
-  if (resolvedPath && !resolvedPath.ok) {
-    return { ok: false, command, reason: resolvedPath.reason };
+  const resolvedPaths = pathValue === undefined ? undefined : resolveGitPaths(repoRoot, ignorePolicy, pathValue);
+  if (resolvedPaths && !resolvedPaths.ok) {
+    return { ok: false, command, reason: resolvedPaths.reason };
   }
-  const path = resolvedPath?.path;
+  const paths = resolvedPaths?.paths;
+  const firstPath = paths?.[0];
   const operationArgs: string[] = [];
   let outputLimit: number | undefined;
 
   switch (args.operation) {
     case 'status':
-      operationArgs.push('status', '--short');
+      operationArgs.push('status', '--porcelain=v1');
+      outputLimit = args.limit;
       break;
     case 'log':
       operationArgs.push('log');
       if (args.patches) operationArgs.push(...DIFF_SAFETY_ARGS, '-p');
       operationArgs.push('--oneline', '-n', String(args.limit ?? DEFAULT_LOG_LIMIT));
       if (args.ref) operationArgs.push(args.ref);
-      if (path) operationArgs.push('--', path);
       break;
     case 'show':
-      operationArgs.push('show', ...DIFF_SAFETY_ARGS, args.path ? `${args.ref}:${path}` : args.ref);
+      operationArgs.push('show', ...DIFF_SAFETY_ARGS, firstPath === undefined ? args.ref : `${args.ref}:${firstPath}`);
       break;
     case 'diff':
       operationArgs.push('diff', ...DIFF_SAFETY_ARGS);
+      if (args.stat) operationArgs.push('--stat');
       if (args.base) operationArgs.push(args.base);
       if (args.target) operationArgs.push(args.target);
-      if (path) operationArgs.push('--', path);
       break;
     case 'blame':
       operationArgs.push('blame', ...DIFF_SAFETY_ARGS);
       if (args.startLine !== undefined && args.endLine !== undefined) {
         operationArgs.push('-L', `${args.startLine},${args.endLine}`);
       }
-      operationArgs.push('--', path ?? '.');
+      if (firstPath === undefined) throw new Error('Git blame requires a resolved path.');
+      operationArgs.push('--', firstPath);
       break;
     case 'grep':
       operationArgs.push('grep');
@@ -138,14 +150,15 @@ export function buildReadOnlyGitInvocation(
       if (args.limit !== undefined) operationArgs.push('-m', String(args.limit));
       operationArgs.push('-e', args.pattern);
       if (args.ref) operationArgs.push(args.ref);
-      if (path) operationArgs.push('--', path);
       outputLimit = args.limit;
       break;
     case 'ls_files':
       operationArgs.push('ls-files');
-      if (path) operationArgs.push('--', path);
       outputLimit = args.limit;
       break;
+  }
+  if (paths && args.operation !== 'show' && args.operation !== 'blame') {
+    operationArgs.push('--', ...paths.map((path) => `:(literal)${path}`));
   }
 
   return {
@@ -187,12 +200,15 @@ export class ReadOnlyGitTool {
       abortSignal: this.#abortSignal,
       env: invocation.env,
     });
+    const capturedOutput = args.operation === 'status' && result.exitCode === 0
+      ? result.stdout
+      : result.output;
     return {
       ok: true,
       requestedCommand: invocation.command,
       command: invocation.command,
       exitCode: result.exitCode,
-      output: capOutputLines(result.output, invocation.outputLimit),
+      output: capOutputLines(capturedOutput, invocation.outputLimit),
       toolType: 'git',
       outputUnit: 'lines',
     };

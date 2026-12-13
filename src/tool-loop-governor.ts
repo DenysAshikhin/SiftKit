@@ -179,8 +179,7 @@ function filterDecorativeLines(body: string): string {
     .split('\n')
     .filter((line) => !isHttpClientLogLine(line))
     .filter((line) => line.trim().length > 0)
-    .join('\n')
-    .trim();
+    .join('\n');
 }
 
 export function buildPromptToolResult(options: BuildPromptToolResultOptions): string {

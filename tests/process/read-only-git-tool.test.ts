@@ -45,7 +45,7 @@ test('read-only git invocation uses fixed safety arguments and a scrubbed enviro
     if (!invocation.ok) return;
     assert.deepEqual(invocation.args.slice(0, BASE_ARGS.length), BASE_ARGS);
     assert.deepEqual(invocation.args.slice(BASE_ARGS.length), [
-      'grep', '-m', '3', '-e', '--open-files-in-pager=unsafe', 'HEAD', '--', 'src',
+      'grep', '-m', '3', '-e', '--open-files-in-pager=unsafe', 'HEAD', '--', ':(literal)src',
     ]);
     assert.equal(Object.keys(invocation.env).some((key) => key.toUpperCase().startsWith('GIT_')), false);
   } finally {
@@ -75,18 +75,18 @@ test('read-only git builds exact fixed argv for every operation', () => {
   const root = makeGitRepo();
   const policy = buildIgnorePolicy(root);
   const cases: Array<{ args: GitToolArgs; expected: string[] }> = [
-    { args: { operation: 'status' }, expected: ['status', '--short'] },
+    { args: { operation: 'status' }, expected: ['status', '--porcelain=v1'] },
     { args: { operation: 'log', limit: 2, ref: 'HEAD', path: 'src', patches: true },
-      expected: ['log', '--no-ext-diff', '--no-textconv', '-p', '--oneline', '-n', '2', 'HEAD', '--', 'src'] },
+      expected: ['log', '--no-ext-diff', '--no-textconv', '-p', '--oneline', '-n', '2', 'HEAD', '--', ':(literal)src'] },
     { args: { operation: 'show', ref: 'HEAD', path: 'src/file.ts' },
       expected: ['show', '--no-ext-diff', '--no-textconv', 'HEAD:src/file.ts'] },
     { args: { operation: 'diff', base: 'HEAD~1', target: 'HEAD', path: 'src' },
-      expected: ['diff', '--no-ext-diff', '--no-textconv', 'HEAD~1', 'HEAD', '--', 'src'] },
+      expected: ['diff', '--no-ext-diff', '--no-textconv', 'HEAD~1', 'HEAD', '--', ':(literal)src'] },
     { args: { operation: 'blame', path: 'src/file.ts', startLine: 1, endLine: 2 },
       expected: ['blame', '--no-ext-diff', '--no-textconv', '-L', '1,2', '--', 'src/file.ts'] },
     { args: { operation: 'grep', pattern: 'needle', ref: 'HEAD', path: 'src', ignoreCase: true, limit: 4 },
-      expected: ['grep', '-i', '-m', '4', '-e', 'needle', 'HEAD', '--', 'src'] },
-    { args: { operation: 'ls_files', path: 'src', limit: 3 }, expected: ['ls-files', '--', 'src'] },
+      expected: ['grep', '-i', '-m', '4', '-e', 'needle', 'HEAD', '--', ':(literal)src'] },
+    { args: { operation: 'ls_files', path: 'src', limit: 3 }, expected: ['ls-files', '--', ':(literal)src'] },
   ];
   for (const fixture of cases) {
     const invocation = buildReadOnlyGitInvocation(root, policy, fixture.args);

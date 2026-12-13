@@ -167,6 +167,18 @@ test('TaskCommandSchema rejects a negative or fractional promptTokenCount', () =
   assert.equal(TaskCommandSchema.safeParse({ ...base, promptTokenCount: 1.5 }).success, false);
 });
 
+test('porcelain status keeps both status columns in the transcript and command history', async () => {
+  const root = createManagedTempDir('siftkit-porcelain-');
+  const output = ' M src/a.ts\nM  src/b.ts';
+  const { processor, commands, transcript } = makeProcessor(root, ['git'], 'repo-search', null,
+    { 'git operation="status"': { exitCode: 0, stdout: output + '\n', stderr: '' } });
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'git_status', toolName: 'git', args: { operation: 'status' } }], '', 0, false);
+  for (const text of [commands[0]?.output, commands[0]?.promptOutput, transcript.getMessages().find((message) => message.role === 'tool')?.content]) {
+    assert.ok(typeof text === 'string');
+    assert.equal(text.split('\n').slice(0, 2).join('\n'), output);
+  }
+});
+
 test('a typed Git action executes through the native tool path', async () => {
   const root = createManagedTempDir('siftkit-git-prefix-');
   const { processor, commands, counters, events } = makeProcessor(

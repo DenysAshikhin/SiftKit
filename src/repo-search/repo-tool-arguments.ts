@@ -44,9 +44,15 @@ const DirectoryPathSchema = z.string().trim().transform((value) => (value === ''
 const CommandSchema = RequiredTrimmedTextSchema.transform(restoreModelCommandSeparators);
 const PositiveIntegerSchema = z.number().int().positive();
 const VerbatimNonEmptyTextSchema = z.string().min(1);
+const MAX_PATHS_PER_CALL = 32;
 const GitRefSchema = RequiredTrimmedTextSchema
   .refine((value) => !value.startsWith('-'), 'Git refs must not begin with "-".')
   .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value), 'Git refs must not contain ASCII control characters.');
+const GitPathSchema = PathSchema.refine((value) => !value.startsWith('-'), 'Git paths must not begin with "-".');
+const GitPathScopeSchema = z.union([
+  GitPathSchema,
+  z.array(GitPathSchema).min(1).max(MAX_PATHS_PER_CALL),
+]);
 
 export const ReadToolArgsSchema = z.object({
   path: PathSchema.describe('Path to the file to read, relative to the repository root'),
@@ -61,8 +67,19 @@ export const GrepToolArgsSchema = z.object({
   ignoreCase: z.boolean().describe('Case-insensitive search (default: true)').optional(),
   literal: z.boolean().describe('Treat pattern as a literal string instead of a regex (default: false)').optional(),
   context: z.number().int().nonnegative().describe('Number of lines to show before and after each match (default: 0)').optional(),
+  before: z.number().int().nonnegative().describe('Number of lines to show before each match; conflicts with context').optional(),
+  after: z.number().int().nonnegative().describe('Number of lines to show after each match; conflicts with context').optional(),
+  maxLines: PositiveIntegerSchema.describe('Maximum number of output lines, including any truncation notice').optional(),
+  filesOnly: z.boolean().describe('Return each matching filename once instead of matching lines').optional(),
   limit: PositiveIntegerSchema.describe('Maximum number of matches to return (default: 100)').optional(),
-}).strict();
+}).strict().superRefine((args, context) => {
+  if (args.context !== undefined && (args.before !== undefined || args.after !== undefined)) {
+    context.addIssue({ code: 'custom', message: 'context cannot be combined with before or after.' });
+  }
+  if (args.filesOnly === true && (args.context !== undefined || args.before !== undefined || args.after !== undefined || args.maxLines !== undefined)) {
+    context.addIssue({ code: 'custom', message: 'filesOnly cannot be combined with context, before, after, or maxLines.' });
+  }
+});
 
 export const FindToolArgsSchema = z.object({
   pattern: RequiredTrimmedTextSchema.describe("Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.test.ts'"),
@@ -71,9 +88,15 @@ export const FindToolArgsSchema = z.object({
 }).strict();
 
 export const LsToolArgsSchema = z.object({
-  path: DirectoryPathSchema.describe('Directory to list, relative to the repository root (default: repository root)').optional(),
+  path: z.union([
+    DirectoryPathSchema,
+    z.array(PathSchema).min(1).max(MAX_PATHS_PER_CALL),
+  ]).describe('Directory to list, or a non-empty bounded list of named files to count, relative to the repository root (default: repository root)').optional(),
+  glob: RequiredTrimmedTextSchema.describe('Case-insensitive glob filter for immediate directory names, applied before limit').optional(),
   limit: PositiveIntegerSchema.describe('Maximum number of entries to return (default: 500)').optional(),
-}).strict();
+}).strict().refine((args) => !Array.isArray(args.path) || args.glob === undefined, {
+  path: ['glob'], message: 'glob requires a directory path',
+});
 
 export const WriteToolArgsSchema = z.object({
   path: PathSchema.describe('Path to the file to write, relative to the repository root'),
@@ -127,28 +150,33 @@ export const JobToolArgsSchema = z.discriminatedUnion('action', [
 ]);
 
 export const GitToolArgsSchema = z.discriminatedUnion('operation', [
-  z.object({ operation: z.literal('status') }).strict(),
+  z.object({
+    operation: z.literal('status'),
+    path: GitPathScopeSchema.optional(),
+    limit: PositiveIntegerSchema.optional(),
+  }).strict(),
   z.object({
     operation: z.literal('log'),
     limit: PositiveIntegerSchema.optional(),
     ref: GitRefSchema.optional(),
-    path: PathSchema.optional(),
+    path: GitPathSchema.optional(),
     patches: z.boolean().optional(),
   }).strict(),
   z.object({
     operation: z.literal('show'),
     ref: GitRefSchema,
-    path: PathSchema.optional(),
+    path: GitPathSchema.optional(),
   }).strict(),
   z.object({
     operation: z.literal('diff'),
     base: GitRefSchema.optional(),
     target: GitRefSchema.optional(),
-    path: PathSchema.optional(),
+    path: GitPathScopeSchema.optional(),
+    stat: z.boolean().optional(),
   }).strict(),
   z.object({
     operation: z.literal('blame'),
-    path: PathSchema,
+    path: GitPathSchema,
     startLine: PositiveIntegerSchema.optional(),
     endLine: PositiveIntegerSchema.optional(),
   }).strict().superRefine((args, context) => {
@@ -162,13 +190,13 @@ export const GitToolArgsSchema = z.discriminatedUnion('operation', [
     operation: z.literal('grep'),
     pattern: RequiredTrimmedTextSchema,
     ref: GitRefSchema.optional(),
-    path: PathSchema.optional(),
+    path: GitPathSchema.optional(),
     ignoreCase: z.boolean().optional(),
     limit: PositiveIntegerSchema.optional(),
   }).strict(),
   z.object({
     operation: z.literal('ls_files'),
-    path: PathSchema.optional(),
+    path: GitPathSchema.optional(),
     limit: PositiveIntegerSchema.optional(),
   }).strict(),
 ]);

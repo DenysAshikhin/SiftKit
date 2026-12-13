@@ -224,7 +224,11 @@ test('repo-search tool registry exposes the pi tool surface and withholds the mu
   const ls = definitions.find((tool) => tool.function.name === 'ls');
   // Every ls argument is optional, so the generated schema omits `required` entirely.
   assert.equal(ls?.function.parameters.required, undefined);
-  assert.equal(asObject(asObject(ls?.function.parameters.properties).path).type, 'string');
+  const lsProperties = asObject(ls?.function.parameters.properties);
+  const paths = asObjectArray(asObject(lsProperties.path).anyOf);
+  assert.deepEqual(paths.map((schema) => schema.type), ['string', 'array']);
+  assert.equal(asObject(paths[1]?.items).type, 'string');
+  assert.equal(asObject(lsProperties.glob).type, 'string');
 
   const git = definitions.find((tool) => tool.function.name === 'git');
   const gitParameters = git?.function?.parameters;

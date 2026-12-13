@@ -285,9 +285,17 @@ export function findShellReadCommand(call: RepoNativeToolCall): string | null {
       first ??= head === 'git' ? `git ${subcommand}` : token;
     }
   }
-  return first === null ? null
-    : `\`${first}\` only reads: use your read, grep, find, ls, or git tool instead. run and run_check are for tests, builds, `
-      + 'and commands that execute or change something.';
+  if (first === null) return null;
+  const prefix = `\`${first}\` only reads: use your read, grep, find, ls, or git tool instead. `;
+  switch (first.toLowerCase()) {
+    case 'wc': return prefix + 'For line counts use ls with a path array of named files.';
+    case 'ls': return prefix + 'Filter ls with glob and limit. Send independent calls together.';
+    case 'grep':
+    case 'rg': return prefix + 'Use grep with before and after for context, or filesOnly for matching filenames.';
+    case 'git diff':
+    case 'git status': return prefix + 'Use git status for porcelain output and git diff with stat and a path array for scoped statistics.';
+    default: return prefix + 'Send independent read operations together.';
+  }
 }
 
 const SCRIPT_HOSTS = new Set(['node', 'tsx', 'python', 'python3', 'py', 'bun', 'deno', 'bash', 'sh']);

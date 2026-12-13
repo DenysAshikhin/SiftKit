@@ -28,6 +28,7 @@ import type {
 } from '../repo-tool-arguments.ts';
 import { GitToolArgsSchema, resolveRunTimeoutMs } from '../repo-tool-arguments.ts';
 import { ReadOnlyGitTool, buildReadOnlyGitCommand } from './read-only-git-tool.ts';
+import { formatToolCommand } from './tool-command.ts';
 import { WebResearchTools } from '../../web-search/web-research-tools.ts';
 import { GMAIL_SETTINGS_PATH } from '../../gmail/errors.ts';
 import type { GmailRequestBudget } from '../../gmail/client.ts';
@@ -161,6 +162,7 @@ export function isFailedReadPlan(plan: ReadPlan | FailedPlan): plan is FailedPla
 
 const PositiveIntegerSchema = z.number().int().positive().finite();
 type PositiveInteger = z.infer<typeof PositiveIntegerSchema>;
+const NonNegativeIntegerSchema = z.number().int().nonnegative().finite();
 
 function readString(value: OptionalJsonValue): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -168,6 +170,11 @@ function readString(value: OptionalJsonValue): string {
 
 function parsePositiveInteger(value: OptionalJsonValue): PositiveInteger | undefined {
   const parsed = PositiveIntegerSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function parseNonNegativeInteger(value: OptionalJsonValue): number | undefined {
+  const parsed = NonNegativeIntegerSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
 
@@ -192,22 +199,9 @@ function resolveOptionalPositiveInteger(
   return parsePositiveInteger(value) ?? reason;
 }
 
-function readBoolean(value: OptionalJsonValue, fallback: boolean): boolean {
-  return typeof value === 'boolean' ? value : fallback;
-}
-
 // ---------------------------------------------------------------------------
 // Synthetic command strings — the dedup / transcript / progress key for a call
 // ---------------------------------------------------------------------------
-
-type CommandArg = [key: string, value: string | number | boolean | undefined];
-
-function formatToolCommand(toolName: string, args: CommandArg[]): string {
-  const parts = args
-    .filter((arg): arg is [string, string | number | boolean] => arg[1] !== undefined)
-    .map(([key, value]) => `${key}=${typeof value === 'string' ? JSON.stringify(value) : String(value)}`);
-  return [toolName, ...parts].join(' ');
-}
 
 function rawString(value: OptionalJsonValue): string {
   return typeof value === 'string' ? value : '';
@@ -246,6 +240,13 @@ function optionalString(value: OptionalJsonValue): string | undefined {
   return text ? text : undefined;
 }
 
+function optionalStringArray(value: OptionalJsonValue): readonly string[] | undefined {
+  if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === 'string')) {
+    return undefined;
+  }
+  return value;
+}
+
 export function buildRepoToolRequestedCommand(toolName: string, args: JsonObject): string {
   if (toolName === 'read') {
     return buildReadCommand(
@@ -261,7 +262,11 @@ export function buildRepoToolRequestedCommand(toolName: string, args: JsonObject
       ['glob', optionalString(args.glob)],
       ['ignoreCase', optionalBoolean(args.ignoreCase)],
       ['literal', optionalBoolean(args.literal)],
-      ['context', parsePositiveInteger(args.context)],
+      ['context', parseNonNegativeInteger(args.context)],
+      ['before', parseNonNegativeInteger(args.before)],
+      ['after', parseNonNegativeInteger(args.after)],
+      ['maxLines', parsePositiveInteger(args.maxLines)],
+      ['filesOnly', optionalBoolean(args.filesOnly)],
       ['limit', parsePositiveInteger(args.limit)],
     ]);
   }
@@ -273,8 +278,10 @@ export function buildRepoToolRequestedCommand(toolName: string, args: JsonObject
     ]);
   }
   if (toolName === 'ls') {
+    const pathValue = optionalStringArray(args.path) ?? (readString(args.path) || '.');
     return formatToolCommand('ls', [
-      ['path', readString(args.path) || '.'],
+      ['path', pathValue],
+      ['glob', optionalString(args.glob)],
       ['limit', parsePositiveInteger(args.limit)],
     ]);
   }
@@ -685,26 +692,21 @@ export function buildReadExecution(
 // ---------------------------------------------------------------------------
 
 function buildGrepArgs(
-  args: JsonObject,
+  args: GrepToolArgs,
   ignorePolicy: IgnorePolicy,
   searchPath: string,
-  contextLines: PositiveInteger | undefined,
 ): string[] {
   // '/' separators on every platform, so grep paths match the ones find, ls, and read print.
   // --engine auto switches to PCRE2 only for patterns the default engine refuses (backreferences, lookaround).
-  const argv = ['--no-ignore', '--line-number', '--with-filename', '--color', 'never', '--path-separator', '/', '--engine', 'auto'];
-  argv.push(readBoolean(args.ignoreCase, true) ? '--ignore-case' : '--case-sensitive');
-  if (readBoolean(args.literal, false)) {
-    argv.push('--fixed-strings');
-  }
-  if (contextLines !== undefined) {
-    argv.push('--context', String(contextLines));
-  }
-  const glob = optionalString(args.glob);
-  if (glob !== undefined) {
-    // --iglob matches find's case-insensitive glob regex, so one planner glob means one thing.
-    argv.push('--iglob', glob);
-  }
+  const argv = ['--no-ignore', '--color', 'never', '--path-separator', '/', '--engine', 'auto'];
+  if (args.filesOnly) argv.push('--files-with-matches');
+  else argv.push('--line-number', '--with-filename');
+  argv.push(args.ignoreCase === false ? '--case-sensitive' : '--ignore-case');
+  if (args.literal) argv.push('--fixed-strings');
+  if (args.context) argv.push('--context', String(args.context));
+  if (args.before) argv.push('--before-context', String(args.before));
+  if (args.after) argv.push('--after-context', String(args.after));
+  if (args.glob) argv.push('--iglob', args.glob);
   // Parity with isRepoRelativePathIgnored: names are ignored case-insensitively and whether the
   // segment is a directory or a plain file; paths exclude the entry itself and its contents.
   for (const name of ignorePolicy.names) {
@@ -713,7 +715,7 @@ function buildGrepArgs(
   for (const ignoredPath of ignorePolicy.paths) {
     argv.push('--iglob', `!${ignoredPath}`, '--iglob', `!${ignoredPath}/**`);
   }
-  argv.push('--regexp', readString(args.pattern), '--', searchPath);
+  argv.push('--regexp', args.pattern, '--', searchPath);
   return argv;
 }
 
@@ -748,6 +750,34 @@ function truncateGrepOutput(outputLines: string[], limit: number): string {
   return `${outputLines.slice(0, cutIndex).join('\n')}\n... ${totalMatches - limit} more matches beyond limit=${limit}; narrow the pattern, glob, or path.`;
 }
 
+function truncateGrepFiles(outputLines: string[], limit: number): string {
+  if (outputLines.length <= limit) {
+    return outputLines.join('\n');
+  }
+  return `${outputLines.slice(0, limit).join('\n')}\n... ${outputLines.length - limit} more files beyond limit=${limit}; narrow the pattern, glob, or path.`;
+}
+
+function truncateGrepLines(output: string, maxLines: number | undefined): string {
+  if (maxLines === undefined) {
+    return output;
+  }
+  const outputLines = output.split('\n');
+  if (outputLines.length <= maxLines) {
+    return output;
+  }
+  const matchNotice = outputLines.at(-1)?.startsWith('... ') === true ? outputLines.at(-1) : undefined;
+  const bodyLines = matchNotice === undefined ? outputLines : outputLines.slice(0, -1);
+  const noticeSlots = matchNotice === undefined ? 1 : 2;
+  const visibleBodyLines = Math.max(0, maxLines - noticeSlots);
+  const notice = `... ${bodyLines.length - visibleBodyLines} more lines beyond maxLines=${maxLines}; narrow the pattern, glob, or path.`;
+  const shown = bodyLines.slice(0, visibleBodyLines);
+  if (matchNotice !== undefined && maxLines > 1) {
+    shown.push(matchNotice);
+  }
+  shown.push(notice);
+  return shown.slice(0, maxLines).join('\n');
+}
+
 async function executeGrep(args: GrepToolArgs, context: RepoToolContext): Promise<RepoToolExecution> {
   const command = buildRepoToolRequestedCommand('grep', args);
   const resolvedPath = resolveRepoScopedPath(context.repoRoot, args.path ?? '.');
@@ -761,11 +791,10 @@ async function executeGrep(args: GrepToolArgs, context: RepoToolContext): Promis
     return failure('grep', command, 'path is not a readable file or directory');
   }
 
-  // The planner tool schema documents context's default as 0, so 0 must parse as "matches only".
-  const contextLines = args.context === 0 ? undefined : args.context;
+  const filesOnly = args.filesOnly === true;
   const limit = args.limit ?? GREP_DEFAULT_LIMIT;
   const searchPath = resolvedPath.relativePath === '' ? '.' : resolvedPath.relativePath;
-  const result = await spawnDirectCommand('rg', buildGrepArgs(args, context.ignorePolicy, searchPath, contextLines), {
+  const result = await spawnDirectCommand('rg', buildGrepArgs(args, context.ignorePolicy, searchPath), {
     cwd: context.repoRoot,
     abortSignal: context.abortSignal,
   });
@@ -781,11 +810,13 @@ async function executeGrep(args: GrepToolArgs, context: RepoToolContext): Promis
   if (matchLines.length === 0) {
     return {
       ok: true, requestedCommand: command, command, exitCode: 0,
-      output: 'No matches found.', toolType: 'grep', outputUnit: 'lines',
+      output: 'No matches found.', toolType: 'grep', outputUnit: filesOnly ? 'files' : 'lines',
     };
   }
-  const output = truncateGrepOutput(matchLines, limit);
-  return { ok: true, requestedCommand: command, command, exitCode: 0, output, toolType: 'grep', outputUnit: 'lines' };
+  const output = filesOnly
+    ? truncateGrepFiles(matchLines, limit)
+    : truncateGrepLines(truncateGrepOutput(matchLines, limit), args.maxLines);
+  return { ok: true, requestedCommand: command, command, exitCode: 0, output, toolType: 'grep', outputUnit: filesOnly ? 'files' : 'lines' };
 }
 
 // ---------------------------------------------------------------------------
@@ -836,8 +867,46 @@ function executeFind(args: FindToolArgs, context: RepoToolContext): RepoToolExec
 // ls
 // ---------------------------------------------------------------------------
 
+function executeLsNamedFiles(
+  paths: readonly string[],
+  args: LsToolArgs,
+  context: RepoToolContext,
+  command: string,
+): RepoToolExecution {
+  const limit = args.limit ?? LS_DEFAULT_LIMIT;
+  if (paths.length > limit) {
+    return failure('ls', command, `limit=${limit} would omit ${paths.length - limit} named files; raise limit or provide fewer paths`);
+  }
+  const labels: string[] = [];
+  for (const filePath of paths) {
+    const resolvedFile = resolveRepoScopedPath(context.repoRoot, filePath);
+    if (!resolvedFile) {
+      return refused('ls', command, 'path must stay within the repository root');
+    }
+    if (isRepoRelativePathIgnored(resolvedFile.relativePath, context.ignorePolicy)) {
+      return refused('ls', command, 'path is ignored by runtime policy');
+    }
+    if (!existsSync(resolvedFile.absolutePath) || !statSync(resolvedFile.absolutePath).isFile()) {
+      return failure('ls', command, `${resolvedFile.relativePath} is not a readable file`);
+    }
+    labels.push(labelListedFile(context.repoRoot, resolvedFile.relativePath));
+  }
+  return {
+    ok: true,
+    requestedCommand: command,
+    command,
+    exitCode: 0,
+    output: labels.join('\n'),
+    toolType: 'ls',
+    outputUnit: 'files',
+  };
+}
+
 function executeLs(args: LsToolArgs, context: RepoToolContext): RepoToolExecution {
   const command = buildRepoToolRequestedCommand('ls', args);
+  if (Array.isArray(args.path)) {
+    return executeLsNamedFiles(args.path, args, context, command);
+  }
   const resolvedPath = resolveRepoScopedPath(context.repoRoot, args.path ?? '.');
   if (!resolvedPath) {
     return refused('ls', command, 'path must stay within the repository root');
@@ -856,6 +925,9 @@ function executeLs(args: LsToolArgs, context: RepoToolContext): RepoToolExecutio
     if (isRepoRelativePathIgnored(entryRelativePath, context.ignorePolicy)) {
       continue;
     }
+    if (args.glob !== undefined && !matchesGlob(entry.name, args.glob)) {
+      continue;
+    }
     entries.push({ name: entry.isDirectory() ? `${entry.name}/` : entry.name, isFile: entry.isFile() });
   }
   entries.sort((left, right) => compareDisplayNames(left.name, right.name));
@@ -863,7 +935,7 @@ function executeLs(args: LsToolArgs, context: RepoToolContext): RepoToolExecutio
   const truncated = entries.length > limit;
   const shown = entries.slice(0, limit).map((entry) => (entry.isFile ? labelListedFile(resolvedPath.absolutePath, entry.name) : entry.name));
   const output = entries.length === 0
-    ? 'Directory is empty.'
+    ? args.glob === undefined ? 'Directory is empty.' : 'No entries matched.'
     : truncated
       ? `${shown.join('\n')}\n... ${entries.length - limit} more entries beyond limit=${limit}.`
       : shown.join('\n');
