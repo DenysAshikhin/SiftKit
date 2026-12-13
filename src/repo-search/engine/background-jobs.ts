@@ -15,6 +15,10 @@ const RESULT_MAX_CHARS = 200_000;
 const DIGEST_MAX_CHARS = 20_000;
 const LIVE_TAIL_CHARS = 8_000;
 const LISTED_COMMAND_CHARS = 120;
+const RUN_WAIT_MS = 2_000;
+const COMPLETION_MAX_CHARS = 4_000;
+const COMPLETION_DIGEST_CHARS = 1_000;
+const COMPLETION_TAIL_CHARS = 2_000;
 
 function formatSeconds(milliseconds: number): string {
   return `${Math.round(milliseconds / 1000)} s`;
@@ -45,18 +49,22 @@ type JobOutcome = { label: string; exitCode: number; elapsedMs: number; output: 
 type JobState = {
   readonly id: string;
   readonly command: string;
+  readonly timeoutMs: number;
   readonly startedAtMs: number;
   readonly changedPaths: Set<string>;
   stopRequested: boolean;
   /** Null once the job has ended, so its output window is free to collect. */
   running: CapturedCommand | null;
   outcome: JobOutcome | null;
+  completionDelivered: boolean;
 };
 
 /** `ended` settles when the job has ended and its slot is back. */
 type Job = JobState & { readonly ended: Promise<void> };
 
-export type JobReply = { ok: true; exitCode: number; output: string; digest: string | null } | { ok: false; reason: string };
+export type JobReply =
+  | { ok: true; exitCode: number; output: string; digest: string | null; jobId?: string; completed?: boolean }
+  | { ok: false; reason: string };
 
 export type StartJobInput = { command: string; cwd: string; timeoutMs: number; env: Record<string, string> };
 
@@ -72,13 +80,30 @@ export class BackgroundJobs {
   }
 
   start(input: StartJobInput): JobReply {
-    if (this.disposal) return { ok: false, reason: 'the run is ending; no background job can start' };
+    const started = this.begin(input);
+    return 'reply' in started ? started.reply : this.startedReply(started.job);
+  }
+
+  async run(input: StartJobInput, abortSignal: AbortSignal | undefined): Promise<JobReply> {
+    if (abortSignal?.aborted) throw getAbortError(abortSignal);
+    const started = this.begin(input);
+    if ('reply' in started) return started.reply;
+    await this.waitForEnd(started.job, RUN_WAIT_MS, abortSignal);
+    return this.report(started.job);
+  }
+
+  private begin(input: StartJobInput): { job: Job } | { reply: JobReply } {
+    if (this.disposal) return { reply: { ok: false, reason: 'the run is ending; no background job can start' } };
+    const unannounced = [...this.jobs.values()].filter((job) => job.outcome !== null && !job.completionDelivered).length;
     const running = this.running();
+    if (unannounced + running.length >= RESULTS_KEPT) {
+      return { reply: { ok: false, reason: `this run has ${unannounced} completed background jobs awaiting notification and ${running.length} active jobs; wait for completion messages before starting more` } };
+    }
     if (running.length >= JOBS_PER_RUN) {
-      return { ok: false, reason: `this run already has ${JOBS_PER_RUN} background jobs running (${running.map((job) => job.id).join(', ')}); wait for or stop one first` };
+      return { reply: { ok: false, reason: `this run already has ${JOBS_PER_RUN} background jobs running (${running.map((job) => job.id).join(', ')}); wait for or stop one first` } };
     }
     if (!this.slots.tryTake()) {
-      return { ok: false, reason: `all ${JOBS_PER_SERVER} background jobs of this server are in use; run the command in the foreground or try later` };
+      return { reply: { ok: false, reason: `all ${JOBS_PER_SERVER} background jobs of this server are in use; wait for a slot to be released or try later` } };
     }
     let command: CapturedCommand;
     try {
@@ -88,14 +113,19 @@ export class BackgroundJobs {
       throw error;
     }
     const state: JobState = {
-      id: `j${this.nextId}`, command: input.command, startedAtMs: Date.now(), changedPaths: new Set(),
+      id: `j${this.nextId}`, command: input.command, timeoutMs: input.timeoutMs, startedAtMs: Date.now(), changedPaths: new Set(),
       stopRequested: false, running: command, outcome: null,
+      completionDelivered: false,
     };
     this.nextId += 1;
     const job: Job = Object.assign(state, { ended: this.settle(state, command) });
     this.jobs.set(job.id, job);
-    return { ok: true, exitCode: 0, digest: null,
-      output: `Started background job ${job.id} (limit ${formatSeconds(input.timeoutMs)}). Use job with action wait, output or stop; it is killed when this run ends.` };
+    return { job };
+  }
+
+  private startedReply(job: Job): JobReply {
+    return { ok: true, exitCode: 0, digest: null, jobId: job.id, completed: false,
+      output: `Started background job ${job.id} (limit ${formatSeconds(job.timeoutMs)}). Use job with action wait, output or stop; it is killed when this run ends.` };
   }
 
   private async settle(job: JobState, command: CapturedCommand): Promise<void> {
@@ -115,12 +145,17 @@ export class BackgroundJobs {
       job.running = null;
     }
     job.outcome = outcome;
-    this.forgetOldResults();
+    // Retention follows completion order, even when a long-lived job started first.
+    const finished = this.jobs.get(job.id);
+    if (finished) {
+      this.jobs.delete(job.id);
+      this.jobs.set(job.id, finished);
+    }
   }
 
   private forgetOldResults(): void {
-    const finished = [...this.jobs.values()].filter((job) => job.outcome !== null);
-    for (const job of finished.slice(0, Math.max(0, finished.length - RESULTS_KEPT))) this.jobs.delete(job.id);
+    const delivered = [...this.jobs.values()].filter((job) => job.completionDelivered);
+    for (const job of delivered.slice(0, Math.max(0, delivered.length - RESULTS_KEPT))) this.jobs.delete(job.id);
   }
 
   running(): { id: string; command: string; elapsedMs: number }[] {
@@ -156,6 +191,17 @@ export class BackgroundJobs {
   output(jobId: string): JobReply {
     const job = this.jobs.get(jobId);
     return job === undefined ? this.unknown(jobId) : this.report(job);
+  }
+
+  takeCompletions(): string[] {
+    const completions: string[] = [];
+    for (const job of this.jobs.values()) {
+      if (job.outcome === null || job.completionDelivered) continue;
+      completions.push(this.completion(job));
+      job.completionDelivered = true;
+    }
+    this.forgetOldResults();
+    return completions;
   }
 
   async stop(jobId: string): Promise<JobReply> {
@@ -214,11 +260,31 @@ export class BackgroundJobs {
   /** The status line comes last: a long result keeps its tail. */
   private report(job: Job): JobReply {
     const { outcome } = job;
+    const completed = outcome !== null;
+    if (completed && !job.completionDelivered) {
+      job.completionDelivered = true;
+      this.forgetOldResults();
+    }
     const body = outcome === null ? copyText((job.running?.outputSoFar() ?? '').slice(-LIVE_TAIL_CHARS)) : outcome.output;
     const changed = job.changedPaths.size === 0 ? [] : [`Files this run wrote while it ran: ${[...job.changedPaths].join(', ')}`];
     return {
       ok: true, exitCode: outcome?.exitCode ?? 0, digest: outcome?.digest ?? null,
+      jobId: job.id, completed,
       output: [body.trim() || '(no output yet)', ...changed, `[job ${job.id} ${this.status(job)}]`].join('\n'),
     };
+  }
+
+  private completion(job: Job): string {
+    const outcome = job.outcome;
+    if (outcome === null) throw new Error(`Job ${job.id} has no completion.`);
+    const digest = outcome.digest === null ? '' : `Digest:\n${outcome.digest.slice(-COMPLETION_DIGEST_CHARS)}`;
+    const tail = outcome.output.trim().slice(-COMPLETION_TAIL_CHARS) || '(no output)';
+    const text = [
+      `Background job ${job.id} completed: ${this.shortCommand(job)}`,
+      `exit ${outcome.exitCode} (${outcome.label}) after ${formatSeconds(outcome.elapsedMs)}`,
+      digest,
+      `Output:\n${tail}`,
+    ].filter((part) => part.length > 0).join('\n');
+    return text.length <= COMPLETION_MAX_CHARS ? text : `${text.slice(0, COMPLETION_MAX_CHARS - 1)}…`;
   }
 }

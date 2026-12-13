@@ -15,7 +15,11 @@ function makeJobs(t: TestContext, slots = new BackgroundJobSlots()): BackgroundJ
 }
 
 function start(jobs: BackgroundJobs, command: string, timeoutMs = TIMEOUT_MS): JobReply {
-  return jobs.start({ command, cwd: process.cwd(), timeoutMs, env: {} });
+  return jobs.start(input(command, timeoutMs));
+}
+
+function input(command: string, timeoutMs = TIMEOUT_MS) {
+  return { command, cwd: process.cwd(), timeoutMs, env: {} };
 }
 
 function outputOf(reply: JobReply): string {
@@ -38,6 +42,90 @@ test('a job gives the result its command gives in the foreground', async (t) => 
   assert.equal(reply.exitCode, foreground.exitCode);
   assert.match(reply.output, /one\r?\ntwo\n\[job j1 exited 3 after \d+ s\]$/u);
   assert.equal(outputOf(jobs.output('j1')), reply.output, 'the result can be read again');
+});
+
+test('run returns a quick result with its job identity and does not notify twice', async (t) => {
+  const jobs = makeJobs(t);
+  const reply = await jobs.run(input('echo quick'), undefined);
+  assert.ok(reply.ok);
+  assert.equal(reply.jobId, 'j1');
+  assert.equal(reply.completed, true);
+  assert.equal(reply.exitCode, 0);
+  assert.match(reply.output, /quick\r?\n\[job j1 exited 0 after \d+ s\]$/u);
+  assert.deepEqual(jobs.takeCompletions(), []);
+  assert.equal(outputOf(jobs.output('j1')), reply.output);
+});
+
+test('run returns a still-running job after its short wait', async (t) => {
+  const jobs = makeJobs(t);
+  const startedAt = Date.now();
+  const reply = await jobs.run(input('echo started; sleep 60'), undefined);
+  assert.ok(reply.ok);
+  assert.equal(reply.jobId, 'j1');
+  assert.equal(reply.completed, false);
+  assert.match(reply.output, /started/u);
+  assert.ok(Date.now() - startedAt >= 1_900);
+  assert.deepEqual(jobs.takeCompletions(), []);
+  assert.match(outputOf(await jobs.stop('j1')), /stopped/u);
+});
+
+test('explicit background startup remains immediate and completion notification is exactly once', async (t) => {
+  const jobs = makeJobs(t);
+  const reply = start(jobs, 'echo background; exit 7');
+  assert.ok(reply.ok);
+  assert.equal(reply.jobId, 'j1');
+  assert.equal(reply.completed, false);
+  let notifications: string[] = [];
+  for (let tries = 0; tries < 40 && notifications.length === 0; tries += 1) {
+    await delay(100);
+    notifications = jobs.takeCompletions();
+  }
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0], /j1/);
+  assert.match(notifications[0], /echo background; exit 7/u);
+  assert.match(notifications[0], /exit 7/u);
+  assert.deepEqual(jobs.takeCompletions(), []);
+  assert.match(outputOf(jobs.output('j1')), /background/u);
+});
+
+async function accumulateCompletions(jobs: BackgroundJobs, count: number): Promise<void> {
+  for (let index = 1; index <= count; index += 1) {
+    outputOf(start(jobs, `echo completion${index}`));
+    const deadline = Date.now() + TIMEOUT_MS;
+    while (jobs.running().length > 0 && Date.now() < deadline) await delay(50);
+    assert.equal(jobs.running().length, 0);
+  }
+}
+
+test('an unread completion backlog is bounded until notifications are consumed', async (t) => {
+  const jobs = makeJobs(t);
+  await accumulateCompletions(jobs, 8);
+  const refused = start(jobs, 'echo not-started');
+  assert.match(refusalOf(refused), /awaiting notification/u);
+  const notifications = jobs.takeCompletions();
+  assert.equal(notifications.length, 8);
+  assert.match(notifications[0] ?? '', /j1/u);
+  assert.match(notifications[7] ?? '', /j8/u);
+  assert.match(outputOf(start(jobs, 'echo allowed')), /Started background job/u);
+});
+
+test('active jobs reserve space in the unread completion bound', async (t) => {
+  const jobs = makeJobs(t);
+  await accumulateCompletions(jobs, 7);
+  outputOf(start(jobs, 'sleep 60'));
+  assert.match(refusalOf(start(jobs, 'echo not-started')), /active jobs/u);
+  await jobs.stop('j8');
+  assert.equal(jobs.takeCompletions().length, 7);
+});
+
+test('an already-aborted run does not start a job', async (t) => {
+  const slots = new BackgroundJobSlots();
+  const jobs = makeJobs(t, slots);
+  const abort = new AbortController();
+  abort.abort(new Error('stopped before start'));
+  await assert.rejects(jobs.run(input('echo should-not-run'), abort.signal), /stopped before start/u);
+  assert.equal(slots.inUse, 0);
+  assert.deepEqual(jobs.running(), []);
 });
 
 test('a wait that runs out shows the output so far and leaves the job running', async (t) => {
@@ -118,13 +206,17 @@ test('a result names the files written while the job ran, and only those', async
   assert.match(outputOf(jobs.output('j1')), /Files this run wrote while it ran: src\/during\.ts\n/u);
 });
 
-test('only the last eight results are kept', async (t) => {
+test('only the last eight results are kept, including late completions of older jobs', async (t) => {
   const jobs = makeJobs(t);
-  for (let index = 1; index <= 10; index += 1) {
+  outputOf(start(jobs, 'sleep 60'));
+  for (let index = 2; index <= 10; index += 1) {
     start(jobs, `echo job${index}`);
     await jobs.wait(`j${index}`, TIMEOUT_MS, undefined);
   }
+  await jobs.stop('j1');
+  assert.match(outputOf(jobs.output('j1')), /stopped/u);
   assert.match(refusalOf(jobs.output('j2')), /Only the last 8 finished results are kept/u);
-  assert.match(outputOf(jobs.output('j3')), /job3/u);
+  assert.match(refusalOf(jobs.output('j3')), /Only the last 8 finished results are kept/u);
+  assert.match(outputOf(jobs.output('j4')), /job4/u);
   assert.equal(outputOf(jobs.list()).split('\n').length, 9);
 });

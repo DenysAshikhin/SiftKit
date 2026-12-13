@@ -35,7 +35,7 @@ const NOISY_VALIDATION_OUTPUT = Array.from(
   { length: NOISY_VALIDATION_LINE_COUNT },
   (_, index) => `validation-line-${index + 1}`,
 ).join('\n');
-const VALIDATION_COMMAND = buildRepoToolRequestedCommand('run', { command: 'npm test', outputMode: 'full' });
+const VALIDATION_COMMAND = buildRepoToolRequestedCommand('run', { command: 'npm test' });
 const STABLE_COMMAND = buildRepoToolRequestedCommand('run', { command: 'node scratch/echo.tsstable' });
 const VALIDATION_MOCK_COMMAND_RESULTS = {
   [VALIDATION_COMMAND]: { exitCode: 1, stdout: NOISY_VALIDATION_OUTPUT, stderr: '' },
@@ -506,10 +506,10 @@ test('every member of a batch is capped at the same share regardless of position
 
 // The gate's whole retry affordance depends on the duplicate screen letting the granted
 // back-to-back identical `run` through; only the third identical call is a duplicate again.
-test('a downgraded full run may be retried once despite duplicate screening', async () => {
-  const root = createManagedTempDir('siftkit-run-full-retry-');
+test('a validation run is automatically shaped without an output retry mode', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-retry-');
   const { processor, commands } = makeProcessor(root, ['run'], 'repo-agent', null, VALIDATION_MOCK_COMMAND_RESULTS);
-  const runAction: AgentLoopToolAction = { kind: 'tool', callId: 'test_call_36', toolName: 'run', args: { command: 'npm test', outputMode: 'full' } };
+  const runAction: AgentLoopToolAction = { kind: 'tool', callId: 'test_call_36', toolName: 'run', args: { command: 'npm test' } };
 
   await processor.executeBatch(1, [{ ...runAction, args: { ...runAction.args } }], '', 0, false);
   await processor.executeBatch(2, [{ ...runAction, args: { ...runAction.args } }], '', 0, false);
@@ -517,17 +517,16 @@ test('a downgraded full run may be retried once despite duplicate screening', as
 
   assert.equal(commands.length, 3);
   assert.equal(commands[0]?.safe, true);
-  assert.match(commands[0]?.output ?? '', /Notice: outputMode "full"/u);
+  assert.doesNotMatch(commands[0]?.output ?? '', /outputMode|Notice:/u);
   assert.doesNotMatch(commands[0]?.output ?? '', /validation-line-1\b/u);
   assert.equal(commands[1]?.safe, true);
   assert.equal(commands[1]?.reason, null);
-  assert.match(commands[1]?.output ?? '', /validation-line-1\b/u);
-  assert.equal(commands[2]?.reason, 'duplicate command');
+  assert.equal(commands[2]?.safe, true);
 });
 
-test('a mocked full validation run uses the same downgrade and retry shaping', async () => {
-  const root = createManagedTempDir('siftkit-run-full-mock-');
-  const command = buildRepoToolRequestedCommand('run', { command: 'npm test', outputMode: 'full' });
+test('a mocked validation run is automatically shaped', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-mock-');
+  const command = buildRepoToolRequestedCommand('run', { command: 'npm test' });
   const output = Array.from(
     { length: NOISY_VALIDATION_LINE_COUNT },
     (_, index) => `validation-line-${index + 1}`,
@@ -542,20 +541,20 @@ test('a mocked full validation run uses the same downgrade and retry shaping', a
   const validation: AgentLoopToolAction = {
     kind: 'tool', callId: 'test_call_37',
     toolName: 'run',
-    args: { command: 'npm test', outputMode: 'full' },
+    args: { command: 'npm test' },
   };
 
   await processor.executeBatch(1, [validation], '', 0, false);
   await processor.executeBatch(2, [validation], '', 0, false);
 
-  assert.match(commands[0]?.output ?? '', /Notice: outputMode "full"/u);
+  assert.doesNotMatch(commands[0]?.output ?? '', /outputMode|Notice:/u);
   assert.doesNotMatch(commands[0]?.output ?? '', /validation-line-1\b/u);
-  assert.match(commands[1]?.output ?? '', /validation-line-1\b/u);
-  assert.doesNotMatch(commands[1]?.output ?? '', /Notice: outputMode "full"/u);
+  assert.equal(commands[1]?.reason, null);
+  assert.doesNotMatch(commands[1]?.output ?? '', /validation-line-1\b/u);
 });
 
-test('a duplicate-rejected intervening run forfeits the pending full retry', async () => {
-  const root = createManagedTempDir('siftkit-run-full-forfeit-');
+test('an intervening duplicate leaves validation shaping unchanged', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-forfeit-');
   const { processor, commands } = makeProcessor(
     root,
     ['run'],
@@ -571,7 +570,7 @@ test('a duplicate-rejected intervening run forfeits the pending full retry', asy
   const validation: AgentLoopToolAction = {
     kind: 'tool', callId: 'test_call_39',
     toolName: 'run',
-    args: { command: 'npm test', outputMode: 'full' },
+    args: { command: 'npm test' },
   };
 
   await processor.executeBatch(1, [stable], '', 0, false);
@@ -580,11 +579,11 @@ test('a duplicate-rejected intervening run forfeits the pending full retry', asy
   await processor.executeBatch(4, [validation], '', 0, false);
 
   assert.equal(commands[3]?.reason, 'duplicate command');
-  assert.match(commands[4]?.output ?? '', /Notice: outputMode "full"/u);
+  assert.equal(commands[4]?.reason, null);
   assert.doesNotMatch(commands[4]?.output ?? '', /validation-line-1\b/u);
 });
 
-test('an approval-denied granted retry is consumed', async () => {
+test('each repeated validation call requires its own approval', async () => {
   let requestCount = 0;
   const approvalGate: ApprovalRequester = {
     request(): Promise<{ kind: 'approve' } | { kind: 'deny'; reason: string }> {
@@ -596,7 +595,7 @@ test('an approval-denied granted retry is consumed', async () => {
       );
     },
   };
-  const root = createManagedTempDir('siftkit-run-full-denied-');
+  const root = createManagedTempDir('siftkit-run-validation-denied-');
   const { processor, commands } = makeProcessor(
     root,
     ['run'],
@@ -607,15 +606,16 @@ test('an approval-denied granted retry is consumed', async () => {
   const validation: AgentLoopToolAction = {
     kind: 'tool', callId: 'test_call_40',
     toolName: 'run',
-    args: { command: 'npm test', outputMode: 'full' },
+    args: { command: 'npm test' },
   };
 
   await processor.executeBatch(1, [validation], '', 0, false);
   await processor.executeBatch(2, [validation], '', 0, false);
   await processor.executeBatch(3, [validation], '', 0, false);
 
+  assert.equal(requestCount, 3);
   assert.match(commands[1]?.reason ?? '', /test denial/u);
-  assert.equal(commands[2]?.reason, 'duplicate command');
+  assert.equal(commands[2]?.reason, null);
 });
 
 test('an approval-denied call keeps its whole arguments in the transcript, while other large rejections are shortened', async () => {
@@ -687,8 +687,8 @@ test('a shell-policy refusal keeps its complete arguments in the model-visible t
   assert.deepEqual(parseJsonValueText(callArguments[0] ?? ''), refusedArgs);
 });
 
-test('a non-run tool between downgrade and retry preserves the full grant', async () => {
-  const root = createManagedTempDir('siftkit-run-full-non-run-');
+test('an intervening read leaves validation shaping unchanged', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-non-run-');
   const { processor, commands } = makeProcessor(
     root,
     ['run', 'ls'],
@@ -699,15 +699,15 @@ test('a non-run tool between downgrade and retry preserves the full grant', asyn
   const validation: AgentLoopToolAction = {
     kind: 'tool', callId: 'test_call_41',
     toolName: 'run',
-    args: { command: 'npm test', outputMode: 'full' },
+    args: { command: 'npm test' },
   };
 
   await processor.executeBatch(1, [validation], '', 0, false);
   await processor.executeBatch(2, [{ kind: 'tool', callId: 'test_call_42', toolName: 'ls', args: {} }], '', 0, false);
   await processor.executeBatch(3, [validation], '', 0, false);
 
-  assert.match(commands[2]?.output ?? '', /validation-line-1\b/u);
-  assert.doesNotMatch(commands[2]?.output ?? '', /Notice: outputMode "full"/u);
+  assert.equal(commands[2]?.reason, null);
+  assert.doesNotMatch(commands[2]?.output ?? '', /validation-line-1\b/u);
 });
 
 // The duplicate-replay path (3rd identical call) replaces a transcript message instead of
@@ -1159,11 +1159,11 @@ test('a windowed run leads with a digest that names the bytes its output window 
 });
 
 // The real case: a worker's passing suite once came back as 153,089 characters, about 60,000 tokens of its context.
-test('a recognised check that passed comes back as its verdict and a capped tail, unless the run asked for full output', async () => {
+test('a recognised check that passed comes back as its verdict and a capped tail', async () => {
   const root = createManagedTempDir('siftkit-run-pass-');
   const output = readDigestFixture('node-test/real-run-pass.txt');
   const auto = { command: 'node .\\src\\test-runner\\run-tests.ts orchestrator contracts' };
-  const full = { command: 'node .\\src\\test-runner\\run-tests.ts contracts orchestrator', outputMode: 'full' };
+  const full = { command: 'node .\\src\\test-runner\\run-tests.ts contracts orchestrator' };
   const failing = { command: 'node .\\src\\test-runner\\run-tests.ts orchestrator' };
   const { processor, commands } = makeProcessor(root, ['run'], 'repo-agent', null, {
     [buildRepoToolRequestedCommand('run', auto)]: { exitCode: 0, stdout: output, stderr: '' },
@@ -1178,14 +1178,16 @@ test('a recognised check that passed comes back as its verdict and a capped tail
   assert.ok(passed.startsWith(digest), passed.slice(0, 300));
   assert.ok(estimateTokenCount(undefined, passed.slice(digest.length)) <= OUTPUT_TAIL_CAP_TOKENS, passed.slice(digest.length));
   assert.match(passed, /ℹ duration_ms 40987\.0442/u, 'the tail still ends with the runner summary');
-  assert.match(fullOutput, /✔ assistant public contracts round-trip/u, 'outputMode "full" returns the raw output');
+  assert.ok(fullOutput.startsWith(digest));
+  assert.match(fullOutput, /full run/u);
+  assert.doesNotMatch(fullOutput, /assistant public contracts round-trip/u);
   assert.match(exitedNonZero, /ℹ duration_ms 40987\.0442/u, 'a nonzero exit keeps its tail whatever the digest says');
 });
 
-test('a run with outputMode "full" leads with the digest over its unshaped output', async () => {
-  const root = createManagedTempDir('siftkit-run-full-');
+test('a run leads with the digest over its unshaped output', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-');
   const output = readDigestFixture('pytest/fail.txt').trimEnd();
-  const args = { command: 'node scratch/cat-log.ts', outputMode: 'full' };
+  const args = { command: 'node scratch/cat-log.ts' };
   const { processor, commands } = makeProcessor(root, ['run'], 'repo-agent', null, {
     [buildRepoToolRequestedCommand('run', args)]: { exitCode: 0, stdout: output, stderr: '' },
     [STABLE_COMMAND]: { exitCode: 0, stdout: 'stable\n', stderr: '' },

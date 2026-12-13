@@ -151,12 +151,12 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   }),
   run: buildRepoToolDefinition({
     toolName: 'run',
-    description: `Execute a ${AGENT_SHELL} command in the repository root; returns stdout and stderr. Pass background: true only for a command that takes minutes or must keep running for a later command; a foreground command is stopped at its timeoutMs (at most ${MAX_RUN_TIMEOUT_MS}). ${UNFILTERED_CHECK_OUTPUT_RULE}`,
-    exampleArgs: { command: 'npm test', outputMode: 'auto' },
+    description: `Execute a ${AGENT_SHELL} command in the repository root; returns stdout and stderr. Pass background: true only for a command that takes minutes or must keep running for a later command. Commands run for at most ${MAX_RUN_TIMEOUT_MS}ms. Validation commands are automatically formatted with a digest and final output lines. ${UNFILTERED_CHECK_OUTPUT_RULE}`,
+    exampleArgs: { command: 'npm test' },
   }),
   job: buildRepoToolDefinition({
     toolName: 'job',
-    description: 'Read or stop a command started by run with background true: wait for it (returns early when it ends), read its output so far, stop it, or list this run\'s jobs. Every job is killed when the run ends.',
+    description: 'Read or stop a command started by run: wait for it (returns early when it ends), read its retained output, stop it, or list this run\'s jobs. A regular run may return a job id when it continues after the initial wait; every job is killed when the run ends.',
     exampleArgs: { action: 'wait', jobId: 'j1' },
   }),
   git: buildRepoToolDefinition({

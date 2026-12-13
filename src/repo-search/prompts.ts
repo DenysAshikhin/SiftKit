@@ -237,7 +237,9 @@ function hasExactToolSurface(toolNames: readonly string[], expectedToolNames: re
 /** Guidance for background runs; empty for a run that is not offered the job tool. */
 export function buildBackgroundJobInstructions(toolNames: readonly string[]): string {
   return !toolNames.includes(BACKGROUND_JOB_TOOL_NAME) ? ''
-    : 'Background commands: start a command that takes minutes with `run` and `background: true`, keep working, and read its result with `job`. Wait for it or stop it before you finish. A server a later command needs must be a background job. Run independent checks together: lint, typecheck and small targeted tests can overlap, and a long check can run in the background while you read. Run only one full test suite at a time. Do not edit files a running check reads. When fixing a failing test, start it first and read the code while it runs.';
+    : 'Background commands: run returns a quick result or a job ID. Completion arrives automatically. Use background: true for immediate startup, including servers. '
+      + 'Use job to inspect retained output without rerunning, wait, or stop. Finish only after jobs end. '
+      + 'Run independent checks together: lint, typecheck and small targeted tests can overlap. Run only one full test suite at a time. Do not edit files a running check reads.';
 }
 
 const WEB_CHAT_TOOL_GUIDANCE: Record<(typeof WEB_CHAT_TOOL_NAMES)[number], string> = {
@@ -398,8 +400,7 @@ export function buildAgentSystemPrompt(
     RUN_SHELL_GUIDANCE,
     '- Do not read, search, or edit anything under node_modules, including through `run`, unless the task explicitly asks for it.',
     '- Prefer forward slashes for paths (`dashboard/src`, `src/lib/foo.ts`), including inside `run` commands. If a native executable requires backslashes, JSON-escape each one as `\\\\`; an unescaped backslash in JSON can silently corrupt the argument.',
-    `- Commands for test, build, lint, and typecheck keep their final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines, after the digest of their output, under \`outputMode: "auto"\`; always use "auto" for these. Do not add tail pipelines or temporary redirection.`,
-    '- Reserve `outputMode: "full"` for raw log streams where the untrimmed text itself is required. On a test/build/lint/typecheck command the first "full" request is served as "auto" with a notice; if the raw output is still required, repeat the identical run with "full" immediately.',
+    `- For test, build, lint, and typecheck commands you receive a digest and the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines. Avoid output redirection and tail pipelines.`,
     '- Prefer `edit` (exact replacement) over `write` for existing files; use `write` only for new files or full rewrites.',
     '- Read a file before editing it; re-read after large edits to confirm the result.',
     '- Use `run` to verify changes (build, tests, lint) whenever a relevant check exists.',

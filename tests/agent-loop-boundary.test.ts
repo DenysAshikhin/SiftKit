@@ -144,8 +144,7 @@ test('repo-agent runtime behavior flows through one profile', () => {
   assert.doesNotMatch(execute, /\bloopKind\s*:/u);
   assert.doesNotMatch(validationPolicy, /shapeRunOutput|ExecutableRunFullOutputDecision/u);
   assert.doesNotMatch(runtimeTexts[4] ?? '', /RunFullOutputGate|RUN_FULL_DOWNGRADE_NOTICE|isValidationCommand/u);
-  assert.match(runtimeProfile, /RunFullOutputGate/u);
-  assert.match(runtimeProfile, /RUN_FULL_DOWNGRADE_NOTICE/u);
+  assert.doesNotMatch(runtimeProfile, /RunFullOutputGate|RUN_FULL_DOWNGRADE_NOTICE/u);
   assert.match(runtimeTexts.join('\n'), /RepoSearchRuntimeProfile/u);
 });
 
@@ -162,8 +161,7 @@ test('run planner metadata references canonical runtime exports', () => {
     'utf8',
   );
 
-  assert.match(toolArguments, /RUN_OUTPUT_MODES/u);
-  assert.match(toolArguments, /REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT/u);
+  assert.doesNotMatch(toolArguments, /RUN_OUTPUT_MODES|REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT/u);
   for (const source of [toolArguments, planner]) {
     assert.doesNotMatch(source, /enum:\s*\['auto',\s*'full'\]/u);
     assert.doesNotMatch(source, /final 50 lines/u);

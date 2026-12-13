@@ -64,7 +64,6 @@ import { TokenUsageTracker } from './token-usage.ts';
 import { ToolStatsRecorder } from './tool-stats.ts';
 import { TranscriptManager } from './transcript-manager.ts';
 import { TurnBudget, type AvailableToolResultCapacity } from './turn-budget.ts';
-import { requestsFullOutput } from './validation-command-output-policy.ts';
 import { formatInteger } from '../../lib/text-format.ts';
 import {
   RepoNativeToolCallSchema,
@@ -83,13 +82,11 @@ import { resolveToolActionIdentity } from './tool-call-identity.ts';
 import { findShellCommandProblem, findShellReadCommand, requiresManualReview } from './shell-command-policy.ts';
 import type { RepoSearchRuntimeProfile } from './runtime-profile.ts';
 import type { OrchestratorToolHost } from './orchestrator-tool-host.ts';
-import type { BackgroundJobs, JobReply } from './background-jobs.ts';
+import type { BackgroundJobs, JobReply, StartJobInput } from './background-jobs.ts';
 import type { StatusUpdates } from './status-updates.ts';
 import { buildAgentRunEnv } from '../../lib/agent-run-marker.ts';
 import { DEFAULT_JOB_WAIT_MS } from './run-limits.ts';
 import { TurnCommandResultFinalizedEventSchema } from '../live-snapshot/schemas.ts';
-
-type RunOutputDecision = ReturnType<RepoSearchRuntimeProfile['beginRun']>;
 
 type ToolActionOutcome = 'next' | 'stop_batch';
 
@@ -135,7 +132,6 @@ type AcceptedToolContext = ValidatedToolAction & {
   toolAction: AgentLoopToolAction;
   fingerprint: string;
   normalizedKey: string;
-  runFullOutputDecision: RunOutputDecision | null;
   /** Resolved before any side effect; the result is fitted against exactly this. */
   capacity: AvailableToolResultCapacity;
   /** Allocated once per processed action, before any outcome can be recorded against it. */
@@ -492,7 +488,6 @@ export class ToolActionProcessor {
       return 'next';
     }
 
-    const runFullOutputDecision = this.beginRun(nativeCall);
     const fingerprint = nativeCall.toolName === 'git'
       ? fingerprintGitToolCall(nativeCall.args)
       : fingerprintToolCall({ toolName: normalizedToolName, command, args: toolAction.args });
@@ -502,7 +497,6 @@ export class ToolActionProcessor {
       toolAction,
       fingerprint,
       normalizedKey: command,
-      runFullOutputDecision,
       capacity,
       progressToolCallId,
     }, prospectiveToolType, state);
@@ -550,7 +544,6 @@ export class ToolActionProcessor {
       toolAction,
       fingerprint,
       normalizedKey: command,
-      runFullOutputDecision,
       capacity,
       progressToolCallId,
     };
@@ -625,13 +618,6 @@ export class ToolActionProcessor {
       + 'and nothing has been written yet. Reading has stopped, because a compaction would drop everything you read: '
       + 'write the failing test or make your first edit now with what you know, or finish if no change is needed. '
       + 'Reading resumes after your first successful edit or write.';
-  }
-
-  private beginRun(nativeCall: RepoNativeToolCall | null): RunOutputDecision | null {
-    if (nativeCall?.toolName !== 'run') {
-      return null;
-    }
-    return this.deps.runtimeProfile.beginRun(nativeCall.args);
   }
 
   /**
@@ -873,7 +859,6 @@ export class ToolActionProcessor {
   ): ToolActionOutcome | null {
     const {
       toolAction, normalizedToolName, command, fingerprint, normalizedKey,
-      runFullOutputDecision,
     } = context;
     const { counters, duplicates } = this.deps;
     const { isExactDuplicate, isSemanticDuplicate, duplicateFingerprint } = duplicates.classify({
@@ -885,10 +870,6 @@ export class ToolActionProcessor {
     // A repeated `read` is legitimate: planRead advances past already-returned lines each time. An orchestrator
     // tool or `job` answers from the run's current state, so repeating one is never a duplicate either.
     const repeatsByDesign = normalizedToolName === 'read' || normalizedToolName === BACKGROUND_JOB_TOOL_NAME || isOrchestratorToolName(normalizedToolName);
-    // A repeated `run` is legitimate exactly once: when it is the granted back-to-back "full"
-    // retry of a command whose first "full" request was served as "auto".
-    const canAdvanceRepeatedRun = runFullOutputDecision?.kind === 'retry';
-    const completedRepeatedRun = runFullOutputDecision?.kind === 'duplicate';
     if (this.deps.chatWebGroundingEnabled && (normalizedToolName === 'web_search' || normalizedToolName === 'web_fetch')) {
       const duplicateDecision = this.deps.chatWebGroundingPolicy.evaluateToolCall(normalizedToolName, toolAction.args);
       if (duplicateDecision.kind === 'reject') {
@@ -909,12 +890,11 @@ export class ToolActionProcessor {
     }
     if (
       !repeatsByDesign
-      && !canAdvanceRepeatedRun
-      && (completedRepeatedRun || isExactDuplicate || isSemanticDuplicate)
+      && (isExactDuplicate || isSemanticDuplicate)
     ) {
       this.rejectAsDuplicate(turn, context, state, {
         duplicateFingerprint,
-        kind: completedRepeatedRun || isExactDuplicate ? 'exact' : 'semantic',
+        kind: isExactDuplicate ? 'exact' : 'semantic',
         prospectiveToolType,
         bodyText: null,
       });
@@ -1016,17 +996,20 @@ export class ToolActionProcessor {
     if (call.toolName === 'ask_user') return this.askUser(turn, state, context.progressToolCallId, call.args, context.command);
     if (isOrchestratorToolCall(call)) return this.runOrchestratorTool(call, context.command);
     if (call.toolName === 'job') return this.answerJob(call.args, context.command);
-    if (call.toolName === 'run' && call.args.background === true) return this.startJob(call.args, context.command);
-    return this.runNativeExecution(call, context.command, context.runFullOutputDecision);
+    return this.runNativeExecution(call, context.command);
   }
 
-  private startJob(args: RunToolArgs, command: string): RepoToolExecution {
+  private async runJob(args: RunToolArgs, command: string): Promise<RepoToolExecution> {
     const jobs = this.deps.backgroundJobs;
     if (jobs === null) return { ok: false, rejectionKind: 'failed', command, reason: 'this run has no background jobs; run the command in the foreground', toolType: 'run' };
-    return toJobExecution('run', command, jobs.start({
-      command: args.command, cwd: this.deps.repoRoot, timeoutMs: resolveRunTimeoutMs(args),
+    const input: StartJobInput = {
+      command: args.command,
+      cwd: this.deps.repoRoot,
+      timeoutMs: resolveRunTimeoutMs(args),
       env: buildAgentRunEnv(this.deps.task.id, this.deps.agentServerUrl),
-    }));
+    };
+    const result = args.background === true ? jobs.start(input) : await jobs.run(input, this.deps.abortSignal);
+    return toJobExecution('run', command, result);
   }
 
   private async answerJob(args: JobToolArgs, command: string): Promise<RepoToolExecution> {
@@ -1073,7 +1056,6 @@ export class ToolActionProcessor {
   private async runNativeExecution(
     nativeCall: RepoExecutableToolCall,
     command: string,
-    runFullOutputDecision: RunOutputDecision | null,
   ): Promise<RepoToolExecution> {
     const mockResult = this.deps.mockCommandResults?.[command];
     throwIfAborted(this.deps.abortSignal);
@@ -1097,6 +1079,7 @@ export class ToolActionProcessor {
         if (this.deps.abortSignal?.aborted) abort();
       });
     }
+    const jobs = this.deps.backgroundJobs;
     const execution: RepoToolExecution = mockResult
       ? {
           ok: true,
@@ -1109,7 +1092,9 @@ export class ToolActionProcessor {
           droppedBytes: mockResult.droppedBytes,
           toolType: nativeCall.toolName,
         }
-      : await executeRepoTool(nativeCall, {
+      : nativeCall.toolName === 'run' && (jobs !== null || nativeCall.args.background === true)
+        ? await this.runJob(nativeCall.args, command)
+        : await executeRepoTool(nativeCall, {
           repoRoot: this.deps.repoRoot,
           ignorePolicy: this.deps.ignorePolicy,
           webTools: this.deps.webTools,
@@ -1129,27 +1114,17 @@ export class ToolActionProcessor {
     if (!execution.ok || nativeCall.toolName !== 'run') {
       return execution;
     }
-    if (runFullOutputDecision === null || runFullOutputDecision.kind === 'duplicate') {
-      return {
-        ok: false,
-        rejectionKind: 'failed',
-        command,
-        reason: 'run requires a precomputed executable output decision',
-        toolType: nativeCall.toolName,
-      };
-    }
     const output = this.deps.runtimeProfile.applyRunOutput({
-      call: nativeCall.args,
+      command: nativeCall.args.command,
       output: execution.output,
-      decision: runFullOutputDecision,
     });
     // Digested before validation shaping keeps only the last lines, so the failures it drops still lead the result.
     // The window's dropped bytes travel with the result, so the digest's heading says what it covers.
-    const digest = digestOutput(execution.output, execution.droppedBytes);
+    const digest = execution.digest ?? digestOutput(execution.output, execution.droppedBytes)?.text;
     return {
       ...execution,
       output,
-      digest: digest?.text,
+      digest,
     };
   }
 
@@ -1348,8 +1323,8 @@ export class ToolActionProcessor {
       outputUnit: nativeExecution && nativeExecution.ok && nativeExecution.outputUnit ? nativeExecution.outputUnit : 'lines',
       keep: nativeExecution && nativeExecution.ok && nativeExecution.outputKeep ? nativeExecution.outputKeep : 'head',
       digest: nativeExecution && nativeExecution.ok ? nativeExecution.digest ?? null : null,
+      retainOutput: context.nativeCall.toolName === 'job' && context.nativeCall.args.action === 'output',
       continueArgument: nativeExecution && nativeExecution.ok ? nativeExecution.continueArgument ?? null : null,
-      fullOutputRequested: requestsFullOutput(context.runFullOutputDecision),
     });
     resultText = fitted.resultText;
     const rawResultTokenCount = fitted.rawResultTokenCount;

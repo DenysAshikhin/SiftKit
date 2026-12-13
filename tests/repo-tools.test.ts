@@ -18,9 +18,6 @@ import {
   planRead,
 } from '../src/repo-search/engine/repo-tools.ts';
 import { buildReadPathKeyForCaseSensitivity, type FileReadState } from '../src/repo-search/engine/read-overlap.ts';
-import {
-  RunFullOutputGate,
-} from '../src/repo-search/engine/validation-command-output-policy.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 import { READ_MAX_BYTES } from '../src/lib/source-lines.ts';
 import { makeContext, makeRepo, nativeCall } from './helpers/repo-tools-fixtures.ts';
@@ -765,18 +762,6 @@ test('edit overlap reports an edit nested inside another edit\'s range', async (
   assert.equal(result.reason, 'edits[0] (file lines 1-3) and edits[1] (file lines 1-2) overlap; merge them into one edit');
   assert.equal(fs.readFileSync(path.join(root, 'src', 'a.ts'), 'utf8'), before);
 });
-
-test('a different run call between downgrade and retry forfeits the full grant', () => {
-  const gate = new RunFullOutputGate();
-  const firstDecision = gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
-  const interloperDecision = gate.beginRun({ command: 'echo interloper', requestedMode: 'auto', isValidationCommand: false });
-  const attemptedDecision = gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
-
-  assert.deepEqual(firstDecision, { kind: 'downgrade', effectiveMode: 'auto', downgraded: true });
-  assert.deepEqual(interloperDecision, { kind: 'pass', effectiveMode: 'auto', downgraded: false });
-  assert.deepEqual(attemptedDecision, { kind: 'downgrade', effectiveMode: 'auto', downgraded: true });
-});
-
 
 test('read execution leaves outputKeep unset so it truncates head-first', () => {
   const root = makeRepo();

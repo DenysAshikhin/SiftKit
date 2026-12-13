@@ -7,8 +7,6 @@ import {
   RepoSearchTaskKindSchema,
 } from '../src/repo-search/task-kind.ts';
 import { RepoSearchRuntimeProfile } from '../src/repo-search/engine/runtime-profile.ts';
-import type { RunToolArgs } from '../src/repo-search/repo-tool-arguments.ts';
-import { RUN_FULL_DOWNGRADE_NOTICE } from '../src/repo-search/engine/validation-command-output-policy.ts';
 
 test('task-kind schema and normalizer preserve every exact execution kind', () => {
   for (const kind of REPO_SEARCH_TASK_KINDS) {
@@ -36,63 +34,25 @@ test('runtime profile owns turn limits and loop kinds for every task kind', () =
   }
 });
 
-test('runtime profile owns validation shaping and the full-output retry lifecycle', () => {
+test('runtime profile owns automatic validation shaping without a rerun mode', () => {
   const output = Array.from(
     { length: 60 },
     (_, index) => `validation-line-${index + 1}`,
   ).join('\n');
   const agent = new RepoSearchRuntimeProfile('repo-agent');
   const standard = new RepoSearchRuntimeProfile('repo-search');
-  const automaticCall = { command: 'npm test' } satisfies RunToolArgs;
-  const fullCall = { command: 'npm test', outputMode: 'full' } satisfies RunToolArgs;
-
   const automatic = agent.applyRunOutput({
-    call: automaticCall,
+    command: 'npm test',
     output,
-    decision: agent.beginRun(automaticCall),
   });
   assert.match(automatic, /^10 lines omitted/u);
   assert.doesNotMatch(automatic, /validation-line-1\b/u);
   assert.match(automatic, /validation-line-60\b/u);
 
-  const downgradedDecision = agent.beginRun(fullCall);
-  assert.deepEqual(downgradedDecision, {
-    kind: 'downgrade',
-    effectiveMode: 'auto',
-    downgraded: true,
-  });
-  const downgraded = agent.applyRunOutput({
-    call: fullCall,
-    output,
-    decision: downgradedDecision,
-  });
-  assert.match(downgraded, /^10 lines omitted/u);
-  assert.match(downgraded, new RegExp(RUN_FULL_DOWNGRADE_NOTICE, 'u'));
-
-  const retryDecision = agent.beginRun(fullCall);
-  assert.deepEqual(retryDecision, {
-    kind: 'retry',
-    effectiveMode: 'full',
-    downgraded: false,
-  });
-  assert.equal(agent.applyRunOutput({
-    call: fullCall,
-    output,
-    decision: retryDecision,
-  }), output);
-
-  assert.deepEqual(agent.beginRun(fullCall), { kind: 'duplicate' });
-
-  const nonValidationCall = { command: 'rg test src' } satisfies RunToolArgs;
-  assert.equal(agent.applyRunOutput({
-    call: nonValidationCall,
-    output,
-    decision: agent.beginRun(nonValidationCall),
-  }), output);
+  assert.equal(agent.applyRunOutput({ command: 'rg test src', output }), output);
   assert.equal(standard.applyRunOutput({
-    call: automaticCall,
+    command: 'npm test',
     output,
-    decision: standard.beginRun(automaticCall),
   }), output);
 });
 

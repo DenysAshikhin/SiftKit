@@ -353,7 +353,7 @@ test('buildAgentSystemPrompt gives safe forward-slash and escaped-backslash path
   assert.match(prompt, /unescaped backslash in JSON.*corrupt the argument/iu);
 });
 
-test('buildAgentSystemPrompt documents automatic validation trimming and full output mode', () => {
+test('buildAgentSystemPrompt documents automatic validation trimming', () => {
   const prompt = buildAgentSystemPrompt(buildTestContext(process.cwd(), false, true));
 
   assert.match(
@@ -361,9 +361,8 @@ test('buildAgentSystemPrompt documents automatic validation trimming and full ou
     new RegExp(`final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines`, 'u'),
   );
   assert.match(prompt, /test, build, lint, and typecheck/u);
-  assert.match(prompt, /outputMode.*"full"/u);
-  assert.match(prompt, /raw log streams.*untrimmed text.*required/u);
-  assert.match(prompt, /repeat the identical run.*immediately/u);
+  assert.doesNotMatch(prompt, /job output/u);
+  assert.doesNotMatch(prompt, /outputMode|repeat the identical run/u);
 });
 
 test('buildAgentSystemPrompt requires a completion review against the task and referenced plans', () => {
@@ -488,7 +487,8 @@ test('only a run that owns background jobs is offered job and told how to use it
   const withJobs = resolve(true, INTERACTIVE_REPO_TOOL_NAMES);
   const without = resolve(false, INTERACTIVE_REPO_TOOL_NAMES);
   assert.ok(names(withJobs.toolDefinitions).includes('job'));
-  assert.match(withJobs.systemPrompt, /Background commands: start a command that takes minutes with `run`/u);
+  assert.match(withJobs.systemPrompt, /Background commands: .*job ID.*automatically/u);
+  assert.match(withJobs.systemPrompt, /retained output.*without rerunning/u);
   assert.match(withJobs.systemPrompt, /Run independent checks together: lint, typecheck and small targeted tests can overlap/u);
   assert.match(withJobs.systemPrompt, /Run only one full test suite at a time\./u);
   const missing = without.systemPrompt.split('\n').filter((line) => !withJobs.systemPrompt.includes(line.replace(/run\.$/u, 'run, job.')));

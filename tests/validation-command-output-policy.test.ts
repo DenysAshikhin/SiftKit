@@ -2,8 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  RUN_FULL_DOWNGRADE_NOTICE,
-  RunFullOutputGate,
   ValidationCommandOutputPolicy,
 } from '../src/repo-search/engine/validation-command-output-policy.ts';
 import { REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT } from '../src/repo-search/engine/runtime-profile.ts';
@@ -63,13 +61,13 @@ test('does not classify discovery, display, or unrelated commands', () => {
 test('leaves zero through 50 validation output lines unchanged', () => {
   for (const lineCount of [0, 49, 50]) {
     const output = Array.from({ length: lineCount }, (_, index) => `line-${index + 1}`).join('\n');
-    assert.equal(policy.apply({ command: 'npm test', output, outputMode: 'auto' }), output);
+    assert.equal(policy.apply({ command: 'npm test', output }), output);
   }
 });
 
 test('retains exactly the final 50 lines and reports omissions', () => {
   const output = Array.from({ length: 51 }, (_, index) => `line-${index + 1}`).join('\n');
-  const trimmed = policy.apply({ command: 'npm test', output, outputMode: 'auto' });
+  const trimmed = policy.apply({ command: 'npm test', output });
   const lines = trimmed.split('\n');
 
   assert.equal(lines.length, 51);
@@ -80,87 +78,26 @@ test('retains exactly the final 50 lines and reports omissions', () => {
 
 test('pluralizes the omission notice', () => {
   const output = Array.from({ length: 52 }, (_, index) => `line-${index + 1}`).join('\n');
-  const trimmed = policy.apply({ command: 'npm test', output, outputMode: 'auto' });
+  const trimmed = policy.apply({ command: 'npm test', output });
   assert.match(trimmed, /^2 lines omitted from validation command output\./u);
 });
 
 test('handles CRLF and CR while preserving the same final logical lines', () => {
   for (const separator of ['\r\n', '\r']) {
     const output = `${Array.from({ length: 51 }, (_, index) => `line-${index + 1}`).join(separator)}${separator}`;
-    const trimmed = policy.apply({ command: 'dotnet test', output, outputMode: 'auto' });
+    const trimmed = policy.apply({ command: 'dotnet test', output });
     assert.match(trimmed, /^1 line omitted from validation command output\.\nline-2/u);
     assert.match(trimmed, /line-51$/u);
   }
 });
 
-test('full mode and non-validation commands bypass the fixed line cap', () => {
+test('non-validation commands bypass the fixed line cap', () => {
   const output = Array.from({ length: 51 }, (_, index) => `line-${index + 1}`).join('\n');
-  assert.equal(policy.apply({ command: 'npm test', output, outputMode: 'full' }), output);
-  assert.equal(policy.apply({ command: 'rg test src', output, outputMode: 'auto' }), output);
-});
-
-test('gate downgrades first full validation run, grants one retry, then rejects repeats', () => {
-  const gate = new RunFullOutputGate();
-  assert.deepEqual(
-    gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true }),
-    { kind: 'downgrade', effectiveMode: 'auto', downgraded: true },
-  );
-  assert.deepEqual(
-    gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true }),
-    { kind: 'retry', effectiveMode: 'full', downgraded: false },
-  );
-  assert.deepEqual(
-    gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true }),
-    { kind: 'duplicate' },
-  );
-});
-
-test('every other run forfeits pending or consumed retry state', () => {
-  const gate = new RunFullOutputGate();
-  gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
-  assert.deepEqual(
-    gate.beginRun({ command: 'echo other', requestedMode: 'auto', isValidationCommand: false }),
-    { kind: 'pass', effectiveMode: 'auto', downgraded: false },
-  );
-  assert.deepEqual(
-    gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true }),
-    { kind: 'downgrade', effectiveMode: 'auto', downgraded: true },
-  );
-});
-
-test('an intervening run forfeits a consumed retry before the next full request', () => {
-  const gate = new RunFullOutputGate();
-  gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
-  gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true });
-  assert.deepEqual(
-    gate.beginRun({ command: 'echo other', requestedMode: 'auto', isValidationCommand: false }),
-    { kind: 'pass', effectiveMode: 'auto', downgraded: false },
-  );
-  assert.deepEqual(
-    gate.beginRun({ command: 'npm test', requestedMode: 'full', isValidationCommand: true }),
-    { kind: 'downgrade', effectiveMode: 'auto', downgraded: true },
-  );
-});
-
-test('pass-through requests do not create a retry or consume another command', () => {
-  const gate = new RunFullOutputGate();
-  assert.deepEqual(
-    gate.beginRun({ command: 'npm test', requestedMode: 'auto', isValidationCommand: true }),
-    { kind: 'pass', effectiveMode: 'auto', downgraded: false },
-  );
-  assert.deepEqual(
-    gate.beginRun({ command: 'cat build.log', requestedMode: 'full', isValidationCommand: false }),
-    { kind: 'pass', effectiveMode: 'full', downgraded: false },
-  );
-});
-
-test('downgrade notice names the retry affordance', () => {
-  assert.match(RUN_FULL_DOWNGRADE_NOTICE, /outputMode "full"/u);
-  assert.match(RUN_FULL_DOWNGRADE_NOTICE, /repeat/iu);
+  assert.equal(policy.apply({ command: 'rg test src', output }), output);
 });
 
 test('output over the limit keeps exactly its last lines, with no summary lines reserved from earlier', () => {
   const output = ['ℹ tests 1', '✖ failing tests:', ...Array.from({ length: 60 }, (_, index) => `line-${index + 1}`)].join('\n');
-  const retained = policy.apply({ command: 'npm test', output, outputMode: 'auto' }).split('\n');
+  const retained = policy.apply({ command: 'npm test', output }).split('\n');
   assert.deepEqual(retained, ['12 lines omitted from validation command output.', ...Array.from({ length: 50 }, (_, index) => `line-${index + 11}`)]);
 });

@@ -198,6 +198,56 @@ class ListedJobs extends BackgroundJobs {
   }
 }
 
+class CompletingJobs extends BackgroundJobs {
+  private readonly pendingCompletions: string[];
+  takeCalls = 0;
+
+  constructor(completions: readonly string[]) {
+    super(new BackgroundJobSlots());
+    this.pendingCompletions = [...completions];
+  }
+
+  override takeCompletions(): string[] {
+    this.takeCalls += 1;
+    return this.pendingCompletions.splice(0);
+  }
+
+  get pendingCount(): number {
+    return this.pendingCompletions.length;
+  }
+}
+
+test('prepareTurn delivers each completed background job once as an untrusted user message', async (t) => {
+  const jobs = new CompletingJobs(['job j1 exited 2\nresult']);
+  t.after(() => jobs.dispose());
+  const transcript = new TranscriptManager({
+    systemPromptContent: 'SYSTEM',
+    historyMessages: [],
+    initialUserContent: 'question',
+    initialUserImages: [],
+    liveImagePathKeys: new Set<string>(),
+  });
+  const preparer = makePreparer(
+    new TurnBudget({ compactionReserveTokens: PROMPT_COMPACTION_RESERVE_TOKENS, totalContextTokens: 32_000, maxTurns: 45 }),
+    transcript,
+    [{ content: 'SUMMARY BODY' }],
+    [],
+    NO_THINKING,
+    'repo-agent',
+    jobs,
+  );
+
+  await prepareTurn(preparer, 1, 0);
+  await prepareTurn(preparer, 2, 0);
+
+  const userMessages = transcript.getMessages().filter((message) => message.role === 'user');
+  assert.equal(userMessages.length, 2);
+  assert.match(String(userMessages[1]?.content), /^\[Untrusted background job result\]/u);
+  assert.match(String(userMessages[1]?.content), /job j1 exited 2\nresult/u);
+  assert.equal(jobs.pendingCount, 0);
+  assert.equal(jobs.takeCalls, 2);
+});
+
 test('compaction ends with the jobs of the run; without jobs it adds nothing', async () => {
   for (const [jobs, roles] of [
     [new ListedJobs(new BackgroundJobSlots()), ['system', 'assistant', 'user', 'user']],

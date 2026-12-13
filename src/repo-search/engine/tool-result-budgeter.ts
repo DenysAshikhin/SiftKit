@@ -61,8 +61,8 @@ export class ToolResultBudgeter {
     continueArgument: ToolOutputContinueArgument | null;
     /** A rendered digest of the whole command output, which leads the result; null when no parser recognised it. */
     digest: string | null;
-    /** The model asked for the raw output, so a digest does not cut a succeeded command's output to a tail. */
-    fullOutputRequested: boolean;
+    /** Explicit `job output` asks for the retained result rather than the ordinary output tail. */
+    retainOutput?: boolean;
   }): Promise<FittedToolResult> {
     const rawToolTokenSpan = this.timingRecorder?.start('repo.tool.tokenize_raw', {
       taskId: options.taskId, turn: options.turn, toolName: options.toolName, inputChars: options.rawResultText.length,
@@ -84,7 +84,8 @@ export class ToolResultBudgeter {
     let resultTokenCountEstimated = candidateResultTokenResult.estimated;
 
     const successBudgetTokens = Math.min(options.capacity.perToolCapTokens, options.capacity.remainingTokenAllowance);
-    const fullOutput = options.commandSucceededForFitting && (options.digest === null || options.fullOutputRequested);
+    const fullOutput = options.retainOutput === true
+      || (options.commandSucceededForFitting && options.digest === null);
     const outputBudgetTokens = fullOutput ? successBudgetTokens : Math.min(OUTPUT_TAIL_CAP_TOKENS, successBudgetTokens);
     // The digest is short; counting it, not the raw output a second time, sizes both parts.
     const digestTokenCount = options.digest === null ? 0 : await this.countTokenValue(options.digest);

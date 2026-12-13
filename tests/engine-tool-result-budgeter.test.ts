@@ -24,7 +24,7 @@ test('result under both caps passes through unchanged', async () => {
     taskId: 't1', turn: 1, toolName: 'rg',
     resultText, rawResultText: resultText,
     capacity: { kind: 'available', perToolCapTokens: 10_000, remainingTokenAllowance: 10_000 },
-    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: null,
   });
   assert.equal(fitted.resultText, resultText);
   assert.equal(fitted.resultTokenCount, estimateTokenCount(undefined, resultText));
@@ -40,7 +40,7 @@ test('oversized successful output is fitted down to the cap with a truncation ma
     taskId: 't1', turn: 1, toolName: 'rg',
     resultText: lines.join('\n'), rawResultText: lines.join('\n'),
     capacity: { kind: 'available', perToolCapTokens: 50, remainingTokenAllowance: 10_000 },
-    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: null,
   });
   // A 50-token cap fits only the marker, but the fit must have fired over all 200 lines.
   const shownMatches = (fitted.resultText.match(/match-line-\d+/gu) ?? []).length;
@@ -59,7 +59,7 @@ test('timing spans are recorded for raw/prompt/fit tokenization paths', async ()
     taskId: 't1', turn: 1, toolName: 'rg',
     resultText: lines.join('\n'), rawResultText: lines.join('\n'),
     capacity: { kind: 'available', perToolCapTokens: 50, remainingTokenAllowance: 10_000 },
-    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: null,
   });
   assert.equal(fittedOk.resultTokenCountEstimated, true);
   assert.match(fittedOk.resultText, /Cut by the per-tool context limit/u);
@@ -67,7 +67,7 @@ test('timing spans are recorded for raw/prompt/fit tokenization paths', async ()
     taskId: 't1', turn: 1, toolName: 'rg',
     resultText: 'x'.repeat(5_000), rawResultText: 'x'.repeat(5_000),
     capacity: { kind: 'available', perToolCapTokens: 10, remainingTokenAllowance: 20 },
-    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: null,
   });
   // A single 5000-char segment cannot fit a 10-token budget, so only the notice survives.
   assert.match(fittedFailed.resultText, /^Cut by the per-tool context limit: the first 1 of 1 lines are not shown\./u);
@@ -83,7 +83,7 @@ test('oversized failed output keeps a tail within the output tail cap', async ()
     taskId: 't1', turn: 1, toolName: 'run',
     resultText, rawResultText: resultText,
     capacity: { kind: 'available', perToolCapTokens: 100_000, remainingTokenAllowance: 100_000 },
-    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: null,
   });
   // Failing output over the output tail cap is trimmed even though it is far
   // under the per-tool cap, and the tail is kept regardless of the head keep hint.
@@ -103,7 +103,7 @@ test('failed output under the output tail cap passes through unchanged', async (
     taskId: 't1', turn: 1, toolName: 'run',
     resultText, rawResultText: resultText,
     capacity: { kind: 'available', perToolCapTokens: 10_000, remainingTokenAllowance: 10_000 },
-    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest: null, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest: null, continueArgument: null,
   });
   assert.equal(fitted.resultText, resultText);
   assert.doesNotMatch(fitted.resultText, /Cut by the per-tool context limit/u);
@@ -116,7 +116,7 @@ test('failed output tail is clamped by the remaining allowance when it is smalle
     taskId: 't1', turn: 1, toolName: 'run',
     resultText: lines.join('\n'), rawResultText: lines.join('\n'),
     capacity: { kind: 'available', perToolCapTokens: 100_000, remainingTokenAllowance: 20 },
-    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest: null, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest: null, continueArgument: null,
   });
   assert.ok(fitted.resultTokenCount <= 20);
   assert.match(fitted.resultText, /Cut by the per-tool context limit: the first \d+ of 200 lines are not shown\./u);
@@ -129,7 +129,7 @@ test('a result that fits leads with its digest, then the whole output', async ()
   const digest = 'Digest of the whole output:\nnode:test: passed (1 tests, 1 pass)';
   const fitted = await makeBudgeter().fit({
     taskId: 't1', turn: 1, toolName: 'run', resultText, rawResultText: resultText, capacity: ROOMY,
-    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'tail', digest, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'tail', digest, continueArgument: null,
   });
   assert.equal(fitted.resultText, `${digest}\n${resultText}`);
   assert.doesNotMatch(fitted.resultText, /Cut by the per-tool context limit/u);
@@ -143,7 +143,7 @@ test('a cut of a numbered read counts the file lines in the notice, not the noti
     taskId: 't1', turn: 1, toolName: 'read',
     resultText, rawResultText: resultText,
     capacity: { kind: 'available', perToolCapTokens: 100, remainingTokenAllowance: 10_000 },
-    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: 'offset',
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: 'offset',
   });
   const shownLines = fitted.resultText.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line)).length;
   assert.ok(shownLines > 0, 'the cut still shows numbered lines');
@@ -162,7 +162,7 @@ async function fitRun(output: string, exitCode: number | null) {
   const digest = digestOutput(output)?.text ?? null;
   const fitted = await makeBudgeter().fit({
     taskId: 't1', turn: 1, toolName: 'run', resultText, rawResultText: resultText, capacity: REAL_CAPACITY,
-    commandSucceededForFitting: exitCode === 0, outputUnit: 'lines', keep: 'tail', digest, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: exitCode === 0, outputUnit: 'lines', keep: 'tail', digest, continueArgument: null,
   });
   return { digest, fitted };
 }
@@ -207,7 +207,7 @@ test('only a digest that alone overflows the result budget is cut, from its end'
   const fitted = await makeBudgeter().fit({
     taskId: 't1', turn: 1, toolName: 'run', resultText, rawResultText: resultText,
     capacity: { kind: 'available', perToolCapTokens: 3_000, remainingTokenAllowance: 3_000 },
-    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest, fullOutputRequested: false, continueArgument: null,
+    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest, continueArgument: null,
   });
   assert.ok(fitted.resultTokenCount <= 3_000, String(fitted.resultTokenCount));
   assert.ok(fitted.resultText.startsWith('Digest of the whole output:\nnode:test: FAILED (300 tests, 0 pass, 300 fail)\n'
@@ -216,14 +216,28 @@ test('only a digest that alone overflows the result budget is cut, from its end'
   assert.ok(fitted.resultText.endsWith('fail-line-399'));
 });
 
-test('a succeeded run that asked for its full output keeps it under the per-tool cap, behind its digest', async () => {
+test('a succeeded run with a digest keeps its output tail under the per-tool cap', async () => {
   const output = readDigestFixture('node-test/real-run-pass.txt');
   const resultText = `exit_code=0\n${output}`;
   const digest = digestOutput(output)?.text ?? null;
   assert.ok(digest !== null);
   const fitted = await makeBudgeter().fit({
     taskId: 't1', turn: 1, toolName: 'run', resultText, rawResultText: resultText, capacity: ROOMY,
-    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'tail', digest, fullOutputRequested: true, continueArgument: null,
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'tail', digest, continueArgument: null,
   });
-  assert.equal(fitted.resultText, `${digest}\n${resultText}`);
+  assert.ok(fitted.resultText.startsWith(`${digest}\n`));
+  assert.ok(fitted.resultText.length < `${digest}\n${resultText}`.length);
+});
+
+test('manual job output keeps retained failed diagnostics to the normal per-tool budget', async () => {
+  const output = Array.from({ length: 400 }, (_, index) => `failure-detail-${index}`).join('\n');
+  const digest = 'Digest of the whole output:\ncommand FAILED';
+  const fitted = await makeBudgeter().fit({
+    taskId: 't1', turn: 1, toolName: 'job', resultText: output, rawResultText: output, capacity: ROOMY,
+    commandSucceededForFitting: false, outputUnit: 'lines', keep: 'tail', digest, retainOutput: true, continueArgument: null,
+  });
+  assert.ok(fitted.resultText.startsWith(`${digest}\n`));
+  assert.ok(fitted.resultText.includes('failure-detail-0'));
+  assert.ok(fitted.resultText.includes('failure-detail-399'));
+  assert.ok(fitted.resultTokenCount <= ROOMY.perToolCapTokens);
 });

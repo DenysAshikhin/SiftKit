@@ -1,8 +1,6 @@
 import {
-  DEFAULT_BACKGROUND_TIMEOUT_MS,
   DEFAULT_JOB_WAIT_MS,
   DEFAULT_RUN_TIMEOUT_MS,
-  MAX_BACKGROUND_TIMEOUT_MS,
   MAX_JOB_WAIT_MS,
   MAX_RUN_TIMEOUT_MS,
 } from './engine/run-limits.ts';
@@ -17,7 +15,6 @@ import {
   OrchestratorUpdateTasksArgsSchema,
 } from '@siftkit/contracts';
 import { z } from '../lib/zod.ts';
-import { REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT } from './engine/runtime-profile.ts';
 
 const PATH_CONTROL_ESCAPES = /[\t\n\r\b\f]/gu;
 const COMMAND_PATH_CONTROL_ESCAPES = /(?<=\S)[\t\r\b\f](?=\S)/gu;
@@ -50,10 +47,6 @@ const VerbatimNonEmptyTextSchema = z.string().min(1);
 const GitRefSchema = RequiredTrimmedTextSchema
   .refine((value) => !value.startsWith('-'), 'Git refs must not begin with "-".')
   .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value), 'Git refs must not contain ASCII control characters.');
-
-export const RUN_OUTPUT_MODES = ['auto', 'full'] as const;
-export const RunOutputModeSchema = z.enum(RUN_OUTPUT_MODES);
-export type RunOutputMode = z.infer<typeof RunOutputModeSchema>;
 
 export const ReadToolArgsSchema = z.object({
   path: PathSchema.describe('Path to the file to read, relative to the repository root'),
@@ -101,30 +94,20 @@ export const EditToolArgsSchema = z.object({
 
 export const RunToolArgsSchema = z.object({
   command: CommandSchema.describe('Command to execute'),
-  timeoutMs: PositiveIntegerSchema.max(MAX_BACKGROUND_TIMEOUT_MS)
-    .describe(`Timeout in milliseconds (optional, default ${DEFAULT_RUN_TIMEOUT_MS}, max ${MAX_RUN_TIMEOUT_MS}; with background, default ${DEFAULT_BACKGROUND_TIMEOUT_MS}, max ${MAX_BACKGROUND_TIMEOUT_MS})`)
+  timeoutMs: PositiveIntegerSchema.max(MAX_RUN_TIMEOUT_MS, `timeoutMs is at most ${MAX_RUN_TIMEOUT_MS}.`)
+    .describe(`Timeout in milliseconds (optional, default ${DEFAULT_RUN_TIMEOUT_MS}, max ${MAX_RUN_TIMEOUT_MS})`)
     .optional(),
   background: z.boolean()
-    .describe('Return at once with a job id and keep working; read the result with the job tool (default: false). Not with outputMode.')
+    .describe('Return at once with a job id and keep working; read the result with the job tool (default: false).')
     .optional(),
   escalate: z.boolean()
     .describe('Manual review in place of an automatic refusal. The command skips the pre-approval command checks (a path outside the repository root, a command that only reads, cut check output, and the rest) and waits for a person to approve or deny it, in every approval mode; it never runs unchecked, and a call naming it is refused outright on a run with no approver. Use it only where a refusal blocked the exact command the task needs, never on ordinary commands.')
     .optional(),
-  outputMode: RunOutputModeSchema
-    .describe(`Output shaping. auto (default) keeps the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines of test/build/lint/typecheck commands, after a digest of their output - use it for those. full returns raw output; on such commands a first full request is served as auto, and only an immediate identical retry with full returns raw output.`)
-    .optional(),
-}).strict().superRefine((args, context) => {
-  if (args.background === true && args.outputMode !== undefined) {
-    context.addIssue({ code: 'custom', path: ['outputMode'], message: 'outputMode does not apply to a background run; omit it.' });
-  }
-  if (args.background !== true && args.timeoutMs !== undefined && args.timeoutMs > MAX_RUN_TIMEOUT_MS) {
-    context.addIssue({ code: 'custom', path: ['timeoutMs'], message: `timeoutMs is at most ${MAX_RUN_TIMEOUT_MS} unless background is true.` });
-  }
-});
+}).strict();
 
 /** How long a run may take: its own limit, or its kind's default. */
-export function resolveRunTimeoutMs(args: Pick<RunToolArgs, 'background' | 'timeoutMs'>): number {
-  return args.timeoutMs ?? (args.background === true ? DEFAULT_BACKGROUND_TIMEOUT_MS : DEFAULT_RUN_TIMEOUT_MS);
+export function resolveRunTimeoutMs(args: Pick<RunToolArgs, 'timeoutMs'>): number {
+  return args.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
 }
 
 const JobIdSchema = RequiredTrimmedTextSchema.describe('The id `run` returned, such as j1');

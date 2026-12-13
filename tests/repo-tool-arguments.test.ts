@@ -2,9 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  DEFAULT_BACKGROUND_TIMEOUT_MS,
   DEFAULT_RUN_TIMEOUT_MS,
-  MAX_BACKGROUND_TIMEOUT_MS,
   MAX_JOB_WAIT_MS,
   MAX_RUN_TIMEOUT_MS,
 } from '../src/repo-search/engine/run-limits.ts';
@@ -14,11 +12,8 @@ import {
   GitToolArgsSchema,
   REPO_TOOL_ARGUMENT_SCHEMAS,
   RepoNativeToolCallSchema,
-  RUN_OUTPUT_MODES,
-  RunOutputModeSchema,
   resolveRunTimeoutMs,
 } from '../src/repo-search/repo-tool-arguments.ts';
-import { REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT } from '../src/repo-search/engine/runtime-profile.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import { INTERACTIVE_REPO_TOOL_NAMES } from '../src/planner-protocol/repo-search.ts';
 import { asObject } from './helpers/dashboard-http.ts';
@@ -156,8 +151,8 @@ test('canonical schema accepts and normalizes every native repo-tool call', () =
       },
     },
     {
-      input: { toolName: 'run', args: { command: '  npm test  ', timeoutMs: 60, outputMode: 'full' } },
-      output: { toolName: 'run', args: { command: 'npm test', timeoutMs: 60, outputMode: 'full' } },
+      input: { toolName: 'run', args: { command: '  npm test  ', timeoutMs: 60 } },
+      output: { toolName: 'run', args: { command: 'npm test', timeoutMs: 60 } },
     },
     {
       input: { toolName: 'web_search', args: { query: '  current docs  ', timeFilter: 'month' } },
@@ -172,9 +167,6 @@ test('canonical schema accepts and normalizes every native repo-tool call', () =
   for (const fixture of cases) {
     assert.deepEqual(RepoNativeToolCallSchema.parse(fixture.input), fixture.output);
   }
-  assert.deepEqual(RUN_OUTPUT_MODES, ['auto', 'full']);
-  assert.equal(RunOutputModeSchema.parse('auto'), 'auto');
-  assert.equal(RunOutputModeSchema.parse('full'), 'full');
 });
 
 test('canonical schema repairs path controls and recoverable command controls only', () => {
@@ -212,10 +204,11 @@ test('canonical schema preserves write and edit payloads verbatim', () => {
   );
 });
 
-test('background runs get the longer time limit, and every job action parses', () => {
+test('ordinary and background runs share the maximum timeout, and every job action parses', () => {
   for (const call of [
+    { toolName: 'run', args: { command: 'npm test', timeoutMs: MAX_RUN_TIMEOUT_MS } },
     { toolName: 'run', args: { command: 'npm test', background: true } },
-    { toolName: 'run', args: { command: 'npm test', background: true, timeoutMs: MAX_BACKGROUND_TIMEOUT_MS } },
+    { toolName: 'run', args: { command: 'npm test', background: true, timeoutMs: MAX_RUN_TIMEOUT_MS } },
     { toolName: 'job', args: { action: 'wait', jobId: 'j1' } },
     { toolName: 'job', args: { action: 'wait', jobId: 'j1', waitMs: MAX_JOB_WAIT_MS } },
     { toolName: 'job', args: { action: 'output', jobId: 'j1' } },
@@ -241,8 +234,8 @@ test('canonical schema rejects malformed native arguments at the model boundary'
     { toolName: 'run', args: { command: 'npm test', timeoutMs: 0 } },
     { toolName: 'run', args: { command: 'npm test', timeoutMs: MAX_RUN_TIMEOUT_MS + 1 } },
     { toolName: 'run', args: { command: 'npm test', outputMode: 'verbose' } },
-    { toolName: 'run', args: { command: 'npm test', background: true, outputMode: 'full' } },
-    { toolName: 'run', args: { command: 'npm test', background: true, timeoutMs: MAX_BACKGROUND_TIMEOUT_MS + 1 } },
+    { toolName: 'run', args: { command: 'npm test', outputMode: 'full' } },
+    { toolName: 'run', args: { command: 'npm test', background: true, timeoutMs: MAX_RUN_TIMEOUT_MS + 1 } },
     { toolName: 'run', args: { command: 'npm test', background: false, timeoutMs: MAX_RUN_TIMEOUT_MS + 1 } },
     { toolName: 'job', args: { action: 'wait' } },
     { toolName: 'job', args: { action: 'wait', jobId: 'j1', waitMs: MAX_JOB_WAIT_MS + 1 } },
@@ -270,14 +263,13 @@ test('ls, grep, and find planner metadata describe path as repository-root relat
   }
 });
 
-test('a run resolves its timeout from its own limit, else its kind\'s default', () => {
+test('a run resolves one timeout from its own limit, else the common default', () => {
   assert.equal(resolveRunTimeoutMs({}), DEFAULT_RUN_TIMEOUT_MS);
-  assert.equal(resolveRunTimeoutMs({ background: true }), DEFAULT_BACKGROUND_TIMEOUT_MS);
   assert.equal(resolveRunTimeoutMs({ timeoutMs: 60_000 }), 60_000);
-  assert.equal(resolveRunTimeoutMs({ background: true, timeoutMs: 600_000 }), 600_000);
+  assert.equal(resolveRunTimeoutMs({ timeoutMs: 600_000 }), 600_000);
 });
 
-test('run planner metadata uses canonical modes and line limit', () => {
+test('run planner metadata documents automatic validation formatting and timeout', () => {
   const definition = resolveRepoSearchPlannerToolDefinitions(['run'])[0];
   if (!definition) {
     throw new Error('Expected the run tool definition.');
@@ -286,12 +278,11 @@ test('run planner metadata uses canonical modes and line limit', () => {
   if (!parameters) {
     throw new Error('Expected run tool parameters.');
   }
-  const outputMode = asObject(asObject(parameters.properties).outputMode);
-  const outputModeDescription = z.string().parse(outputMode.description);
-
-  assert.deepEqual(outputMode.enum, RUN_OUTPUT_MODES);
-  assert.match(
-    outputModeDescription,
-    new RegExp(`final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines`, 'u'),
-  );
+  const properties = asObject(parameters.properties);
+  assert.equal(properties.outputMode, undefined);
+  const timeoutDescription = z.string().parse(asObject(properties.timeoutMs).description);
+  assert.match(timeoutDescription, new RegExp(`default ${DEFAULT_RUN_TIMEOUT_MS}`, 'u'));
+  assert.match(timeoutDescription, new RegExp(`max ${MAX_RUN_TIMEOUT_MS}`, 'u'));
+  const runDescription = z.string().parse(definition.function.description);
+  assert.match(runDescription, /automatically formatted.*digest.*final output lines/u);
 });

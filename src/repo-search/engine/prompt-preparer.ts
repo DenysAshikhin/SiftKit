@@ -99,6 +99,15 @@ export class PromptPreparer {
     return { messages: this.options.transcript.getMessages(), tools: this.options.plannerTools, thinking: this.options.thinking };
   }
 
+  /** Adds completed jobs as separate, explicitly untrusted user messages before preflight. */
+  deliverBackgroundJobCompletions(): number {
+    const completions = this.options.backgroundJobs?.takeCompletions() ?? [];
+    for (const completion of completions) {
+      this.options.transcript.pushUser(`[Untrusted background job result]\n${completion}\n[End untrusted background job result]`);
+    }
+    return completions.length;
+  }
+
   private preflightTurn(config: SiftConfig | undefined): Promise<PreflightResult> {
     return preflightPlannerPromptBudget({
       ...this.turnPrompt(),
@@ -140,6 +149,7 @@ export class PromptPreparer {
     cacheOrigin: CompactionCacheOrigin,
   ): Promise<PreparedTurnBudget> {
     const { taskId, budget, transcript, progress } = this.options;
+    this.deliverBackgroundJobCompletions();
     const promptRenderSpan = this.options.timingRecorder?.start('repo.prompt.render', {
       taskId,
       turn,
@@ -238,6 +248,7 @@ export class PromptPreparer {
       // Job ids live nowhere else once the calls that started them are summarized away.
       const jobs = this.options.backgroundJobs?.describe() ?? null;
       if (jobs !== null) transcript.pushUser(jobs);
+      this.deliverBackgroundJobCompletions();
       // Messages queued while the run compacted arrive now, after the last tool batch, and count in this prompt.
       const queued = this.options.queueDelivery?.consume(turn - 1, transcript) ?? [];
       announceQueuedUserMessages(queued, turn - 1, taskId, this.options.logger, progress);

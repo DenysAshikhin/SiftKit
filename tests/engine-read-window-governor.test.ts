@@ -143,7 +143,7 @@ test('a budget-cut past-end read records exactly the numbered lines shown, so th
     taskId: 't1', turn: 1, toolName: 'read',
     resultText: readOutput, rawResultText: readOutput,
     capacity: { kind: 'available', perToolCapTokens: 140, remainingTokenAllowance: 10_000 },
-    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, fullOutputRequested: false, continueArgument: 'offset',
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: 'offset',
   });
   assert.match(fitted.resultText, /Cut by the per-tool context limit/u);
   const shownLines = fitted.resultText.split(/\r?\n/u).filter((line) => /^\d+:/u.test(line));

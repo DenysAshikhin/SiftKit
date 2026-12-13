@@ -863,6 +863,17 @@ export class TaskLoop {
     }
     const truncation = describeStreamTruncation(response.stop);
     const toolBudgetSpent = isToolBudgetSpent(turn - 1, this.maxTurns);
+    const deliveredCompletions = this.promptPreparer.deliverBackgroundJobCompletions();
+    if (deliveredCompletions > 0 && !toolBudgetSpent && !this.forcedFinish.isActive()) {
+      this.rejectFinish(response, 'A background job completed while you were generating this answer. Review the untrusted result above before finishing.');
+      this.options.logger?.write({
+        kind: 'turn_finish_job_completion',
+        taskId: this.task.id,
+        turn,
+        completionCount: deliveredCompletions,
+      });
+      return 'continue';
+    }
     if (
       truncation !== null
       && !this.truncatedFinishRejected
