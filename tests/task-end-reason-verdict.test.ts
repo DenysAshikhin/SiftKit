@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { TASK_END_REASONS, TaskEndReasonSchema } from '../src/repo-search/engine/task-loop-support.ts';
+import { TASK_END_REASONS, TaskEndReasonSchema } from '@siftkit/contracts';
 import { buildScorecard } from '../src/repo-search/engine.ts';
 import { buildMockTaskResult } from './_test-helpers.ts';
 

@@ -72,9 +72,16 @@ test('an incomplete historical report marks absent blocker details as not record
 
 test('an attempt without a usable report marks absent handoff details as not recorded', () => {
   const text = renderAttemptForParent(result({ report: null }), []);
-  assert.match(text, /Blocker: not recorded\./u);
-  assert.match(text, /Tried: not recorded\./u);
-  assert.match(text, /Remaining: not recorded\./u);
+  assert.match(text, /Blocker: unknown\./u);
+  assert.match(text, /Tried: unknown\./u);
+  assert.match(text, /Remaining: unknown\./u);
+});
+
+test('an attempt includes the worker loop end reason in the readable handoff', () => {
+  const text = renderAttemptForParent(result({ endReason: 'max_turns' }), []);
+  assert.match(text, /End reason: max_turns/u);
+  assert.match(text, /Last unaccepted report/u);
+  assert.doesNotMatch(renderAttemptForParent(result({ endReason: 'finish' }), []), /Last unaccepted report/u);
 });
 
 test('a stale check with exit zero shows its actual problem once in the handoff', () => {

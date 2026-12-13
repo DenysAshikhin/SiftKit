@@ -8,6 +8,7 @@ import {
   RepoAgentDenyDecisionSchema,
   ToolActivityKindSchema,
 } from './chat.ts';
+import { TaskEndReasonSchema } from './operation-types.ts';
 import { SkillNameSchema } from './skills.ts';
 import { StatusUpdateFieldsSchema } from './status-update.ts';
 
@@ -220,7 +221,7 @@ export type OrchestratorSubmissionOutcome = z.infer<typeof OrchestratorSubmissio
 export const OrchestratorAttemptResultSchema = z.object({
   taskId: z.string().min(1), purpose: OrchestratorChildPurposeSchema, attempt: OrchestratorAttemptNumberSchema,
   childRunId: z.string().uuid(), workerStatus: OrchestratorWorkerStatusSchema, workerOutput: z.string(),
-  handoffFromChildRunId: z.string().uuid().optional(),
+  handoffFromChildRunId: z.string().uuid().optional(), endReason: TaskEndReasonSchema.optional(),
   report: OrchestratorHandoffReportSchema.nullable(), outcome: OrchestratorSubmissionOutcomeSchema,
   submissions: z.number().int().nonnegative().max(ORCHESTRATOR_MAX_RESUBMITS + 1),
   passed: z.boolean(), checks: z.array(OrchestratorCheckResultSchema),

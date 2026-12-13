@@ -25,7 +25,7 @@ import { RepoAgentRunStore } from '../src/repo-agent/run-store.ts';
 import { classifyRepoAgentExecutionResult } from '../src/repo-agent/run-output.ts';
 import type { RepoSearchExecutionResult } from '../src/repo-search/types.ts';
 import { buildScorecard } from '../src/repo-search/engine.ts';
-import type { TaskEndReason } from '../src/repo-search/engine/task-loop-support.ts';
+import type { TaskEndReason } from '@siftkit/contracts';
 import { buildMockScorecard } from './_test-helpers.ts';
 
 const TEMP_ROOT = join(tmpdir(), `siftkit-repo-agent-run-store-tests-${process.pid}`);

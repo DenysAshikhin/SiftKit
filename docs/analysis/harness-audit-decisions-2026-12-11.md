@@ -23,12 +23,6 @@ Compare live follow-up calls, file attribution mistakes, edit failures and task 
 
 Benchmark comparable live tasks with the fixed tool set. Compare rendered and generated tokens, invalid calls, retries, total calls, elapsed time and task success. Check whether incremental planning increases round trips or misses dependencies.
 
-## 7D. Remove worker terminal synthesis after validating handoffs
-
-Remove the extra terminal synthesis call for orchestrated workers only after proving the replacement preserves usable handoffs. Keep other execution modes unchanged. If an attempt ends without a valid finish, test whether the harness can build an accurate incomplete record from the last valid report, observed changes, checks and termination reason. Explicitly mark missing information.
-
-Regression case `7df02b40` had a recorded incomplete report with five deviations, ten changed paths and two failed checks out of four. Terminal synthesis took three calls. Replay this case and test fresh-worker recovery, a valid oversized report, missing or malformed finish, exhausted budgets and cancellation. Verify the next worker can continue without losing evidence, repeating a failed approach or falsely declaring success. Keep synthesis until those tests pass.
-
 ## 8A. Use exact incremental prompt counts
 
 Use one resident, model-independent incremental counter for budgeting and reporting. Replace estimates and drift allowances only after live parity. Do not use fixed overlap or periodic recalibration.

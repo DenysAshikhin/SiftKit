@@ -14,6 +14,7 @@ import {
   ORCHESTRATOR_WHY_MAX_CHARS,
   OrchestratorActivitySchema,
   OrchestratorApproachSchema,
+  OrchestratorAttemptResultSchema,
   OrchestratorChangeApproachArgsSchema,
   OrchestratorChildActivitySchema,
   OrchestratorPhaseSchema,
@@ -49,6 +50,13 @@ import {
 } from '@siftkit/contracts';
 import { PresetCatalog } from '../src/preset-catalog.ts';
 import { makeOrchestratorTask } from './helpers/orchestrator-plan.ts';
+
+test('attempts store the worker loop end reason and leave unavailable history unknown', () => {
+  const termination = OrchestratorAttemptResultSchema.pick({ endReason: true });
+  assert.deepEqual(termination.parse({ endReason: 'max_turns' }), { endReason: 'max_turns' });
+  assert.deepEqual(termination.parse({}), {});
+  assert.equal(termination.safeParse({ endReason: 'probably failed' }).success, false);
+});
 
 
 test('the default orchestrator inherits the model', () => {

@@ -27,11 +27,16 @@ export function renderAttemptForParent(result: OrchestratorAttemptResult, diffst
   return [
     `## ${result.taskId} (${result.purpose} attempt ${result.attempt}): ${result.outcome}, worker ${result.workerStatus}, `
       + `${result.submissions} submission(s)`,
+    ...(result.endReason === undefined ? [] : [`End reason: ${result.endReason}`]),
+    ...(result.report && result.endReason && result.endReason !== 'finish'
+      ? ['Last unaccepted report (work remains incomplete):'] : []),
     ...(result.report === null
       ? [`No usable report. End of the final answer:\n${result.workerOutput.slice(-FINAL_ANSWER_TAIL_CHARS)}`]
       : renderReport(result.report)),
     renderChanges(diffstat, cumulative),
-    ...(result.report === null ? ['Blocker: not recorded.', 'Tried: not recorded.', 'Remaining: not recorded.'] : []),
+    ...(result.report === null
+      ? ['Blocker: unknown.', 'Tried: unknown.', 'Remaining: unknown.']
+      : []),
     ...(findings.length > 0 ? [`Host findings:\n${findings.map((finding) => `- ${finding}`).join('\n')}`] : []),
     ...(commandChecks.length > 0 ? [`Worker checks:\n${commandChecks.map(renderCheck).join('\n')}`] : []),
   ].join('\n');

@@ -34,7 +34,7 @@ import type { SubmissionGate } from './submission-gate.ts';
 import type { OrchestratorToolHost } from './orchestrator-tool-host.ts';
 import type { BackgroundJobs } from './background-jobs.ts';
 import type { GmailTools } from '../../gmail/tools-types.ts';
-import { InferenceThroughputSchema, type ThroughputAuditOperation } from '@siftkit/contracts';
+import { InferenceThroughputSchema, TaskEndReasonSchema, type TaskEndReason, type ThroughputAuditOperation } from '@siftkit/contracts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -163,23 +163,6 @@ export type TaskDefinition = {
 // ---------------------------------------------------------------------------
 // Task result type
 // ---------------------------------------------------------------------------
-
-/**
- * Every way a task loop can stop. Only `finish` is a genuine completion — the rest are aborts, and
- * the scorecard must not report them as passes. `context_overflow` is an abort too: the prompt
- * outgrew the window and the loop was forced to answer from the transcript as it stands. Closed so
- * a new stop condition fails to compile rather than silently scoring as a pass.
- */
-export const TASK_END_REASONS = [
-  'finish',
-  'max_turns',
-  'invalid_response_limit',
-  'forced_finish_attempt_limit',
-  'mock_responses_exhausted',
-  'context_overflow',
-] as const;
-export const TaskEndReasonSchema = z.enum(TASK_END_REASONS);
-export type TaskEndReason = z.infer<typeof TaskEndReasonSchema>;
 
 export const TaskResultSchema = z.object({
   id: z.string(),

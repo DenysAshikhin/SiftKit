@@ -715,7 +715,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
         seen = session.currentRevision();
         if (boundary.status !== 'approval_required') {
           const outcome = toChildOutcome(boundary);
-          await this.settleChild(child, outcome.workerStatus, outcome.output, await diffWorkspace(this.request.repoRoot, child.baseline));
+          await this.settleChild(child, outcome.workerStatus, outcome.output);
           return;
         }
         const decision = await this.resolveChildApproval(child, boundary.approval);
@@ -732,23 +732,23 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     }
   }
 
-  private async settleChild(child: LiveChild, workerStatus: OrchestratorAttemptResult['workerStatus'], workerOutput: string,
-    measured: WorkspaceChanges): Promise<void> {
-    const record = child.submission.record();
-    const changes = record?.changes ?? measured;
-    const outcome = record?.outcome ?? 'not_submitted';
+  private async settleChild(child: LiveChild, workerStatus: OrchestratorAttemptResult['workerStatus'], workerOutput: string): Promise<void> {
+    const record = await child.submission.settle();
+    const { changes, outcome, report, submissions, checks } = record;
     const outsideScope = findTestPathsOutsideScope(child.task, changes.paths);
+    const endReason = child.session.getExecutionResult()?.scorecard.tasks[0]?.reason;
     const result: OrchestratorAttemptResult = {
       taskId: child.task.id, purpose: child.attempt.purpose, attempt: child.attempt.attempt, childRunId: child.attempt.childRunId,
-      workerStatus, workerOutput, report: record?.report ?? null, outcome, submissions: record?.submissions ?? 0,
-      passed: workerStatus === 'completed' && outcome === 'passed', checks: record?.checks ?? [],
+      workerStatus, workerOutput, report, outcome, submissions, checks,
+      passed: workerStatus === 'completed' && outcome === 'passed',
       findings: [
         ...(workerStatus === 'completed' ? [] : [`The worker ended ${workerStatus}.`]),
-        ...(record === null ? ['The child never submitted a report.'] : record.findings),
+        ...record.findings,
         ...(outsideScope.length === 0 ? [] : [`Changed test files outside this task's writePaths: ${outsideScope.join(', ')}.`]),
       ],
       changedPaths: changes.paths,
       changeDigest: changes.digest,
+      ...(endReason === undefined ? {} : { endReason }),
       ...(child.handoffFromChildRunId === undefined ? {} : { handoffFromChildRunId: child.handoffFromChildRunId }),
     };
     this.publish(this.ctx.orchestratorRunStore.recordAttemptResult(this.runId, this.state.revision, result));

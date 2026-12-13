@@ -941,16 +941,20 @@ export class TaskLoop {
     await this.statusUpdates?.settle();
     await this.stopBackgroundJobs();
     const answerSchema = this.options.answerSchema;
-    // Terminal synthesis if no final output — retry up to 3 times then hard-fail.
+    // Native workers already have a durable stop reason and command record; synthesis would invent a handoff.
     if (!String(this.finalOutput || '').trim()) {
-      await this.synthesizeFinalOutput(this.counters.reason, buildTerminalSynthesisInstruction(this.counters.reason));
+      if (this.forcedFinish.nativeFinish) {
+        this.finalOutput = `No accepted worker finish (${this.counters.reason}).`;
+      } else {
+        await this.synthesizeFinalOutput(this.counters.reason, buildTerminalSynthesisInstruction(this.counters.reason));
+      }
     } else if (answerSchema !== undefined) {
       const problem = findAnswerSchemaProblem(this.finalOutput, answerSchema);
       if (problem !== null) await this.repairFinalOutput(problem);
     }
 
     // An answer with a schema must still parse, so only a prose answer carries the note.
-    if (this.stoppedJobsNote !== null && answerSchema === undefined) this.finalOutput = `${this.finalOutput}\n\n${this.stoppedJobsNote}`;
+    if (this.stoppedJobsNote !== null && answerSchema === undefined && !this.forcedFinish.nativeFinish) this.finalOutput = `${this.finalOutput}\n\n${this.stoppedJobsNote}`;
 
     this.options.logger?.write({
       kind: 'task_done', taskId: this.task.id, reason: this.counters.reason, turnsUsed: this.turnsUsed, safetyRejects: this.counters.safetyRejects,

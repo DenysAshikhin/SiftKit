@@ -21,6 +21,7 @@ import {
   type OrchestratorStartRequest,
   type OrchestratorVerificationCheck,
 } from '@siftkit/contracts';
+import { DEFAULT_MAX_INVALID_RESPONSES } from '../../src/repo-search/engine/runtime-profile.ts';
 import { runCli } from '../../src/cli/dispatch.ts';
 import { parseJsonText, parseJsonValueText } from '../../src/lib/json.ts';
 import { JsonObjectSchema, type JsonObject } from '../../src/lib/json-types.ts';
@@ -43,6 +44,7 @@ const GREETING = 'export const greeting = "hi";\n';
 const TARGET_EXISTS: OrchestratorVerificationCheck = {
   kind: 'command', command: `node -e "process.exit(require('node:fs').existsSync('${TARGET}') ? 0 : 1)"`, cwd: '.', expectedExitCode: 0,
 };
+const FAILED_CHECK: OrchestratorVerificationCheck = { kind: 'command', command: 'exit 1', cwd: '.', expectedExitCode: 0 };
 const PASSING_CHECK: OrchestratorVerificationCheck = { kind: 'command', command: 'exit 0', cwd: '.', expectedExitCode: 0 };
 const PACKAGE_CWD_CHECK_COMMAND = 'node -e "process.stdout.write(process.cwd() + \'|\' + process.env.SIFTKIT_AGENT_RUN_ID)"';
 const PACKAGE_CWD_CHECK: OrchestratorVerificationCheck = {
@@ -123,6 +125,7 @@ function writeFile(content: string, file = TARGET): MockPlannerResponseInput {
 }
 
 const AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'completed', deviations: [] });
+const MALFORMED_AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'completed' });
 const INCOMPLETE_AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'incomplete', deviations: [],
   blocker: 'The implementation is only partial.', tried: 'Created the module and ran its declared check.',
   remaining: 'Finish the module before review.' });
@@ -341,6 +344,79 @@ test('a worker content response is rejected until it calls the native finish too
   assert.equal(messages.at(-2)?.role, 'assistant');
   assert.equal(messages.at(-2)?.tool_calls, undefined, 'content-only response has no accepted tool call');
   assert.equal(messages.at(-1)?.role, 'user', 'the worker receives a parser rejection before its native finish');
+});
+
+test('a worker that exhausts malformed finishes preserves rejected checks and does not get replaced', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-worker-terminal-limit-');
+  const { engine } = context;
+  const task = { ...WRITE_TASK, verification: [FAILED_CHECK] };
+  engine.parent.push([savePlan(planOf([task])), dispatch({ taskId: 'greeting' }),
+    { content: '{"status":"blocked","reason":"The worker never produced a usable report."}' }]);
+  engine.children.push([
+    writeFile(GREETING), APPROVING_VERDICT,
+    runDeclaredCheck(FAILED_CHECK), APPROVING_VERDICT,
+    AGENT_REPORT,
+    ...Array.from({ length: DEFAULT_MAX_INVALID_RESPONSES }, () => MALFORMED_AGENT_REPORT),
+  ]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assert.equal(state.failure?.code, 'blocked', [JSON.stringify(state.failure), ...engine.parentToolOutputs()].join('\n---\n'));
+  assert.equal(state.attempts.length, 1, 'terminal worker failure starts no automatic replacement');
+  assert.equal(engine.prompts('children').length, 1, 'the exhausted worker is not retried');
+  const result = state.attempts[0]?.result;
+  assert.ok(result);
+  assert.equal(result.endReason, 'invalid_response_limit');
+  assert.equal(result.workerStatus, 'failed');
+  assert.equal(result.report?.status, 'completed', 'the prior rejected finish remains the last worker report');
+  assert.equal(result.outcome, 'checks_failed');
+  assert.equal(result.passed, false, 'a worker without a usable report never passes');
+  assert.equal(result.submissions, 1, 'the rejected finish remains recorded without a second submission');
+  assert.deepEqual(result.changedPaths, [TARGET]);
+  assert.deepEqual(result.checks.map((check) => [check.executed, check.exitCode]), [[true, 1]]);
+  assert.equal(result.checks[0]?.evidenceProblem, undefined, 'the recorded check is judged from its stored exit code');
+  assert.equal(fs.readFileSync(path.join(context.repo, TARGET), 'utf8'), GREETING, 'the current workspace is preserved for parent review');
+  assert.match(engine.parentToolOutputs()[1] ?? '', /End reason: invalid_response_limit/u);
+  assert.match(engine.parentToolOutputs()[1] ?? '', /Last unaccepted report/u);
+  assert.match(engine.parentToolOutputs()[1] ?? '', /Status: completed/u);
+  const messages = await childTranscriptMessages(context, result.childRunId);
+  assert.equal(messages.at(-1)?.role, 'tool', 'terminal invalid responses are not followed by synthesized worker content');
+});
+
+test('a worker with no valid finish still returns its current files and recorded checks without replacement', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-worker-no-report-');
+  const { engine } = context;
+  const task = { ...WRITE_TASK, verification: [FAILED_CHECK] };
+  engine.parent.push([savePlan(planOf([task])), dispatch({ taskId: 'greeting' }),
+    { content: '{"status":"blocked","reason":"No worker report was available."}' }]);
+  engine.children.push([
+    writeFile(GREETING), APPROVING_VERDICT,
+    runDeclaredCheck(FAILED_CHECK), APPROVING_VERDICT,
+    ...Array.from({ length: DEFAULT_MAX_INVALID_RESPONSES }, () => MALFORMED_AGENT_REPORT),
+  ]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assert.equal(state.failure?.code, 'blocked', [JSON.stringify(state.failure), ...engine.parentToolOutputs()].join('\n---\n'));
+  assert.equal(state.attempts.length, 1, 'a terminal worker failure starts no automatic replacement');
+  assert.equal(engine.prompts('children').length, 1, 'the exhausted worker is not retried');
+  const result = state.attempts[0]?.result;
+  assert.ok(result);
+  assert.equal(result.endReason, 'invalid_response_limit');
+  assert.equal(result.workerStatus, 'failed');
+  assert.equal(result.report, null);
+  assert.equal(result.outcome, 'not_submitted');
+  assert.equal(result.passed, false, 'a worker without a usable report never passes');
+  assert.equal(result.submissions, 0);
+  assert.deepEqual(result.changedPaths, [TARGET]);
+  assert.deepEqual(result.checks.map((check) => [check.executed, check.exitCode]), [[true, 1]]);
+  assert.equal(fs.readFileSync(path.join(context.repo, TARGET), 'utf8'), GREETING, 'the current workspace is preserved for parent review');
+  const handoff = engine.parentToolOutputs()[1] ?? '';
+  assert.match(handoff, /End reason: invalid_response_limit/u);
+  assert.match(handoff, /No usable report/u);
+  assert.match(handoff, /Worker checks:[\s\S]*FAIL `exit 1` exited 1/u);
+  const messages = await childTranscriptMessages(context, result.childRunId);
+  assert.equal(messages.at(-1)?.role, 'tool', 'terminal invalid responses are not followed by synthesized worker content');
 });
 
 test('the native finish tool is exposed to the orchestrated worker, not the parent', async (t) => {

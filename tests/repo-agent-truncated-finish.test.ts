@@ -212,3 +212,45 @@ test('TaskResultSchema no longer carries finishChallenges', () => {
   assert.equal(TaskResultSchema.safeParse(task).success, true);
   assert.equal('finishChallenges' in task, false);
 });
+
+test('a native worker preserves the invalid-response end reason without terminal synthesis', async () => {
+  const result = await runTaskLoop({ id: 'native-worker-invalid-limit', question: 'Do the task.' }, {
+    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
+    ...MOCK_LOOP_DEFAULTS,
+    runtimeProfile: AGENT_RUNTIME_PROFILE,
+    maxTurns: 1,
+    maxInvalidResponses: 1,
+    plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['git'], false, undefined, true),
+    mockResponses: [GREP_CALL, { content: 'Still working without a native finish.' }],
+    mockCommandResults: { [GREP_KEY]: GREP_OK },
+  });
+
+  assert.equal(result.reason, 'invalid_response_limit');
+  assert.equal(result.invalidResponses, 1);
+  assert.equal(result.commands.length, 1);
+  assert.match(result.commands[0]?.output ?? '', /planner hit/u);
+  assert.equal(result.finalOutput, 'No accepted worker finish (invalid_response_limit).');
+});
+
+test('a native worker preserves max-turn termination without terminal synthesis', async () => {
+  const result = await runTaskLoop({ id: 'native-worker-max-turns', question: 'Do the task.' }, {
+    throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
+    ...MOCK_LOOP_DEFAULTS,
+    runtimeProfile: AGENT_RUNTIME_PROFILE,
+    maxTurns: 1,
+    maxInvalidResponses: 10,
+    plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['git'], false, undefined, true),
+    mockResponses: [
+      GREP_CALL,
+      { content: 'Still working without a native finish.' },
+      { content: 'Still working without a native finish.' },
+      { content: 'Still working without a native finish.' },
+    ],
+    mockCommandResults: { [GREP_KEY]: GREP_OK },
+  });
+
+  assert.equal(result.reason, 'max_turns');
+  assert.equal(result.invalidResponses, 3);
+  assert.equal(result.commands.length, 1);
+  assert.equal(result.finalOutput, 'No accepted worker finish (max_turns).');
+});

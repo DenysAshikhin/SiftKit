@@ -42,6 +42,7 @@ class ScriptedEvidence implements WorkerVerificationEvidence {
   requiresApproval(): boolean { return false; }
   private attemptId = 0;
   private result: OrchestratorCheckResult | null = null;
+  reviewRuns = 0;
 
   start(): Promise<WorkerVerificationAttempt> {
     this.attemptId += 1;
@@ -55,6 +56,7 @@ class ScriptedEvidence implements WorkerVerificationEvidence {
   }
 
   review(): Promise<OrchestratorCheckResult[]> {
+    this.reviewRuns += 1;
     return Promise.resolve(this.result === null ? [] : [this.result]);
   }
 }
@@ -172,4 +174,62 @@ test('a malformed finish after a judged submission does not erase its evidence',
   assert.equal(record?.changes.digest, 'digest');
   const findings = record?.findings.join('\n') ?? '';
   assert.doesNotMatch(findings, /later reports were unusable/iu);
+});
+
+test('settling an accepted report reuses the verified snapshot', async () => {
+  const host = new ScriptedHost([0]);
+  const evidence = new ScriptedEvidence();
+  const gate = new WorkerSubmission(host, evidence);
+  await recordCheck(gate, host.nextCheck());
+  assert.equal((await gate.review(ANSWER)).kind, 'accept');
+  assert.equal(await gate.settle(), gate.record());
+  assert.equal(evidence.reviewRuns, 1);
+});
+
+test('settlement preserves the last rejected report but refreshes checks and workspace changes', async () => {
+  const host = new ScriptedHost([1]);
+  const evidence = new ScriptedEvidence();
+  const gate = new WorkerSubmission(host, evidence);
+  await recordCheck(gate, host.nextCheck());
+  assert.equal((await gate.review(ANSWER)).kind, 'reject');
+  assert.equal((await gate.review('not a report')).kind, 'reject');
+  host.digest = 'edited-after-checks';
+  host.paths = ['src/greeting.ts', 'src/other.ts'];
+
+  const settled = await gate.settle();
+
+  assert.deepEqual(settled.report, REPORT);
+  assert.equal(settled.outcome, 'checks_failed');
+  assert.deepEqual(settled.checks, [checkResult(1)]);
+  assert.deepEqual(settled.changes, { paths: ['src/greeting.ts', 'src/other.ts'], digest: 'edited-after-checks' });
+  assert.equal(evidence.reviewRuns, 2);
+});
+
+test('settlement records an invalid finish and failed checks without inventing a report', async () => {
+  const host = new ScriptedHost([1]);
+  const evidence = new ScriptedEvidence();
+  const gate = new WorkerSubmission(host, evidence);
+  await recordCheck(gate, host.nextCheck());
+  assert.equal((await gate.review('not a report')).kind, 'reject');
+  host.digest = 'latest';
+
+  const settled = await gate.settle();
+
+  assert.equal(settled.report, null);
+  assert.equal(settled.outcome, 'report_invalid');
+  assert.deepEqual(settled.checks, [checkResult(1)]);
+  assert.equal(settled.changes.digest, 'latest');
+  assert.equal(evidence.reviewRuns, 1);
+});
+
+test('settlement never reports passed when the last valid finish was rejected', async () => {
+  const host = new ScriptedHost([1]);
+  const evidence = new ScriptedEvidence();
+  const gate = new WorkerSubmission(host, evidence);
+  await recordCheck(gate, host.nextCheck());
+  assert.equal((await gate.review(ANSWER)).kind, 'reject');
+
+  const settled = await gate.settle();
+
+  assert.notEqual(settled.outcome, 'passed');
 });
