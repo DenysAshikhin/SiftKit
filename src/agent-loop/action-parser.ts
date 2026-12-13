@@ -1,5 +1,5 @@
 import type { NormalizedInferenceChatResponse } from '../llm-protocol/types.ts';
-import { parseNativePlannerActions } from '../planner-protocol/native-actions.ts';
+import { NativePlannerResponseError, parseNativePlannerActions } from '../planner-protocol/native-actions.ts';
 import type { PlannerToolDefinition } from '../planner-protocol/json-schema.ts';
 import type { AgentLoopAction } from './types.ts';
 
@@ -12,10 +12,15 @@ export class AgentLoopActionParser {
     response: NormalizedInferenceChatResponse,
     toolDefinitions: readonly PlannerToolDefinition[],
   ): AgentLoopAction[] {
-    return parseNativePlannerActions(response, {
+    const hasNativeFinish = toolDefinitions.some((definition) => definition.kind === 'finish');
+    const actions = parseNativePlannerActions(response, {
       toolDefinitions,
-      contentWithoutTools: 'finish',
+      contentWithoutTools: hasNativeFinish ? 'invalid' : 'finish',
     });
+    if (hasNativeFinish && actions.length > 1 && actions.some((action) => action.kind === 'finish')) {
+      throw new NativePlannerResponseError('Native finish must be the only tool call.');
+    }
+    return actions;
   }
 
   parseSummaryPlannerActions(

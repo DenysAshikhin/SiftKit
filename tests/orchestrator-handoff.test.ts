@@ -24,7 +24,8 @@ function result(overrides: Partial<OrchestratorAttemptResult> = {}): Orchestrato
     report: { status: 'incomplete', deviations: [
       { what: 'Kept the old export.', why: 'The CLI still imports it.' },
       { what: 'Left the CLI wiring.', why: 'It belongs to the cli task.' },
-    ] },
+    ], blocker: 'The CLI task owns the remaining wiring.', tried: 'Kept the export and ran the worker checks.',
+      remaining: 'Move the wiring into the CLI task.' },
     ...overrides,
   };
 }
@@ -39,6 +40,9 @@ test('an attempt renders as the child status and deviations, the measured diffst
   assert.match(text, /^## store \(implementation attempt 1\): checks_failed, worker completed, 3 submission\(s\)/u);
   assert.match(text, /Status: incomplete/u);
   assert.match(text, /Deviations:\n- Kept the old export\. Why: The CLI still imports it\.\n- Left the CLI wiring\. Why: It belongs to the cli task\./u);
+  assert.match(text, /Blocker: The CLI task owns the remaining wiring\./u);
+  assert.match(text, /Tried: Kept the export and ran the worker checks\./u);
+  assert.match(text, /Remaining: Move the wiring into the CLI task\./u);
   assert.match(text, /Changes \(measured since the attempt began\):\n- src\/store\.ts \+12 -3\n- tests\/store\.test\.ts \+40 -0 \(new\)/u);
   assert.match(text, /Worker checks:\n- pass `npm test`/u);
   assert.match(text, /- FAIL `npm run lint` exited 1\nDigest of the whole output:\neslint: FAILED \(1 errors, 0 warnings\)\n✖ unused import \(no-unused-vars\) — src\/store\.ts:4:1\n[^]*src\/store\.ts:4 unused import/u);

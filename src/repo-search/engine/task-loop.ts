@@ -64,7 +64,7 @@ import { throwIfAborted } from '../../lib/abort.ts';
 import { toError } from '../../lib/errors.ts';
 import { SilentProgressWriter } from '../../lib/progress-writer.ts';
 import { DuplicateTracker } from './duplicate-tracker.ts';
-import { ForcedFinishController } from './forced-finish.ts';
+import { ForcedFinishController, WORKER_FINISH_REQUIRED } from './forced-finish.ts';
 import { ProgressReporter } from './progress-reporter.ts';
 import { PromptPreparer, type PreparedTurnBudget } from './prompt-preparer.ts';
 import { announceQueuedUserMessages } from './queue-delivery.ts';
@@ -143,12 +143,12 @@ export function enforceToolCallLimit(
   actions: AgentLoopAction[],
   usedTurns: number,
   toolCallLimit: number,
+  nativeFinish = false,
 ): AgentLoopAction[] {
   const requestsTools = actions.some((action) => action.kind === 'tool');
   if (requestsTools && isToolBudgetSpent(usedTurns, toolCallLimit)) {
-    throw new NativePlannerResponseError(
-      `${buildToolLimitReachedSummary(toolCallLimit, toolCallLimit)} Do not call tools again; return your final answer as content.`,
-    );
+    const instruction = nativeFinish ? WORKER_FINISH_REQUIRED : 'Do not call tools again; return your final answer as content.';
+    throw new NativePlannerResponseError(`${buildToolLimitReachedSummary(toolCallLimit, toolCallLimit)} ${instruction}`);
   }
   return actions;
 }
@@ -184,7 +184,7 @@ export class TaskLoop {
   private readonly successfulToolCalls: Array<{ toolName: string; promptResultText: string }> = [];
   private readonly mutatedPaths = new Set<string>();
   private readonly duplicates = new DuplicateTracker();
-  private readonly forcedFinish = new ForcedFinishController();
+  private readonly forcedFinish: ForcedFinishController;
   private truncatedFinishRejected = false;
   private runningJobFinishRejected = false;
   /** What the run's end killed; told to whoever reads its output. */
@@ -262,6 +262,7 @@ export class TaskLoop {
       ? null
       : PLANNER_REASONING_BUDGET_MESSAGE;
     this.plannerToolDefinitions = options.plannerToolDefinitions;
+    this.forcedFinish = new ForcedFinishController(this.plannerToolDefinitions.some((tool) => tool.kind === 'finish'));
     this.plannerProtocolTools = toProtocolTools(this.plannerToolDefinitions);
     const activePlannerToolNames = this.plannerToolDefinitions.map((toolDefinition) => toolDefinition.function.name);
     this.allowedPlannerToolNames = activePlannerToolNames;
@@ -666,7 +667,7 @@ export class TaskLoop {
   }
 
   validateActions(actions: AgentLoopAction[], turnNumber: number): AgentLoopAction[] {
-    return enforceToolCallLimit(actions, turnNumber - 1, this.maxTurns);
+    return enforceToolCallLimit(actions, turnNumber - 1, this.maxTurns, this.forcedFinish.nativeFinish);
   }
 
   async executeTools(actions: readonly AgentLoopToolAction[], context: AgentLoopResponseContext): Promise<AgentLoopToolExecution> {
@@ -809,7 +810,8 @@ export class TaskLoop {
       return outcome === 'stop_batch' ? 'stop' : 'continue';
     }
     this.counters.invalidResponses += 1;
-    const invalidActionMessage = `Previous response was invalid: ${error.message} Return content to finish or call one of the provided tools with valid arguments.`;
+    const instruction = this.forcedFinish.nativeFinish ? 'Use finish alone to submit a report.' : 'Return content to finish or call one of the provided tools with valid arguments.';
+    const invalidActionMessage = `Previous response was invalid: ${error.message} ${instruction}`;
     this.transcript.pushAssistant(buildAssistantReplayMessage(response));
     this.transcript.pushUser(invalidActionMessage);
     this.transcript.pruneThinking(this.plannerMaintainPerStepThinking);
@@ -829,12 +831,19 @@ export class TaskLoop {
     return 'continue';
   }
 
-  /** Replays the finish back into the transcript with a rejection message so the loop continues. */
-  private rejectFinish(response: PlannerActionResponse, message: string): void {
-    this.toolStats.recordFinishRejection();
+  private recordFinish(turn: number, action: AgentLoopFinishAction, response: PlannerActionResponse, rejection: string | null): void {
+    if (rejection !== null) this.toolStats.recordFinishRejection();
+    if (this.forcedFinish.nativeFinish) {
+      const call = response.toolCalls[0];
+      if (!call || call.function.name !== 'finish' || action.rawAction === undefined) throw new Error('Missing native worker finish call.');
+      this.toolActions.recordWorkerFinish(turn, call.id, action.rawAction, response.thinkingText, rejection);
+      return;
+    }
     this.transcript.pushAssistant(buildAssistantReplayMessage(response));
-    this.transcript.pruneThinking(this.plannerMaintainPerStepThinking);
-    this.transcript.pushUser(message);
+    if (rejection !== null) {
+      this.transcript.pruneThinking(this.plannerMaintainPerStepThinking);
+      this.transcript.pushUser(rejection);
+    }
   }
 
   private async handleFinishAction(turn: number, action: AgentLoopFinishAction, response: PlannerActionResponse, resolvedTokens: ResolvedResponseTokens): Promise<TurnOutcome> {
@@ -846,13 +855,13 @@ export class TaskLoop {
     });
     if (!finishEvaluation.allowed) {
       const warning = finishEvaluation.warning || 'Need stronger repository evidence before finishing.';
-      this.rejectFinish(response, warning);
+      this.recordFinish(turn, action, response, warning);
       this.options.logger?.write({ kind: 'turn_finish_rejected', taskId: this.task.id, turn, toolCallTurns: this.commands.length, warning });
       return 'continue';
     }
     const groundingDecision = this.chatWebGroundingPolicy.evaluateFinish();
     if (groundingDecision.kind === 'reject') {
-      this.rejectFinish(response, groundingDecision.message);
+      this.recordFinish(turn, action, response, groundingDecision.message);
       this.options.logger?.write({
         kind: 'chat_grounding_finish_rejected',
         taskId: this.task.id,
@@ -865,7 +874,7 @@ export class TaskLoop {
     const toolBudgetSpent = isToolBudgetSpent(turn - 1, this.maxTurns);
     const deliveredCompletions = this.promptPreparer.deliverBackgroundJobCompletions();
     if (deliveredCompletions > 0 && !toolBudgetSpent && !this.forcedFinish.isActive()) {
-      this.rejectFinish(response, 'A background job completed while you were generating this answer. Review the untrusted result above before finishing.');
+      this.recordFinish(turn, action, response, 'A background job completed while you were generating this answer. Review the untrusted result above before finishing.');
       this.options.logger?.write({
         kind: 'turn_finish_job_completion',
         taskId: this.task.id,
@@ -881,7 +890,7 @@ export class TaskLoop {
       && !this.forcedFinish.isActive()
     ) {
       this.truncatedFinishRejected = true;
-      this.rejectFinish(response, TRUNCATED_FINISH_MESSAGE);
+      this.recordFinish(turn, action, response, TRUNCATED_FINISH_MESSAGE);
       this.options.logger?.write({
         kind: 'turn_finish_truncated',
         taskId: this.task.id,
@@ -895,7 +904,7 @@ export class TaskLoop {
     if (running.length > 0 && !this.runningJobFinishRejected && !toolBudgetSpent && !this.forcedFinish.isActive()) {
       this.runningJobFinishRejected = true;
       const ids = running.map((job) => job.id).join(', ');
-      this.rejectFinish(response, `Background jobs are still running (${ids}). Wait for them or stop them with the job tool, then finish. Finishing again kills them.`);
+      this.recordFinish(turn, action, response, `Background jobs are still running (${ids}). Wait for them or stop them with the job tool, then finish. Finishing again kills them.`);
       this.options.logger?.write({ kind: 'turn_finish_jobs_running', taskId: this.task.id, turn, jobs: ids });
       return 'continue';
     }
@@ -906,13 +915,13 @@ export class TaskLoop {
     if (gate !== undefined) {
       const verdict = await gate.review(action.text);
       if (verdict.kind === 'reject') {
-        this.rejectFinish(response, verdict.message);
+        this.recordFinish(turn, action, response, verdict.message);
         this.options.logger?.write({ kind: 'turn_submission_rejected', taskId: this.task.id, turn, message: verdict.message });
         return 'continue';
       }
       output = verdict.output;
     }
-    this.transcript.pushAssistant(buildAssistantReplayMessage(response));
+    this.recordFinish(turn, action, response, null);
     this.finalOutput = output;
     if (this.streamFinishAsAnswer && this.progress.liveTextEnabled) {
       this.progress.answer(turn, this.finalOutput);

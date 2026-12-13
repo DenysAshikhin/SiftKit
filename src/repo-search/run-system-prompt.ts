@@ -36,6 +36,8 @@ type RunSystemPromptBase = {
   backgroundJobs: boolean;
   /** An orchestrator parent is offered its own host tools on top of its repository tools. */
   orchestratorTools: boolean;
+  /** A repo-agent worker with recorded verification evidence uses the native handoff finish. */
+  workerFinish?: boolean;
 };
 
 /** `chat` supplies its own base prompt; the other kinds derive one from the resolved tool surface. */
@@ -72,6 +74,7 @@ export function resolveRunSystemPrompt(request: RunSystemPromptRequest): Resolve
     ),
     request.visionEnabled,
     request.gmailAccounts,
+    request.workerFinish === true,
   );
   const baseSystemPrompt = request.promptKind === 'chat'
     ? request.chatSystemPrompt

@@ -1,3 +1,4 @@
+import { WORKER_FINISH_REQUIRED } from './forced-finish.ts';
 import { getActiveModelPreset, type SiftConfig } from '../../config/index.ts';
 import { z } from '../../lib/zod.ts';
 import { toError } from '../../lib/errors.ts';
@@ -100,9 +101,11 @@ export function isToolBudgetSpent(usedTurns: number, toolCallLimit: number): boo
  * crossed. `usedTurns` is the turn that just executed tools, so the notice the model reads on
  * turn N+1 always agrees with the gate that will run on turn N+1.
  */
-export function buildToolBudgetNotice(usedTurns: number, toolCallLimit: number): string | null {
+export function buildToolBudgetNotice(usedTurns: number, toolCallLimit: number, nativeFinish = false): string | null {
   if (isToolBudgetSpent(usedTurns, toolCallLimit)) {
-    return `[tool budget] ${buildToolLimitReachedSummary(usedTurns, toolCallLimit)} You must finish now: reply with your final answer as content only — any further tool call will be rejected.`;
+    const prefix = `[tool budget] ${buildToolLimitReachedSummary(usedTurns, toolCallLimit)}`;
+    if (nativeFinish) return `${prefix} ${WORKER_FINISH_REQUIRED}`;
+    return `${prefix} You must finish now: reply with your final answer as content only — any further tool call will be rejected.`;
   }
   const remaining = toolCallLimit - usedTurns;
   if (remaining <= TOOL_BUDGET_COUNTDOWN_WINDOW) {

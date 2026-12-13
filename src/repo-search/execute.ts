@@ -433,6 +433,7 @@ export async function executeRepoSearchRequest(
       webChatTools: request.questionGate !== undefined,
       backgroundJobs: request.backgroundJobs !== undefined,
       orchestratorTools: request.orchestratorTools !== undefined,
+      workerFinish: isAgent && request.submissionGate?.workerVerificationEvidence !== undefined,
     };
     const runPromptRequest: RunSystemPromptRequest = executionTaskKind === 'chat'
       ? { ...runPromptBase, promptKind: 'chat', chatSystemPrompt: request.systemPrompt || '' }

@@ -36,6 +36,8 @@ import { UNFILTERED_CHECK_OUTPUT_RULE } from '../output-digest/types.ts';
 import { AGENT_SHELL } from './engine/git-bash.ts';
 import { MAX_RUN_TIMEOUT_MS } from './engine/run-limits.ts';
 import type { InferenceThroughput, ThroughputAuditOperation } from '@siftkit/contracts';
+import { OrchestratorWorkerFinishArgsSchema } from '@siftkit/contracts';
+import type { AgentLoopFinishAction } from '../agent-loop/types.ts';
 
 export type PlannerActionResponse = {
   text: string;
@@ -241,6 +243,19 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
 
 const EXPOSED_REPO_TOOL_NAME_SET = new Set<string>(EXPOSED_REPO_TOOL_NAMES);
 const REGISTERED_REPO_TOOL_NAME_SET = new Set<string>(Object.keys(REPO_TOOL_REGISTRY));
+const WORKER_FINISH_TOOL_DEFINITION: PlannerToolDefinition = {
+  kind: 'finish',
+  type: 'function',
+  argumentSchema: OrchestratorWorkerFinishArgsSchema.transform((args): AgentLoopFinishAction => ({
+    kind: 'finish', text: JSON.stringify(args), rawAction: args,
+  })),
+  exampleArgs: { status: 'completed', deviations: [] },
+  function: {
+    name: 'finish',
+    description: 'Submit the completed task or hand off unfinished work. Call alone.',
+    parameters: buildPlannerJsonSchema(OrchestratorWorkerFinishArgsSchema),
+  },
+};
 /** Tools that run a command or a child, which can rewrite any file. */
 const COMMAND_TOOL_NAMES = ['run', BACKGROUND_JOB_TOOL_NAME, 'dispatch', 'decide', 'run_check', 'change_approach'];
 /**
@@ -284,6 +299,7 @@ export function resolveRepoSearchPlannerToolDefinitions(
   allowedToolNames?: readonly string[],
   visionEnabled = false,
   gmailAccounts?: readonly string[],
+  workerFinish = false,
 ): PlannerToolDefinition[] {
   const requested = Array.isArray(allowedToolNames)
     ? allowedToolNames.map(normalizeToolName)
@@ -306,7 +322,7 @@ export function resolveRepoSearchPlannerToolDefinitions(
       }
       : definition);
   }
-  return definitions;
+  return workerFinish ? [...definitions, WORKER_FINISH_TOOL_DEFINITION] : definitions;
 }
 
 export const TOOL_DEFINITIONS = resolveRepoSearchPlannerToolDefinitions();

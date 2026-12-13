@@ -23,13 +23,7 @@ Compare live follow-up calls, file attribution mistakes, edit failures and task 
 
 Benchmark comparable live tasks with the fixed tool set. Compare rendered and generated tokens, invalid calls, retries, total calls, elapsed time and task success. Check whether incremental planning increases round trips or misses dependencies.
 
-## 7. Finish worker attempts and hand off unfinished work
-
-Applies to orchestrated workers.
-
-### A and B. Native finish and report length
-
-Replace freeform JSON submission with a native `finish` tool. Keep it available throughout the run, including when the worker has exhausted its ordinary tool budget. Validate the structured report and verify completed work against the recorded checks from point 4. Encourage concise reports. Record overruns of the 9,000-character target without rejecting a valid report or asking for a rewrite.
+## 7. Hand off unfinished work
 
 ### C. Fresh worker on an explicit handoff
 

@@ -43,7 +43,7 @@ import {
 import { buildApprovalReviewPayload, type ApprovalRequester } from './approval-gate.ts';
 import { formatQuestionReply, type QuestionGate } from './question-gate.ts';
 import { buildDuplicateFingerprint, DuplicateTracker } from './duplicate-tracker.ts';
-import { FORCED_FINISH_MAX_ATTEMPTS, FORCED_FINISH_MODE_MESSAGE, ForcedFinishController } from './forced-finish.ts';
+import { FORCED_FINISH_MAX_ATTEMPTS, ForcedFinishController } from './forced-finish.ts';
 import { ActivitySummaryCollector } from './activity-summary-collector.ts';
 import { ProgressReporter } from './progress-reporter.ts';
 import { getToolActivity } from '../tool-activity.ts';
@@ -308,7 +308,7 @@ export class ToolActionProcessor {
       }
     }
 
-    const notice = buildToolBudgetNotice(turn, this.deps.maxTurns);
+    const notice = buildToolBudgetNotice(turn, this.deps.maxTurns, this.deps.forcedFinish.nativeFinish);
     if (notice !== null) {
       const lastOutcome = state.batchOutcomes[state.batchOutcomes.length - 1];
       if (lastOutcome !== undefined) {
@@ -807,17 +807,32 @@ export class ToolActionProcessor {
       input.rawArguments);
   }
 
-  /** Proposal, then rejected result, then command/log bookkeeping; the exchange is appended by the caller. */
-  private rejectInvalidCall(turn: number, call: ChatToolCallIdentity, displayToolName: string, args: JsonObject, message: string): RecordedBatchOutcome {
-    const { counters, commands } = this.deps;
-    this.deps.evidenceRecorder?.recordToolProposed({
-      call, toolName: displayToolName, arguments: args, command: displayToolName, activityKind: 'command',
+  /** A finish is a submission, so verification feedback must not count as a parser error. */
+  recordWorkerFinish(turn: number, callId: string, args: JsonObject, thinking: string, rejection: string | null): void {
+    const call = { toolCallId: callId, displayToolCallId: this.nextProgressToolCallId(), batchId: randomUUID(), turn, indexInBatch: 0 };
+    const message = rejection ?? 'Report accepted.';
+    this.recordDecision(call, 'finish', args, message, rejection === null);
+    this.deps.transcript.appendBatchExchange([{ action: { toolName: 'finish', args }, toolCallId: callId, toolContent: message }], thinking);
+    this.deps.transcript.pruneThinking(this.deps.maintainPerStepThinking);
+  }
+
+  private recordDecision(call: ChatToolCallIdentity, toolName: string, args: JsonObject, message: string, accepted: boolean): void {
+    const recorder = this.deps.evidenceRecorder;
+    if (!recorder) return;
+    recorder.recordToolProposed({
+      call, toolName, arguments: args, command: toolName, activityKind: 'command',
       activitySubject: { kind: 'none' }, maxTurns: this.deps.maxTurns, promptTokenCount: 0, executionState: 'proposed',
     });
-    this.deps.evidenceRecorder?.recordToolResult({
-      call, executionState: 'rejected', exitCode: null, output: message, images: [], imageMeta: [],
-      outputTokens: 0, outputTokensEstimated: true, promptTokenCount: 0, finishedAtUtc: new Date().toISOString(),
+    if (accepted) recorder.recordToolStarted({ call, startedAtUtc: new Date().toISOString() });
+    recorder.recordToolResult({
+      call, executionState: accepted ? 'completed' : 'rejected', exitCode: accepted ? 0 : null, output: message,
+      images: [], imageMeta: [], outputTokens: 0, outputTokensEstimated: true, promptTokenCount: 0, finishedAtUtc: new Date().toISOString(),
     });
+  }
+
+  private rejectInvalidCall(turn: number, call: ChatToolCallIdentity, displayToolName: string, args: JsonObject, message: string): RecordedBatchOutcome {
+    const { counters, commands } = this.deps;
+    this.recordDecision(call, displayToolName, args, message, false);
     counters.invalidResponses += 1;
     commands.push({
       toolCallId: call.displayToolCallId,
@@ -1312,7 +1327,7 @@ export class ToolActionProcessor {
         remainingBeforeForce: zeroOutputObservation.remainingBeforeForce,
       });
       if (zeroOutputObservation.activated) {
-        state.pendingModeChangeUserMessages.push(FORCED_FINISH_MODE_MESSAGE);
+        state.pendingModeChangeUserMessages.push(forcedFinish.modeMessage);
         this.deps.logger?.write({
           kind: 'turn_forced_finish_mode_started', taskId: this.deps.task.id, turn, attemptsRemaining: FORCED_FINISH_MAX_ATTEMPTS,
         });

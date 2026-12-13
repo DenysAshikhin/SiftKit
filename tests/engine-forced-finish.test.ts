@@ -8,6 +8,14 @@ import {
   ZERO_OUTPUT_FORCE_THRESHOLD,
 } from '../src/repo-search/engine/forced-finish.ts';
 
+test('forced worker completion directs the worker to the remaining native finish tool', () => {
+  const controller = new ForcedFinishController(true);
+  assert.match(controller.activateFromStagnation(), /Call finish/u);
+  const attempt = controller.consumeAttempt();
+  assert.match(attempt.rejectionReason, /Call finish/u);
+  assert.match(attempt.countdownText, /Call finish/u);
+});
+
 test('activateFromStagnation arms the controller and returns the mode-change message', () => {
   const controller = new ForcedFinishController();
   assert.equal(controller.isActive(), false);

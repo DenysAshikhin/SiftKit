@@ -55,6 +55,15 @@ test('content-only responses pass even past the limit', () => {
   assert.equal(enforceToolCallLimit(actions, 47, 45), actions);
 });
 
+test('a worker can submit a native finish after its last ordinary tool turn', () => {
+  const actions: AgentLoopAction[] = [{ kind: 'finish', text: '{"status":"completed","deviations":[]}' }];
+  assert.equal(enforceToolCallLimit(actions, 46, 45, true), actions);
+  assert.throws(() => enforceToolCallLimit([tool('a')], 45, 45, true), /Call finish/u);
+  const notice = buildToolBudgetNotice(45, 45, true) ?? '';
+  assert.match(notice, /Call finish/u);
+  assert.doesNotMatch(notice, /content only|any further tool/u);
+});
+
 test('the limit-reached notice and the enforcement error share one prefix', () => {
   const prefix = buildToolLimitReachedSummary(45, 45);
   assert.equal(prefix, 'Tool-call limit reached (45/45 turns used).');

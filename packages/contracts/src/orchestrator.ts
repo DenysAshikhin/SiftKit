@@ -189,15 +189,32 @@ export type OrchestratorWorkerStatus = z.infer<typeof OrchestratorWorkerStatusSc
 
 const ReportIndexSchema = z.number().int().nonnegative();
 
-/** A worker's outcome: whether it finished, and where it departed from the plan and why. The host attaches the measured facts. */
-export const OrchestratorHandoffReportSchema = z.object({
-  status: z.enum(['completed', 'incomplete']),
-  deviations: z.array(z.object({ what: z.string().trim().min(1), why: z.string().trim().min(1) }).strict()),
+const OrchestratorDeviationSchema = z.object({
+  what: z.string().trim().min(1), why: z.string().trim().min(1),
 }).strict();
+
+/** Native arguments for a worker's terminal finish call. */
+export const OrchestratorWorkerFinishArgsSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('completed'), deviations: z.array(OrchestratorDeviationSchema) }).strict(),
+  z.object({
+    status: z.literal('incomplete'), deviations: z.array(OrchestratorDeviationSchema),
+    blocker: z.string().trim().min(1), tried: z.string().trim().min(1), remaining: z.string().trim().min(1),
+  }).strict(),
+]);
+export type OrchestratorWorkerFinishArgs = z.infer<typeof OrchestratorWorkerFinishArgsSchema>;
+
+const HistoricalIncompleteHandoffReportSchema = z.object({
+  status: z.literal('incomplete'), deviations: z.array(OrchestratorDeviationSchema),
+}).strict();
+
+/** A worker's outcome, including native reports and incomplete reports saved by older runs. */
+export const OrchestratorHandoffReportSchema = z.union([
+  OrchestratorWorkerFinishArgsSchema, HistoricalIncompleteHandoffReportSchema,
+]);
 export type OrchestratorHandoffReport = z.infer<typeof OrchestratorHandoffReportSchema>;
 
 /** How a child's submissions ended: its checks passed, they still failed when resubmits ran out, or no usable report came. */
-export const OrchestratorSubmissionOutcomeSchema = z.enum(['passed', 'checks_failed', 'report_invalid', 'not_submitted']);
+export const OrchestratorSubmissionOutcomeSchema = z.enum(['passed', 'checks_failed', 'incomplete', 'report_invalid', 'not_submitted']);
 export type OrchestratorSubmissionOutcome = z.infer<typeof OrchestratorSubmissionOutcomeSchema>;
 
 export const OrchestratorAttemptResultSchema = z.object({

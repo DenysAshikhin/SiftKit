@@ -30,11 +30,13 @@ import {
   OrchestratorDispatchArgsSchema,
   OrchestratorFinishSchema,
   OrchestratorHandoffReportSchema,
+  OrchestratorWorkerFinishArgsSchema,
   OrchestratorFailureSchema,
   OrchestratorPendingApprovalSchema,
   OrchestratorRecordReviewArgsSchema,
   OrchestratorRetiredTaskSchema,
   OrchestratorStartRequestSchema,
+  OrchestratorSubmissionOutcomeSchema,
   OrchestratorTaskSchema,
   OrchestratorNewTaskSchema,
   OrchestratorVerificationCheckSchema,
@@ -84,6 +86,23 @@ test('a handoff report is a status with its deviations, never free text or a kin
   assert.equal(OrchestratorHandoffReportSchema.safeParse({ ...report, status: 'done' }).success, false);
   assert.equal(OrchestratorHandoffReportSchema.safeParse({ ...report, deviations: ['Also changed src/b.ts.'] }).success, false);
   assert.equal(OrchestratorHandoffReportSchema.safeParse({ ...report, deviations: [{ what: 'Skipped step 2.', why: ' ' }] }).success, false);
+});
+
+test('a native worker finish requires the incomplete handoff details and remains strict', () => {
+  const completed = { status: 'completed', deviations: [] };
+  const incomplete = { status: 'incomplete', deviations: [], blocker: 'The API is unavailable.',
+    tried: 'Ran the integration test and inspected the response.', remaining: 'Retry after the service is restored.' };
+  assert.equal(OrchestratorWorkerFinishArgsSchema.safeParse(completed).success, true);
+  assert.equal(OrchestratorWorkerFinishArgsSchema.safeParse(incomplete).success, true);
+  for (const field of ['blocker', 'tried', 'remaining'] as const) {
+    assert.equal(OrchestratorWorkerFinishArgsSchema.safeParse({ ...incomplete, [field]: ' ' }).success, false, field);
+    const { [field]: _removed, ...missing } = incomplete;
+    assert.equal(OrchestratorWorkerFinishArgsSchema.safeParse(missing).success, false, field);
+  }
+  assert.equal(OrchestratorWorkerFinishArgsSchema.safeParse({ ...incomplete, extra: true }).success, false);
+  assert.equal(OrchestratorHandoffReportSchema.safeParse({ status: 'incomplete', deviations: [] }).success, true,
+    'historical reports remain readable');
+  assert.equal(OrchestratorSubmissionOutcomeSchema.safeParse('incomplete').success, true);
 });
 
 test('a dispatch names one task, with optional purpose and status update', () => {

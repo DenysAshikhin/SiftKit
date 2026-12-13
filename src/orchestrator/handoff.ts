@@ -1,15 +1,10 @@
 import {
-  OrchestratorHandoffReportSchema,
   orchestratorCheckFailure,
   type OrchestratorAttemptResult,
   type OrchestratorCheckResult,
   type OrchestratorCommandCheck,
   type OrchestratorHandoffReport,
 } from '@siftkit/contracts';
-
-import { toError } from '../lib/errors.ts';
-import { JsonObjectSchema } from '../lib/json-types.ts';
-import { ModelJson } from '../lib/model-json.ts';
 import type { DiffstatEntry } from './workspace.ts';
 
 /** A report this long would crowd the orchestrator's context; about 2.2k tokens. */
@@ -19,45 +14,9 @@ const CHECK_TAIL_CHARS = 1_500;
 /** How much of a final answer stands in for a report the child never made usable. */
 const FINAL_ANSWER_TAIL_CHARS = 2_000;
 
-/** A length overrun and a malformed report are separate problems with separate budgets. */
-export type ParsedHandoff = { ok: true; report: OrchestratorHandoffReport } | { ok: false; reason: 'length' | 'shape'; problem: string };
-
-const REPORT_TEMPLATE = JSON.stringify({
-  status: 'completed | incomplete',
-  deviations: [{ what: 'a step skipped or done differently, a file changed beyond the expected ones, or work left undone', why: 'the reason' }],
-});
-
-/** The closing lines of a child's assignment and of every rejected shape: the limits, then the template itself. */
+/** The closing lines of a child's assignment; finish is a native tool and the length is only a target. */
 export function renderReportInstruction(): string {
-  return [`Finish with only this JSON report, no prose, under ${HANDOFF_REPORT_MAX_CHARS} characters:`, REPORT_TEMPLATE].join('\n');
-}
-
-/** How far over the limit a report is, and which of its top-level fields to shorten. */
-function describeOverrun(answer: string): string {
-  let fields = '';
-  try {
-    const value = ModelJson.parseObject(answer, JsonObjectSchema, 'handoff report');
-    fields = Object.entries(value).map(([key, field]): [string, number] => [key, JSON.stringify(field).length])
-      .sort((left, right) => right[1] - left[1]).slice(0, 3).map(([key, length]) => `${key} (${length})`).join(', ');
-  } catch {
-    fields = '';
-  }
-  return `The report is ${answer.length} characters, ${answer.length - HANDOFF_REPORT_MAX_CHARS} over the ${HANDOFF_REPORT_MAX_CHARS} limit`
-    + `${fields === '' ? '' : `; longest fields: ${fields}`}. Shorten it and keep the same shape.`;
-}
-
-/** The child's final answer as its report: within size, the report's shape, and an incomplete status explained. */
-export function parseHandoffReport(answer: string, enforceLength: boolean): ParsedHandoff {
-  if (enforceLength && answer.length > HANDOFF_REPORT_MAX_CHARS) return { ok: false, reason: 'length', problem: describeOverrun(answer) };
-  let report: OrchestratorHandoffReport;
-  try {
-    report = ModelJson.parseObject(answer, OrchestratorHandoffReportSchema, 'handoff report');
-  } catch (error) {
-    return { ok: false, reason: 'shape', problem: toError(error).message };
-  }
-  return report.status === 'incomplete' && report.deviations.length === 0
-    ? { ok: false, reason: 'shape', problem: 'An incomplete report names what was left undone in deviations.' }
-    : { ok: true, report };
+  return `When you finish, call the native \`finish\` tool with a concise report (target under ${HANDOFF_REPORT_MAX_CHARS} characters). Include deviations for work done differently. Use completed when the task is done; use incomplete when it cannot be finished and state the blocker, what you tried, and what remains.`;
 }
 
 /** One settled attempt as the orchestrator reads it: the child's status and deviations, the measured diffstat, the gate's last checks. */
@@ -82,8 +41,16 @@ function list(title: string, entries: readonly string[]): string[] {
 }
 
 function renderReport(report: OrchestratorHandoffReport): string[] {
-  return [`Status: ${report.status}`, ...(report.deviations.length === 0 ? ['Deviations: none.']
-    : list('Deviations', report.deviations.map((deviation) => `${deviation.what} Why: ${deviation.why}`)))];
+  return [
+    `Status: ${report.status}`,
+    ...(report.deviations.length === 0 ? ['Deviations: none.']
+      : list('Deviations', report.deviations.map((deviation) => `${deviation.what} Why: ${deviation.why}`))),
+    ...(report.status !== 'incomplete' || !('blocker' in report) ? [] : [
+      `Blocker: ${report.blocker}`,
+      `Tried: ${report.tried}`,
+      `Remaining: ${report.remaining}`,
+    ]),
+  ];
 }
 
 // The base a review should diff against; run e85529c8 invented commit hashes and diffed against HEAD~2 without it.

@@ -229,7 +229,7 @@ export function readAgentsMd(repoRoot: string): string {
 const RIDING_TOOL_NAME_SET = new Set<string>(RIDING_TOOL_NAMES);
 
 function hasExactToolSurface(toolNames: readonly string[], expectedToolNames: readonly string[]): boolean {
-  const actual = new Set(toolNames.filter((toolName) => !RIDING_TOOL_NAME_SET.has(toolName)));
+  const actual = new Set(toolNames.filter((toolName) => !RIDING_TOOL_NAME_SET.has(toolName) && toolName !== 'finish'));
   return actual.size === expectedToolNames.length
     && expectedToolNames.every((toolName) => actual.has(toolName));
 }
@@ -277,6 +277,7 @@ const RUN_SHELL_GUIDANCE =
   `- Use \`run\` only for validation or operations that the structured tools cannot express. It lets you execute a ${AGENT_SHELL} command. File reading and searching go through the read, grep, find, and ls tools — a \`run\` call whose every command only reads is rejected. Long output reaches you as its tail. Test and type-check output SiftKit recognises (${DIGEST_TOOLS.join(', ')}) also starts with a digest of the output: each tool's verdict, then every failure with its file:line and message. Everything a command leaves running is killed when the command ends.`;
 
 function buildNativePlannerInstructions(toolNames: readonly string[]): string {
+  const nativeWorkerFinish = toolNames.includes('finish');
   if (toolNames.length === 0) {
     return 'No repository tools are available for this request; answer only from the supplied context.';
   }
@@ -284,7 +285,9 @@ function buildNativePlannerInstructions(toolNames: readonly string[]): string {
     'Use only the supplied tools.',
     'You may call multiple independent tools in one response.',
     'You may include concise progress narration alongside tool calls.',
-    'When the work is complete, return the final answer as content without tool calls.',
+    nativeWorkerFinish
+      ? 'Submit the report using the native `finish` tool alone.'
+      : 'When the work is complete, return the final answer as content without tool calls.',
   ].join('\n');
 }
 
@@ -340,6 +343,7 @@ export function buildAgentSystemPrompt(
   toolDefinitions: readonly PlannerToolDefinition[],
 ): string {
   const toolNames = toolDefinitions.map(({ function: definition }) => definition.name);
+  const nativeWorkerFinish = toolNames.includes('finish');
   if (!hasExactToolSurface(toolNames, INTERACTIVE_REPO_TOOL_NAMES)) {
     return buildRestrictedToolSystemPrompt({ role: 'repository coding agent', context, toolNames });
   }
@@ -359,7 +363,7 @@ export function buildAgentSystemPrompt(
     '- Use `run` to verify changes (build, tests, lint) whenever a relevant check exists.',
     '- `git` is read-only here; staging and committing are not your job unless the task explicitly asks.',
     COMPLETION_REVIEW_INSTRUCTION,
-    '- Finish with a short summary of what changed and any follow-ups — plain prose, not file:line anchor bullets.',
+    ...(nativeWorkerFinish ? [] : ['- Finish with a short summary of changes and follow-ups in plain prose.']),
     startupScanLine,
   ].join('\n');
 }

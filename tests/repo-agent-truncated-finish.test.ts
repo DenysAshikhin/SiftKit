@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import type { StreamStop } from '../src/llm-protocol/types.ts';
 import type { JsonObject, JsonSerializable } from '../src/lib/json-types.ts';
 import { runTaskLoop } from '../src/repo-search/engine.ts';
+import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import { TRUNCATED_FINISH_MESSAGE, TaskResultSchema, buildStreamStopNotice } from '../src/repo-search/engine/task-loop-support.ts';
 import { TurnModelResponseEventSchema } from '../src/repo-search/live-snapshot/schemas.ts';
 import { RepoSearchRuntimeProfile } from '../src/repo-search/engine/runtime-profile.ts';
@@ -18,6 +19,20 @@ const GREP_CALL = { toolCalls: [{ name: 'git', arguments: { operation: 'grep', p
 const GREP_KEY = 'git operation="grep" path="src" pattern="planner"';
 const GREP_OK = { exitCode: 0, stdout: 'src\\summary.ts:10:planner hit', stderr: '' };
 const VERDICT = { content: '{"verdict":"pass","reason":"supported"}' };
+
+test('a worker submits the complete handoff on its answer turn after the last tool turn', async () => {
+  const handoff = { status: 'incomplete', deviations: [], blocker: 'No edits left', tried: 'Checked git', remaining: 'Fix the test' };
+  const result = await runTaskLoop({ id: 'native-worker-budget', question: 'Fix the test.' }, {
+    ...MOCK_LOOP_DEFAULTS, throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION, runtimeProfile: AGENT_RUNTIME_PROFILE,
+    plannerToolDefinitions: resolveRepoSearchPlannerToolDefinitions(['git'], false, undefined, true),
+    maxTurns: 1, mockCommandResults: { [GREP_KEY]: GREP_OK },
+    mockResponses: [GREP_CALL, { toolCalls: [{ name: 'finish', arguments: handoff }] }],
+  });
+  assert.equal(result.reason, 'finish');
+  assert.equal(result.turnsUsed, 2);
+  assert.match(result.commands[0]?.promptOutput ?? '', /Call finish/u);
+  assert.equal(result.finalOutput, JSON.stringify(handoff));
+});
 
 async function runScenario(args: {
   id: string;

@@ -4,7 +4,6 @@ import test from 'node:test';
 import {
   ORCHESTRATOR_STATUS_LINE_MAX_CHARS,
   ORCHESTRATOR_WHY_MAX_CHARS,
-  OrchestratorHandoffReportSchema,
   type OrchestratorCheckResult,
   type OrchestratorReviewFinding,
   type ApprovalMode,
@@ -12,8 +11,6 @@ import {
 } from '@siftkit/contracts';
 
 import { getDefaultConfigObject } from '../src/config/defaults.ts';
-import { parseJsonValueText } from '../src/lib/json.ts';
-import { JsonObjectSchema } from '../src/lib/json-types.ts';
 import { HANDOFF_REPORT_MAX_CHARS } from '../src/orchestrator/handoff.ts';
 import { buildChildInstruction, buildOrchestratorPrompt, type OrchestratorBrief } from '../src/orchestrator/prompts.ts';
 import { makeOrchestratorTask } from './helpers/orchestrator-plan.ts';
@@ -34,13 +31,6 @@ function brief(overrides: Partial<OrchestratorBrief> = {}): OrchestratorBrief {
 
 function work(kind: OrchestratorChildWork['kind']): OrchestratorChildWork {
   return { kind, planPath: '.siftkit/orchestrator/r/plan.md', planHash: 'a'.repeat(64), task };
-}
-
-/** The JSON object after the last line that introduces the report template. */
-function reportTemplate(instruction: string): string {
-  const template = instruction.split('\n').at(-1);
-  assert.ok(template !== undefined);
-  return template;
 }
 
 test('the orchestrator prompt states the task, the workers, the run baseline, and the whole process once', () => {
@@ -168,11 +158,13 @@ test('a fix instruction says fix, and a clean tree mentions no prior changes', (
   assert.doesNotMatch(instruction, /already had uncommitted changes/u);
 });
 
-test('each child ends with the report template, which names the report schema fields', () => {
+test('each child ends with native finish instructions and no JSON report example', () => {
   const instruction = buildChildInstruction({ plan, work: work('implementation'), attempt: 1, repoRoot: 'C:/work/repo', scratchPath: 's', preexistingDirtyPaths: [] });
   assert.match(instruction, /Use TDD where behavior changes\./u);
-  assert.deepEqual(Object.keys(JsonObjectSchema.parse(parseJsonValueText(reportTemplate(instruction)))),
-    Object.keys(OrchestratorHandoffReportSchema.shape));
+  assert.match(instruction, /call the native `finish` tool/u);
+  assert.match(instruction, /deviations/u);
+  assert.match(instruction, /blocker, what you tried, and what remains/u);
+  assert.doesNotMatch(instruction, /\{"status"/u);
 });
 
 // Real case (run e85529c8): a 38-turn review invented a commit hash, diffed against HEAD~2, and re-checked finished tasks.

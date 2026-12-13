@@ -23,7 +23,7 @@ import {
 } from '@siftkit/contracts';
 import { runCli } from '../../src/cli/dispatch.ts';
 import { parseJsonText, parseJsonValueText } from '../../src/lib/json.ts';
-import type { JsonObject } from '../../src/lib/json-types.ts';
+import { JsonObjectSchema, type JsonObject } from '../../src/lib/json-types.ts';
 import { z } from '../../src/lib/zod.ts';
 import { COMMAND_TAIL_CHARS } from '../../src/orchestrator/verification.ts';
 import { ORCHESTRATOR_MAX_WRITE_PATHS } from '../../src/orchestrator/plan.ts';
@@ -122,9 +122,26 @@ function writeFile(content: string, file = TARGET): MockPlannerResponseInput {
   return { toolCalls: [{ name: 'write', arguments: { path: file, content } }] };
 }
 
-const AGENT_REPORT: MockPlannerResponseInput = { content: JSON.stringify({ status: 'completed', deviations: [] }) };
-const DEVIATING_AGENT_REPORT: MockPlannerResponseInput = { content: JSON.stringify({ status: 'completed',
-  deviations: [{ what: 'Updated the route shape.', why: 'The existing route contract was stale.' }] }) };
+const AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'completed', deviations: [] });
+const DEVIATING_AGENT_REPORT: MockPlannerResponseInput = tool('finish', { status: 'completed',
+  deviations: [{ what: 'Updated the route shape.', why: 'The existing route contract was stale.' }] });
+
+const TranscriptToolCallSchema = z.object({
+  id: z.string(), function: z.object({ name: z.string(), arguments: z.string() }),
+});
+const TranscriptMessageSchema = z.object({
+  role: z.string(), tool_calls: z.array(TranscriptToolCallSchema).optional(), tool_call_id: z.string().optional(),
+});
+
+async function childTranscriptMessages(context: Harness, childRunId: string) {
+  const response = await requestJson(`${context.baseUrl}/dashboard/runs/${encodeURIComponent(childRunId)}`);
+  assert.equal(response.statusCode, 200, JSON.stringify(response.body));
+  const detail = z.object({ events: z.array(z.object({ kind: z.string(), payload: JsonObjectSchema })) }).parse(response.body);
+  return detail.events.flatMap((event) => {
+    if (event.kind !== 'turn_new_messages' || event.payload.messages === undefined) return [];
+    return z.array(TranscriptMessageSchema).parse(event.payload.messages);
+  });
+}
 
 function runDeclaredCheck(check: OrchestratorVerificationCheck): MockPlannerResponseInput {
   if (check.kind !== 'command') throw new Error('The scripted worker fixtures need command checks.');
@@ -287,6 +304,47 @@ test('a worker runs its declared check from the declared cwd with its normal run
   assert.match(check.output, /\|repo-search/u);
 });
 
+test('a valid oversized native worker report is accepted on its first submission and records the overrun', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-worker-report-overrun-');
+  const { engine } = context;
+  const oversized = tool('finish', { status: 'completed', deviations: [{ what: 'x'.repeat(9_001), why: 'The report is intentionally oversized.' }] });
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass', { deviationImpact: 'none' }), COMPLETE]);
+  engine.children.push([writeFile(GREETING), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, oversized]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  assert.deepEqual(state.attempts.map((attempt) => [attempt.result?.outcome, attempt.result?.submissions]), [['passed', 1]]);
+  assert.match(engine.parentToolOutputs()[1] ?? '', /report ran \d+ characters over (?:the )?9000/u);
+});
+
+test('a worker content response is rejected until it calls the native finish tool', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-worker-native-finish-');
+  const { engine } = context;
+  const contentOnly = { content: JSON.stringify({ status: 'completed', deviations: [] }) };
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE]);
+  engine.children.push([writeFile(GREETING), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, contentOnly, AGENT_REPORT]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  assert.equal(state.attempts[0]?.result?.outcome, 'passed');
+  assert.equal(state.attempts[0]?.result?.submissions, 1);
+});
+
+test('the native finish tool is exposed to the orchestrated worker, not the parent', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-worker-finish-surface-');
+  const { engine } = context;
+  engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE]);
+  engine.children.push(WRITER);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  assert.match(engine.prompts('children')[0] ?? '', /call the native `finish` tool/u);
+  assert.doesNotMatch(engine.prompts('parent')[0] ?? '', /call the native `finish` tool/u);
+});
+
 test('a passing deviation review requires a real plan update and persists its impact', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-deviation-review-');
   const { engine } = context;
@@ -337,6 +395,13 @@ test('failing checks go back to the same child, which fixes them and resubmits i
   assert.match(engine.parentToolOutputs()[1] ?? '', /## greeting \(implementation attempt 1\): passed, worker completed, 2 submission\(s\)/u);
   assert.match(engine.parentToolOutputs()[1] ?? '', /- src\/greeting\.ts \+\d+ -0 \(new\)/u, 'the parent reads a measured diffstat');
   assert.doesNotMatch(engine.parentToolOutputs()[1] ?? '', /^@@ /mu, 'and no diff hunks');
+  const messages = await childTranscriptMessages(context, state.attempts[0]?.childRunId ?? '');
+  const finishCalls = messages.flatMap((message) => message.tool_calls ?? []).filter((call) => call.function.name === 'finish');
+  const finishIds = new Set(finishCalls.map((call) => call.id));
+  const finishResults = messages.filter((message) => message.role === 'tool' && message.tool_call_id !== undefined
+    && finishIds.has(message.tool_call_id)).map((message) => message.tool_call_id);
+  assert.equal(finishCalls.length, 1);
+  assert.ok(finishResults.includes(finishCalls[0]?.id ?? ''), 'the rejected finish has its matching tool result in the transcript');
 });
 
 test('a writer that edits a test outside its writePaths reaches the orchestrator as a host finding naming that test', async (t) => {

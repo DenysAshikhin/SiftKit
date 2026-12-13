@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { OrchestratorCheckResult, OrchestratorHandoffReport } from '@siftkit/contracts';
+import type { OrchestratorCheckResult, OrchestratorHandoffReport, OrchestratorWorkerFinishArgs } from '@siftkit/contracts';
 import { HANDOFF_REPORT_MAX_CHARS } from '../src/orchestrator/handoff.ts';
 import { WorkerSubmission, type SubmissionHost } from '../src/orchestrator/submission.ts';
 import type { WorkerJobSettlement, WorkerVerificationAttempt, WorkerVerificationEvidence } from '../src/repo-search/engine/submission-gate.ts';
@@ -73,6 +73,8 @@ function makeGate(host: ScriptedHost): WorkerSubmission {
 
 const REPORT: OrchestratorHandoffReport = { status: 'completed', deviations: [] };
 const ANSWER = JSON.stringify(REPORT);
+const INCOMPLETE: OrchestratorWorkerFinishArgs = { status: 'incomplete', deviations: [],
+  blocker: 'The dependency is unavailable.', tried: 'Ran the declared check and inspected the error.', remaining: 'Retry after the dependency is restored.' };
 
 test('a valid report whose checks pass is accepted once, with the measured facts recorded', async () => {
   const host = new ScriptedHost([0]);
@@ -111,45 +113,40 @@ test('writePaths are guidance: a change to an unplanned file passes with its che
   assert.deepEqual(gate.record()?.findings, []);
 });
 
-test('an unusable report is sent back without spending a resubmit, and a third one ends the attempt', async () => {
+test('a malformed native finish is rejected without spending a submission', async () => {
   const host = new ScriptedHost([]);
   const gate = makeGate(host);
-  const shape = await gate.review(JSON.stringify({ kind: 'task-report', id: 'greeting' }));
-  assert.match(shape.kind === 'reject' ? shape.message : '', /status[\s\S]*Finish with only this JSON[\s\S]*"status":"completed \| incomplete"/u,
-    'a shape error names the field and repeats the template');
-  const verdict = await gate.review(JSON.stringify({ ...REPORT, status: 'incomplete' }));
-  assert.match(verdict.kind === 'reject' ? verdict.message : '', /An incomplete report names what was left undone in deviations/u);
-  assert.equal((await gate.review('still not json')).kind, 'accept');
-  assert.equal(gate.record()?.outcome, 'report_invalid');
-  assert.equal(gate.record()?.report, null);
+  for (const answer of [JSON.stringify({ kind: 'task-report', id: 'greeting' }), 'still not json']) {
+    const verdict = await gate.review(answer);
+    assert.equal(verdict.kind, 'reject');
+  }
+  assert.equal(gate.record(), null);
   assert.equal(host.checkRuns, 0);
 });
 
-test('an attempt that ends on unusable reports still records what changed', async () => {
-  const gate = makeGate(new ScriptedHost([], ['src/greeting.ts', 'docs/x.md']));
-  for (const answer of ['a', 'b']) assert.equal((await gate.review(answer)).kind, 'reject');
-  assert.equal((await gate.review('c')).kind, 'accept');
-  assert.deepEqual(gate.record()?.changes.paths, ['src/greeting.ts', 'docs/x.md']);
+test('an incomplete finish is accepted immediately and never passes even when checks fail', async () => {
+  const host = new ScriptedHost([1]);
+  const gate = makeGate(host);
+  await recordCheck(gate, host.nextCheck());
+  assert.equal((await gate.review(JSON.stringify(INCOMPLETE))).kind, 'accept');
+  assert.equal(gate.record()?.outcome, 'incomplete');
+  assert.deepEqual(gate.record()?.report, INCOMPLETE);
+  assert.equal(gate.record()?.submissions, 1);
+  assert.equal(gate.record()?.checks[0]?.exitCode, 1);
+  assert.ok(gate.record()?.findings.some((finding) => finding.includes('exited 1')));
 });
 
-test('length overruns spend their own budget, then a well-shaped long report is judged with a note instead of discarded', async () => {
+test('a valid report over the target is accepted once and records the overrun', async () => {
   const host = new ScriptedHost([0]);
   const gate = makeGate(host);
   const deviations = Array.from({ length: 40 }, (_, index) => ({ what: `${index} ${'d'.repeat(200)}`, why: 'w'.repeat(20) }));
   const long = JSON.stringify({ ...REPORT, deviations });
-  for (let overrun = 1; overrun <= 2; overrun += 1) {
-    const verdict = await gate.review(long);
-    assert.match(verdict.kind === 'reject' ? verdict.message : '', new RegExp(`${long.length} characters, `
-      + `${long.length - HANDOFF_REPORT_MAX_CHARS} over the ${HANDOFF_REPORT_MAX_CHARS} limit; longest fields: deviations \\(${JSON.stringify(deviations).length}\\)`, 'u'));
-  }
-  assert.equal((await gate.review('not json')).kind, 'reject', 'shape errors still have their whole budget');
-  assert.equal(host.checkRuns, 0);
   await recordCheck(gate, host.nextCheck());
   assert.equal((await gate.review(long)).kind, 'accept');
   const record = gate.record();
   assert.equal(record?.outcome, 'passed', 'the length note does not fail the attempt');
   assert.equal(record?.report?.deviations.length, 40);
-  assert.match(record?.findings.join('\n') ?? '', new RegExp(`ran ${long.length - HANDOFF_REPORT_MAX_CHARS} characters over the ${HANDOFF_REPORT_MAX_CHARS} limit`, 'u'));
+  assert.match(record?.findings.join('\n') ?? '', new RegExp(`ran ${long.length - HANDOFF_REPORT_MAX_CHARS} characters over the ${HANDOFF_REPORT_MAX_CHARS} target`, 'u'));
   assert.equal(host.checkRuns, 1);
 });
 
@@ -161,20 +158,18 @@ test('only the whole report is limited: a long field in a report under the limit
   assert.equal(gate.record()?.outcome, 'passed');
 });
 
-test('an attempt that ends on unusable reports keeps its last judged submission and flags later edits', async () => {
+test('a malformed finish after a judged submission does not erase its evidence', async () => {
   const host = new ScriptedHost([1]);
   const gate = makeGate(host);
   await recordCheck(gate, host.nextCheck());
   assert.equal((await gate.review(ANSWER)).kind, 'reject');
   host.digest = 'edited-after-checks';
-  for (const answer of ['a', 'b']) assert.equal((await gate.review(answer)).kind, 'reject');
-  assert.equal((await gate.review('c')).kind, 'accept');
+  for (const answer of ['a', 'b', 'c']) assert.equal((await gate.review(answer)).kind, 'reject');
   const record = gate.record();
   assert.equal(record?.outcome, 'checks_failed');
   assert.deepEqual(record?.report, REPORT);
   assert.deepEqual(record?.checks, [checkResult(1)]);
-  assert.equal(record?.changes.digest, 'edited-after-checks');
+  assert.equal(record?.changes.digest, 'digest');
   const findings = record?.findings.join('\n') ?? '';
-  assert.match(findings, /changed after its checks ran/u);
-  assert.match(findings, /later reports were unusable/iu);
+  assert.doesNotMatch(findings, /later reports were unusable/iu);
 });

@@ -1186,6 +1186,21 @@ test('a parser-rejected native call is durably rejected with its validated ident
   assert.deepEqual(replayChatContext(events).messages, messages);
 });
 
+test('native finish feedback closes the worker call in live and replayed history without consuming invalid responses', () => {
+  const { processor, recorder, store, counters, transcript } = recordedProcessor(createManagedTempDir('siftkit-finish-feedback-'));
+  const args = { status: 'completed', deviations: [] };
+  processor.recordWorkerFinish(1, 'failed-check', args, 'Reviewing', 'Run lint again.');
+  processor.recordWorkerFinish(2, 'accepted', args, 'Done', null);
+  const messages = transcript.getMessages();
+  assert.equal(messages.at(-4)?.tool_calls?.[0]?.function.name, 'finish');
+  assert.equal(messages.at(-4)?.reasoning_content, 'Reviewing');
+  assert.equal(messages.at(-3)?.tool_call_id, 'failed-check');
+  assert.equal(messages.at(-3)?.content, 'Run lint again.');
+  assert.equal(messages.at(-1)?.tool_call_id, 'accepted');
+  assert.equal(counters.invalidResponses, 0);
+  assert.deepEqual(replayChatContext([...store.readAll(recorder.operationId)]).messages, messages);
+});
+
 test('repeated parser-rejected responses still hit the invalid-response ceiling', async () => {
   const root = createManagedTempDir('siftkit-invalid-ceiling-');
   const { processor, counters } = recordedProcessor(root);
