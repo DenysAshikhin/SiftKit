@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import type { OptionalJsonValue } from '../../lib/json-types.ts';
@@ -47,4 +47,15 @@ export function resolveRepoScopedPath(repoRoot: string, rawPath: OptionalJsonVal
   if (relativePath.startsWith('..') || isAbsolute(relativePath)) return null;
   if (escapesRepoRootViaSymlink(repoRoot, absolutePath)) return null;
   return { absolutePath, relativePath: toPosixPath(relativePath) };
+}
+
+/** Resolves an existing directory without allowing a symlink to leave the repository. */
+export function resolveRepoScopedDirectory(repoRoot: string, rawPath: OptionalJsonValue): {
+  absolutePath: string;
+  relativePath: string;
+} | null {
+  const resolved = resolveRepoScopedPath(repoRoot, rawPath);
+  return resolved !== null && existsSync(resolved.absolutePath) && statSync(resolved.absolutePath).isDirectory()
+    ? resolved
+    : null;
 }

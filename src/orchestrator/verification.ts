@@ -14,7 +14,7 @@ import { runAgentCommand } from '../repo-search/engine/agent-command.ts';
 import { resolveRepoScopedPath } from '../repo-search/engine/repo-paths.ts';
 import { keepOutput } from '../output-digest/kept-output.ts';
 
-const CHECK_OUTPUT_MAX_CHARS = 20_000;
+export const CHECK_OUTPUT_MAX_CHARS = 20_000;
 const SNIPPET_LINE_TOLERANCE = 2;
 
 /** A check recorded without running: an evidence check awaiting review, or a denied command. */

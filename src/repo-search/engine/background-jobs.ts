@@ -1,10 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { getAbortError } from '../../lib/abort.ts';
+import { getAbortError, throwIfAborted } from '../../lib/abort.ts';
 import { copyText } from '../../lib/bounded-output.ts';
 import type { CapturedCommand } from '../../lib/captured-command.ts';
 import { keepOutput } from '../../output-digest/kept-output.ts';
 import { reportedOutput, startAgentCommand } from './agent-command.ts';
+import type { WorkerJobSettlement, WorkerVerificationAttempt, WorkerVerificationEvidence } from './submission-gate.ts';
 
 const JOBS_PER_RUN = 2;
 const JOBS_PER_SERVER = 4;
@@ -44,7 +45,7 @@ export class BackgroundJobSlots {
   }
 }
 
-type JobOutcome = { label: string; exitCode: number; elapsedMs: number; output: string; digest: string | null };
+type JobOutcome = { status: WorkerJobSettlement['status']; exitCode: number; elapsedMs: number; output: string; digest: string | null };
 
 type JobState = {
   readonly id: string;
@@ -52,6 +53,7 @@ type JobState = {
   readonly timeoutMs: number;
   readonly startedAtMs: number;
   readonly changedPaths: Set<string>;
+  readonly verificationAttempt: WorkerVerificationAttempt | null;
   stopRequested: boolean;
   /** Null once the job has ended, so its output window is free to collect. */
   running: CapturedCommand | null;
@@ -72,48 +74,74 @@ export type StartJobInput = { command: string; cwd: string; timeoutMs: number; e
 export class BackgroundJobs {
   private readonly slots: BackgroundJobSlots;
   private readonly jobs = new Map<string, Job>();
+  readonly verificationEvidence: WorkerVerificationEvidence | undefined;
   private nextId = 1;
+  private pendingStarts = 0;
   private disposal: Promise<void> | null = null;
 
-  constructor(slots: BackgroundJobSlots) {
+  constructor(slots: BackgroundJobSlots, verificationEvidence?: WorkerVerificationEvidence) {
     this.slots = slots;
+    this.verificationEvidence = verificationEvidence;
   }
 
-  start(input: StartJobInput): JobReply {
-    const started = this.begin(input);
+  async start(input: StartJobInput, abortSignal?: AbortSignal): Promise<JobReply> {
+    const started = await this.begin(input, abortSignal);
     return 'reply' in started ? started.reply : this.startedReply(started.job);
   }
 
   async run(input: StartJobInput, abortSignal: AbortSignal | undefined): Promise<JobReply> {
-    if (abortSignal?.aborted) throw getAbortError(abortSignal);
-    const started = this.begin(input);
+    const started = await this.begin(input, abortSignal);
     if ('reply' in started) return started.reply;
     await this.waitForEnd(started.job, RUN_WAIT_MS, abortSignal);
     return this.report(started.job);
   }
 
-  private begin(input: StartJobInput): { job: Job } | { reply: JobReply } {
+  private async begin(input: StartJobInput, abortSignal?: AbortSignal): Promise<{ job: Job } | { reply: JobReply }> {
+    throwIfAborted(abortSignal);
     if (this.disposal) return { reply: { ok: false, reason: 'the run is ending; no background job can start' } };
     const unannounced = [...this.jobs.values()].filter((job) => job.outcome !== null && !job.completionDelivered).length;
     const running = this.running();
-    if (unannounced + running.length >= RESULTS_KEPT) {
-      return { reply: { ok: false, reason: `this run has ${unannounced} completed background jobs awaiting notification and ${running.length} active jobs; wait for completion messages before starting more` } };
+    const active = running.length + this.pendingStarts;
+    if (unannounced + active >= RESULTS_KEPT) {
+      return { reply: { ok: false, reason: `this run has ${unannounced} completed background jobs awaiting notification and ${active} active jobs; wait for completion messages before starting more` } };
     }
-    if (running.length >= JOBS_PER_RUN) {
-      return { reply: { ok: false, reason: `this run already has ${JOBS_PER_RUN} background jobs running (${running.map((job) => job.id).join(', ')}); wait for or stop one first` } };
+    if (active >= JOBS_PER_RUN) {
+      const runningIds = running.map((job) => job.id).join(', ');
+      const pending = this.pendingStarts === 0 ? '' : `${runningIds.length === 0 ? '' : ', '}${this.pendingStarts} starting`;
+      return { reply: { ok: false, reason: `this run already has ${JOBS_PER_RUN} background jobs running (${runningIds}${pending}); wait for or stop one first` } };
     }
     if (!this.slots.tryTake()) {
       return { reply: { ok: false, reason: `all ${JOBS_PER_SERVER} background jobs of this server are in use; wait for a slot to be released or try later` } };
     }
-    let command: CapturedCommand;
+    this.pendingStarts += 1;
+    let verificationAttempt: WorkerVerificationAttempt | null = null;
+    let command: CapturedCommand | undefined;
     try {
+      verificationAttempt = await this.verificationEvidence?.start(input.command, input.cwd) ?? null;
+      throwIfAborted(abortSignal);
+      if (this.disposal) {
+        if (verificationAttempt !== null) {
+          await this.verificationEvidence?.settle(verificationAttempt, {
+            status: 'aborted', exitCode: 1, output: 'The run ended before the background job started.', digest: null,
+          });
+        }
+        return { reply: { ok: false, reason: 'the run is ending; no background job can start' } };
+      }
       command = startAgentCommand(input.command, { cwd: input.cwd, timeoutMs: input.timeoutMs, env: input.env });
     } catch (error) {
-      this.slots.release();
+      if (verificationAttempt !== null) {
+        await this.verificationEvidence?.settle(verificationAttempt, {
+          status: abortSignal?.aborted ? 'aborted' : 'failed', exitCode: 1, output: error instanceof Error ? error.message : String(error), digest: null,
+        });
+      }
       throw error;
+    } finally {
+      this.pendingStarts -= 1;
+      if (command === undefined) this.slots.release();
     }
     const state: JobState = {
       id: `j${this.nextId}`, command: input.command, timeoutMs: input.timeoutMs, startedAtMs: Date.now(), changedPaths: new Set(),
+      verificationAttempt,
       stopRequested: false, running: command, outcome: null,
       completionDelivered: false,
     };
@@ -132,19 +160,27 @@ export class BackgroundJobs {
     let outcome: JobOutcome;
     try {
       const result = await command.result;
-      const label = result.timedOut ? 'timed out' : job.stopRequested ? 'stopped' : `exited ${result.exitCode}`;
+      const status: WorkerJobSettlement['status'] = result.timedOut ? 'timed_out' : job.stopRequested ? 'stopped' : 'completed';
       const kept = keepOutput(reportedOutput(result), { tailChars: RESULT_MAX_CHARS, digestChars: DIGEST_MAX_CHARS }, result.droppedBytes);
       outcome = {
-        label, exitCode: result.exitCode, elapsedMs: Date.now() - job.startedAtMs, ...kept,
+        status, exitCode: result.exitCode, elapsedMs: Date.now() - job.startedAtMs, ...kept,
       };
     } catch (error) {
-      outcome = { label: 'failed', exitCode: 1, elapsedMs: Date.now() - job.startedAtMs, digest: null,
+      outcome = { status: 'failed', exitCode: 1, elapsedMs: Date.now() - job.startedAtMs, digest: null,
         output: error instanceof Error ? error.message : String(error) };
-    } finally {
-      this.slots.release();
-      job.running = null;
+    }
+    if (job.verificationAttempt !== null) {
+      try {
+        await this.verificationEvidence?.settle(job.verificationAttempt, {
+          status: outcome.status, exitCode: outcome.exitCode, output: outcome.output, digest: outcome.digest,
+        });
+      } catch {
+        // A command result remains useful even if a repository checkpoint cannot be captured.
+      }
     }
     job.outcome = outcome;
+    this.slots.release();
+    job.running = null;
     // Retention follows completion order, even when a long-lived job started first.
     const finished = this.jobs.get(job.id);
     if (finished) {
@@ -254,7 +290,12 @@ export class BackgroundJobs {
 
   private status(job: Job): string {
     return job.outcome === null ? `running for ${formatSeconds(Date.now() - job.startedAtMs)}`
-      : `${job.outcome.label} after ${formatSeconds(job.outcome.elapsedMs)}`;
+      : `${this.outcomeLabel(job.outcome)} after ${formatSeconds(job.outcome.elapsedMs)}`;
+  }
+
+  private outcomeLabel(outcome: JobOutcome): string {
+    return outcome.status === 'timed_out' ? 'timed out' : outcome.status === 'stopped' ? 'stopped'
+      : outcome.status === 'failed' ? 'failed' : `exited ${outcome.exitCode}`;
   }
 
   /** The status line comes last: a long result keeps its tail. */
@@ -281,7 +322,7 @@ export class BackgroundJobs {
     const tail = outcome.output.trim().slice(-COMPLETION_TAIL_CHARS) || '(no output)';
     const text = [
       `Background job ${job.id} completed: ${this.shortCommand(job)}`,
-      `exit ${outcome.exitCode} (${outcome.label}) after ${formatSeconds(outcome.elapsedMs)}`,
+      `exit ${outcome.exitCode} (${this.outcomeLabel(outcome)}) after ${formatSeconds(outcome.elapsedMs)}`,
       digest,
       `Output:\n${tail}`,
     ].filter((part) => part.length > 0).join('\n');

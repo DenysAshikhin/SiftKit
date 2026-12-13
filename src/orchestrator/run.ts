@@ -14,6 +14,7 @@ import {
   type OrchestratorChangeApproachArgs,
   type OrchestratorCheckResult,
   type OrchestratorDecideArgs,
+  type OrchestratorChildPurpose,
   type OrchestratorDispatchArgs,
   type OrchestratorFailure,
   type OrchestratorFailureCode,
@@ -42,7 +43,6 @@ import { PresetCatalog } from '../preset-catalog.ts';
 import { PresetSystemContextBuilder } from '../preset-system-context.ts';
 import type { OrchestratorToolHost, OrchestratorToolOutcome } from '../repo-search/engine/orchestrator-tool-host.ts';
 import { resolveRepoScopedPath } from '../repo-search/engine/repo-paths.ts';
-import { findPathsOutsideRepo } from '../repo-search/engine/shell-command-policy.ts';
 import { findStatusTextProblem } from '../repo-search/status-text.ts';
 import type { SubmissionGate, SubmissionVerdict } from '../repo-search/engine/submission-gate.ts';
 import { taskPassed } from '../repo-search/engine/task-loop-support.ts';
@@ -65,10 +65,11 @@ import { OrchestratorLiveActivity } from './live-activity.ts';
 import { OrchestratorInfrastructureError, ParentLease } from './parent-lease.ts';
 import { findPlanPathProblems, findTestPathsOutsideScope, renderOrchestratorPlan, validateOrchestratorPlan } from './plan.ts';
 import { activeApproach, changeApproach, finishProblem, reviseTasks, startPlan, type PlanState, type PlanTransition } from './plan-state.ts';
-import { buildChildInstruction, buildOrchestratorPrompt } from './prompts.ts';
+import { buildChildInstruction, buildOrchestratorPrompt, type OrchestratorFixContext } from './prompts.ts';
 import { findReviewProblems } from './review.ts';
 import { describeSchedule, dispatchProblem, orchestratorWorkers, type PlanWorker } from './scheduler.ts';
-import { WorkerSubmission, type SubmissionHost } from './submission.ts';
+import { WorkerSubmission } from './submission.ts';
+import { WorkerChecks } from './worker-checks.ts';
 import { runVerificationCheck, unexecutedCheck } from './verification.ts';
 import { startOrchestratorChild, toChildOutcome } from './workers.ts';
 import {
@@ -94,6 +95,12 @@ const PARENT_TURN_CEILING = 1_000_000;
 export const COMMAND_TAIL_CHARS = 4_000;
 /** How many restored paths a rollback's result lists. */
 const RESTORED_PATHS_SHOWN = 20;
+
+function defaultDispatchUpdate(purpose: OrchestratorChildPurpose): string {
+  return purpose === 'fix'
+    ? 'Repairing the reviewed task before continuing.'
+    : 'Implementing the next planned task before continuing.';
+}
 
 /** The one child between its start and its settled result. */
 type LiveChild = {
@@ -166,7 +173,7 @@ class ParentProgressWriter extends ProgressWriter<RepoSearchProgressEvent> {
  * check execution, attempt and resubmit limits, citations, and approvals. The parent releases its model
  * whenever its child or a check works, and the run keeps the configuration it started with.
  */
-export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHost, SubmissionGate, SubmissionHost {
+export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHost, SubmissionGate {
   readonly runId: string;
   readonly settled: Promise<void>;
   private readonly abortController = new AbortController();
@@ -587,18 +594,24 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
       return this.refuse([`The run's dispatch budget is spent (${this.state.attempts.length} of ${this.request.budget.dispatches}). `
         + 'Finish now: completed if final verification can pass, otherwise blocked with what was tried.']);
     }
-    const problem = dispatchProblem({ taskStates: this.state.tasks, attempts: this.state.attempts, activeApproach: approach.number,
-      request: { task, purpose: args.purpose } });
-    if (problem !== null) return this.refuse([problem]);
-    const outside = findPathsOutsideRepo(args.instruction, this.request.repoRoot);
-    if (outside.length > 0) {
-      return this.refuse([`The instruction names ${outside.join(', ')}, outside the repository root ${this.request.repoRoot}; `
-        + 'a child works only in this repository, so name repository-relative paths.']);
+    const candidates = args.purpose === undefined ? OrchestratorChildPurposeSchema.options : [args.purpose];
+    const problems = new Set<string>();
+    const available = candidates.filter((purpose) => {
+      const problem = dispatchProblem({ taskStates: this.state.tasks, attempts: this.state.attempts,
+        activeApproach: approach.number, request: { task, purpose } });
+      if (problem !== null) problems.add(problem);
+      return problem === null;
+    });
+    if (available.length > 1) {
+      return this.refuse([`Task '${task.id}' allows both implementation and fix work; set purpose explicitly.`]);
     }
-    const wording = findStatusTextProblem(args.update);
+    const [purpose] = available;
+    if (purpose === undefined) return this.refuse([...problems]);
+    const update = args.update ?? defaultDispatchUpdate(purpose);
+    const wording = findStatusTextProblem(update);
     if (wording !== null) return this.refuse([`Rewrite update: ${wording}. Say in one or two plain sentences where the whole run is and what comes next.`]);
     this.activity.setSchedule(describeSchedule(this.workers, plan, this.state.tasks));
-    const startProblem = await this.startChild(task, { kind: args.purpose, planPath, planHash, task, instruction: args.instruction }, args.update);
+    const startProblem = await this.startChild(plan, { kind: purpose, planPath, planHash, task }, update);
     if (startProblem !== null) return this.refuse([startProblem]);
     return this.waitForChild();
   }
@@ -607,7 +620,8 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
    * Starts one child under the exclusive repository lease. A start that fails before supervision hands the
    * repository and the task back and settles the reserved attempt, returning why instead of throwing.
    */
-  private async startChild(task: OrchestratorTask, work: OrchestratorAttempt['work'], update: string): Promise<string | null> {
+  private async startChild(plan: OrchestratorPlan, work: OrchestratorAttempt['work'], update: string): Promise<string | null> {
+    const { task } = work;
     const previousStatus = this.state.tasks.find((entry) => entry.taskId === task.id)?.status ?? 'pending';
     const repository = await this.acquireRepository();
     let attempt: OrchestratorAttempt | null = null;
@@ -620,10 +634,10 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
       this.passedRunChecks = [];
       this.finishNeedsChange = false;
       const baseline = await captureWorkspace(this.request.repoRoot);
-      const instruction = buildChildInstruction({ work, attempt: attempt.attempt, repoRoot: this.request.repoRoot,
+      const instruction = buildChildInstruction({ plan, work, attempt: attempt.attempt, repoRoot: this.request.repoRoot,
         scratchPath: orchestratorScratchDir(this.runId),
-        preexistingDirtyPaths: [...baseline.keys()] });
-      const submission = new WorkerSubmission(this);
+        preexistingDirtyPaths: [...baseline.keys()], fixContext: work.kind === 'fix' ? this.fixContext(task.id) : undefined });
+      const submission = new WorkerSubmission(this, new WorkerChecks(this.request.repoRoot, task.verification, this.request.approval));
       const session = startOrchestratorChild(this.ctx, this.config, {
         runId: this.runId, taskId: task.id, attempt: attempt.attempt, childRunId: attempt.childRunId,
         workerPresetId: task.workerPresetId, repoRoot: this.request.repoRoot, work, instruction,
@@ -889,20 +903,19 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     return this.child;
   }
 
-  /** Runs the child's task checks with its model released, so a check may itself call this server's models. */
-  async runTaskChecks(): Promise<OrchestratorCheckResult[]> {
-    const { task, session } = this.requireChild();
-    session.park();
-    try {
-      return await this.runChecks(task.verification, task.id);
-    } finally {
-      await session.resume();
-    }
-  }
-
   /** The changes charged to the child since its baseline. */
   measureChanges(): Promise<WorkspaceChanges> {
     return diffWorkspace(this.request.repoRoot, this.requireChild().baseline);
+  }
+
+  private fixContext(taskId: string): OrchestratorFixContext {
+    const review = this.state.tasks.find((entry) => entry.taskId === taskId)?.review;
+    const attempt = this.state.attempts.filter((entry) => entry.taskId === taskId && entry.result !== null).at(-1);
+    return {
+      reviewFindings: review?.findings ?? [],
+      unmetCriteria: review?.criteria.filter((criterion) => !criterion.met).map((criterion) => ({ index: criterion.index })) ?? [],
+      failedChecks: attempt?.result?.checks.filter((check) => orchestratorCheckFailure(check) !== null) ?? [],
+    };
   }
 
   // ---- the parent's finish ----

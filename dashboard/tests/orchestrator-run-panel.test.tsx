@@ -31,7 +31,7 @@ const UNREVIEWED_EVIDENCE = { check: EVIDENCE, executed: false, exitCode: null, 
 function attempt(purpose: 'implementation' | 'fix', number: 1 | 2, passed: boolean | null, extraChecks: object[] = []) {
   return OrchestratorAttemptSchema.parse({
     taskId: TASK.id, purpose, attempt: number, childRunId: CHILD_ID, reservedAtUtc: AT,
-    work: { kind: purpose, planPath: 'plan.md', planHash: 'h', task: TASK, instruction: 'Add the greeting.' },
+    work: { kind: purpose, planPath: 'plan.md', planHash: 'h', task: TASK },
     status: passed === null ? 'running' : 'settled',
     result: passed === null ? null : {
       taskId: TASK.id, purpose, attempt: number, childRunId: CHILD_ID, workerStatus: 'completed', workerOutput: 'done',

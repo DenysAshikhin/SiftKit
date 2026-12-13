@@ -85,6 +85,20 @@ test('a run command inside the repository root is allowed', () => {
   }
 });
 
+test('a run cwd is resolved before command guards and script review', () => {
+  const root = makeRoot();
+  fs.mkdirSync(path.join(root, 'packages', 'app'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'packages', 'app', 'package.json'), JSON.stringify({ scripts: { test: 'node app-test.js' } }));
+  assert.equal(findShellCommandProblem({ toolName: 'run', args: { command: 'npm test', cwd: 'packages/app' } }, root), null);
+  assert.deepEqual(findRunScripts('npm test', root, path.join(root, 'packages', 'app')).packageScripts,
+    [{ name: 'test', command: 'node app-test.js' }]);
+
+  const outside = path.dirname(root);
+  fs.symlinkSync(outside, path.join(root, 'escape'), 'junction');
+  const problem = findShellCommandProblem({ toolName: 'run', args: { command: 'npm test', cwd: 'escape' } }, root);
+  assert.match(problem ?? '', /`escape` is outside the repository root/u);
+});
+
 test('a run_check cwd and command are judged from that cwd', () => {
   const root = makeRoot();
   assert.match(findShellCommandProblem({ toolName: 'run_check', args: { command: 'npm test', cwd: '..' } }, root) ?? '',

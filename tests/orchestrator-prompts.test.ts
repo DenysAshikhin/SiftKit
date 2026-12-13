@@ -5,6 +5,8 @@ import {
   ORCHESTRATOR_STATUS_LINE_MAX_CHARS,
   ORCHESTRATOR_WHY_MAX_CHARS,
   OrchestratorHandoffReportSchema,
+  type OrchestratorCheckResult,
+  type OrchestratorReviewFinding,
   type ApprovalMode,
   type OrchestratorChildWork,
 } from '@siftkit/contracts';
@@ -17,6 +19,7 @@ import { buildChildInstruction, buildOrchestratorPrompt, type OrchestratorBrief 
 import { makeOrchestratorTask } from './helpers/orchestrator-plan.ts';
 import { UNFILTERED_CHECK_OUTPUT_RULE } from '../src/output-digest/types.ts';
 
+const plan = { goal: 'Deliver the greeting.', constraints: ['Keep the existing API.'] };
 const config = getDefaultConfigObject();
 const model = config.Server.ModelPresets.Presets[0];
 const worker = config.Presets.find((preset) => preset.id === 'repo-agent');
@@ -30,7 +33,7 @@ function brief(overrides: Partial<OrchestratorBrief> = {}): OrchestratorBrief {
 }
 
 function work(kind: OrchestratorChildWork['kind']): OrchestratorChildWork {
-  return { kind, planPath: '.siftkit/orchestrator/r/plan.md', planHash: 'a'.repeat(64), task, instruction: 'Export greet() from src/greeting.ts.' };
+  return { kind, planPath: '.siftkit/orchestrator/r/plan.md', planHash: 'a'.repeat(64), task };
 }
 
 /** The JSON object after the last line that introduces the report template. */
@@ -138,13 +141,15 @@ test('each approval mode tells the orchestrator who answers escalations', () => 
   assert.match(rule('interactive') ?? '', /the user answers every escalated child action and every check command/u);
 });
 
-test('a child instruction names its task, the orchestrator instruction, scope, steps, checks, and criteria by index', () => {
-  const instruction = buildChildInstruction({ work: work('implementation'), attempt: 1, repoRoot: 'C:/work/repo',
+test('a child instruction names its current plan task, scope, steps, checks, and criteria by index', () => {
+  const instruction = buildChildInstruction({ plan, work: work('implementation'), attempt: 1, repoRoot: 'C:/work/repo',
     scratchPath: 'C:/scratch', preexistingDirtyPaths: ['README.md'] });
   assert.ok(instruction.includes('Repository root: C:/work/repo. Your tools and shell already run there; keep every command and path inside it.'), instruction);
   assert.ok(instruction.startsWith("Implement ONLY task 'greeting' — Add greeting — from plan .siftkit/orchestrator/r/plan.md"), instruction);
   assert.match(instruction, /implementation attempt 1 of 2\./u);
-  assert.ok(instruction.includes('Instruction from the orchestrator:\nExport greet() from src/greeting.ts.'));
+  assert.match(instruction, /Deliver the greeting\./u);
+  assert.match(instruction, /Keep the existing API\./u);
+  assert.doesNotMatch(instruction, /Instruction from the orchestrator|Export greet\(\) from src\/greeting\.ts/u);
   assert.match(instruction, /Expected to change: src\/greeting\.ts/u);
   assert.match(instruction, /Scratch directory for temporary files: C:\/scratch/u);
   assert.ok(instruction.includes('Acceptance criteria (by index):\n0. greet() returns a greeting.\n1. A test covers it.'));
@@ -154,14 +159,14 @@ test('a child instruction names its task, the orchestrator instruction, scope, s
 });
 
 test('a fix instruction says fix, and a clean tree mentions no prior changes', () => {
-  const instruction = buildChildInstruction({ work: work('fix'), attempt: 2, repoRoot: 'C:/work/repo', scratchPath: 'C:/scratch', preexistingDirtyPaths: [] });
+  const instruction = buildChildInstruction({ plan, work: work('fix'), attempt: 2, repoRoot: 'C:/work/repo', scratchPath: 'C:/scratch', preexistingDirtyPaths: [] });
   assert.ok(instruction.startsWith("Fix ONLY task 'greeting'"), instruction);
   assert.match(instruction, /fix attempt 2 of 2\./u);
   assert.doesNotMatch(instruction, /already had uncommitted changes/u);
 });
 
 test('each child ends with the report template, which names the report schema fields', () => {
-  const instruction = buildChildInstruction({ work: work('implementation'), attempt: 1, repoRoot: 'C:/work/repo', scratchPath: 's', preexistingDirtyPaths: [] });
+  const instruction = buildChildInstruction({ plan, work: work('implementation'), attempt: 1, repoRoot: 'C:/work/repo', scratchPath: 's', preexistingDirtyPaths: [] });
   assert.match(instruction, /Use TDD where behavior changes\./u);
   assert.deepEqual(Object.keys(JsonObjectSchema.parse(parseJsonValueText(reportTemplate(instruction)))),
     Object.keys(OrchestratorHandoffReportSchema.shape));
@@ -178,25 +183,48 @@ test('the review step reviews only the reported task, from its uncommitted diff 
   }
 });
 
-// Real case (run e85529c8): each fix ran the full suites 9-14 times before the gate ran them again.
-test('a child runs only the tests for what it changes and leaves the full checks to the gate', () => {
-  const instruction = buildChildInstruction({ work: work('fix'), attempt: 1, repoRoot: 'C:/work/repo', scratchPath: 's', preexistingDirtyPaths: [] });
-  assert.ok(instruction.includes('While you work, run only the test files for the code you change, and the typecheck once before you finish;'
-    + ' do not run the full suites or lint yourself: code runs every check above when you finish and returns failures to you.'), instruction);
+test('a child runs every declared command and fixes failures before rerunning affected checks', () => {
+  const taskWithChecks = { ...task, verification: [
+    { kind: 'command' as const, command: 'npm test -- greeting', cwd: '.', expectedExitCode: 0 as const },
+    { kind: 'command' as const, command: 'npm run lint', cwd: 'dashboard', expectedExitCode: 0 as const },
+  ] };
+  const instruction = buildChildInstruction({ plan,
+    work: { ...work('fix'), task: taskWithChecks }, attempt: 1, repoRoot: 'C:/work/repo', scratchPath: 's', preexistingDirtyPaths: [],
+  });
+  assert.ok(instruction.includes('Run `npm test -- greeting` in .; expected exit 0.'));
+  assert.ok(instruction.includes('Run `npm run lint` in dashboard; expected exit 0.'));
+  assert.match(instruction, /Use run for every declared command check, with its declared cwd/u);
+  assert.match(instruction, /Inspect and fix any failure, then rerun the affected checks/u);
+  assert.doesNotMatch(instruction, /do not run the full suites or lint/u);
 });
 
-// Real case (run e85529c8): one call per turn for 50 turns, the spec opened at turn 30, and "— actually" left in an instruction.
-test('the orchestrator reads the named spec whole first, batches independent reads, and writes instructions as final decisions', () => {
+test('a fix assignment includes the prior review findings and failed checks', () => {
+  const finding: OrchestratorReviewFinding = { path: 'src/greeting.ts', line: 3, issue: 'The return value is not stable.' };
+  const failedCheck: OrchestratorCheckResult = {
+    check: { kind: 'command', command: 'npm test -- greeting', cwd: '.', expectedExitCode: 0 },
+    executed: true, exitCode: 1, timedOut: false, output: 'expected hello', digest: 'failed',
+  };
+  const instruction = buildChildInstruction({ plan, work: work('fix'), attempt: 1, repoRoot: 'C:/work/repo', scratchPath: 's', preexistingDirtyPaths: [],
+    fixContext: { reviewFindings: [finding], failedChecks: [failedCheck], unmetCriteria: [{ index: 1 }] } });
+  assert.ok(instruction.includes('Previous review findings:'));
+  assert.ok(instruction.includes('src/greeting.ts:3 — The return value is not stable.'));
+  assert.ok(instruction.includes('Failed checks from the previous attempt:'));
+  assert.ok(instruction.includes('Check `npm test -- greeting` exited 1; expected 0.'));
+  assert.ok(instruction.includes('expected hello'));
+  assert.ok(instruction.includes('criterion 1 was not met'));
+});
+
+// Real case (run e85529c8): one call per turn for 50 turns, and the spec opened at turn 30.
+test('the orchestrator reads the named spec whole first and batches independent reads', () => {
   const prompt = buildOrchestratorPrompt(brief());
   for (const rule of ['Read the requirements first, before any other exploration: the task, then every spec or plan it names,',
-    'each read whole from start to end', 'Issue independent reads, greps, and finds together in one turn',
-    'Write each instruction as final decisions, each step stated once']) {
+    'each read whole from start to end', 'Issue independent reads, greps, and finds together in one turn']) {
     assert.ok(prompt.includes(rule), rule);
   }
 });
 
 test('a child is told why its task exists; a task saved without a reason says nothing', () => {
-  const build = (why: string | null): string => buildChildInstruction({ work: { ...work('implementation'), task: { ...work('implementation').task, why } },
+  const build = (why: string | null): string => buildChildInstruction({ plan, work: { ...work('implementation'), task: { ...work('implementation').task, why } },
     attempt: 1, repoRoot: 'C:/work/repo', scratchPath: 's', preexistingDirtyPaths: [] });
   assert.match(build('Make sure the install steps work.'), /^Why this task exists: Make sure the install steps work\.$/mu);
   assert.doesNotMatch(build(null), /Why this task exists/u);

@@ -79,7 +79,7 @@ test('the 83 to 84 upgrade turns a state-machine run into a readable single-orch
   assert.equal(fix?.work.kind, 'fix');
   assert.deepEqual(fix?.work.task.writePaths, ['src/greeting.ts', 'tests/greeting.test.ts']);
   assert.deepEqual(fix?.work.task.verification, [DRIFT_CHECK]);
-  assert.match(fix?.work.instruction ?? '', /Remove the shim\.\n- D1: Legacy shim \(fix: Delete legacyGreeting\.\)/u);
+  assert.match(fix?.archivedInstruction ?? '', /Remove the shim\.\n- D1: Legacy shim \(fix: Delete legacyGreeting\.\)/u);
   assert.equal(fix?.result?.outcome, 'checks_failed');
   const event = store.readEvents(runId, 1).find((entry) => entry.sequence === 2);
   assert.equal(event?.purpose, 'fix');

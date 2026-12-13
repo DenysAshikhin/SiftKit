@@ -39,6 +39,7 @@ import {
   OrchestratorVerificationCheckSchema,
   SiftPresetCollectionSchema,
   orchestratorCheckFailure,
+  OrchestratorCheckResultSchema,
   orchestratorAttemptsSpent,
   SiftPresetSchema,
   type OrchestratorVerificationCheck,
@@ -65,12 +66,12 @@ test('attempts are a fixed policy and concurrency comes from the worker model, s
   }
 });
 
-test('every child works one plan task under the orchestrator instruction for that attempt', () => {
-  const work = { kind: 'implementation', planPath: 'plan.md', planHash: 'abc', task: makeOrchestratorTask(), instruction: 'Implement it.' };
+test('every child works one current plan task without a freeform attempt instruction', () => {
+  const work = { kind: 'implementation', planPath: 'plan.md', planHash: 'abc', task: makeOrchestratorTask() };
   assert.equal(OrchestratorChildWorkSchema.safeParse(work).success, true);
   assert.equal(OrchestratorChildWorkSchema.safeParse({ ...work, kind: 'fix' }).success, true);
   assert.equal(OrchestratorChildWorkSchema.safeParse({ ...work, kind: 'drift_fix' }).success, false);
-  assert.equal(OrchestratorChildWorkSchema.safeParse({ ...work, instruction: ' ' }).success, false);
+  assert.equal(OrchestratorChildWorkSchema.safeParse({ ...work, instruction: 'Implement it.' }).success, false);
   assert.equal(OrchestratorChildWorkSchema.safeParse({ ...work, planPath: undefined }).success, false);
 });
 
@@ -84,11 +85,13 @@ test('a handoff report is a status with its deviations, never free text or a kin
   assert.equal(OrchestratorHandoffReportSchema.safeParse({ ...report, deviations: [{ what: 'Skipped step 2.', why: ' ' }] }).success, false);
 });
 
-test('a dispatch starts exactly one child and a review judges every criterion with code evidence', () => {
-  const child = { taskId: 'inspect', purpose: 'implementation', instruction: 'Do it.', update: 'The run is under way.' };
+test('a dispatch names one task, with optional purpose and status update', () => {
+  const child = { taskId: 'inspect', purpose: 'implementation', update: 'The run is under way.' };
   assert.equal(OrchestratorDispatchArgsSchema.safeParse(child).success, true);
+  assert.equal(OrchestratorDispatchArgsSchema.safeParse({ taskId: 'inspect' }).success, true);
+  assert.equal(OrchestratorDispatchArgsSchema.safeParse({ ...child, instruction: 'Do it.' }).success, false);
   assert.equal(OrchestratorDispatchArgsSchema.safeParse({ children: [child] }).success, false);
-  assert.equal(OrchestratorDispatchArgsSchema.safeParse({ taskId: 'a' }).success, false);
+  assert.equal(OrchestratorDispatchArgsSchema.safeParse({ taskId: 'a' }).success, true);
   const review = { taskId: 'inspect', verdict: 'pass', findings: [],
     criteria: [{ index: 0, met: true, evidence: [{ path: 'README.md', line: 2, snippet: 'npm install' }] }] };
   assert.equal(OrchestratorRecordReviewArgsSchema.safeParse(review).success, true);
@@ -182,6 +185,10 @@ test('a check failure explains a failing command and never flags an evidence che
   const evidence: OrchestratorVerificationCheck = { kind: 'evidence', instruction: 'Confirm it.', paths: ['README.md'] };
   const result = { executed: true, exitCode: 0, timedOut: false, output: '', digest: null };
   assert.equal(orchestratorCheckFailure({ ...result, check: command }), null);
+  const evidenceProblem = 'Check `npm test` is stale after an edit.';
+  const stale = OrchestratorCheckResultSchema.parse({ ...result, check: command, evidenceProblem });
+  assert.equal(stale.exitCode, 0);
+  assert.equal(orchestratorCheckFailure(stale), evidenceProblem);
   assert.equal(orchestratorCheckFailure({ ...result, check: command, exitCode: 1 }), 'Check `npm test` exited 1; expected 0.');
   assert.equal(orchestratorCheckFailure({ ...result, check: command, executed: false, exitCode: null }), 'Check `npm test` never ran.');
   assert.equal(orchestratorCheckFailure({ ...result, check: command, timedOut: true, exitCode: 124 }), 'Check `npm test` timed out.');
@@ -325,9 +332,9 @@ test('a new task says why it exists; only a stored one may lack it', () => {
 });
 
 test(`a dispatch says where the run stands, in at most ${ORCHESTRATOR_STATUS_LINE_MAX_CHARS} characters`, () => {
-  const dispatch = { taskId: 'a', purpose: 'implementation', instruction: 'Do it.' };
+  const dispatch = { taskId: 'a', purpose: 'implementation' };
   assert.equal(OrchestratorDispatchArgsSchema.safeParse({ ...dispatch, update: 'x'.repeat(ORCHESTRATOR_STATUS_LINE_MAX_CHARS) }).success, true);
-  for (const bad of [dispatch, { ...dispatch, update: ' ' }, { ...dispatch, update: 'x'.repeat(ORCHESTRATOR_STATUS_LINE_MAX_CHARS + 1) }]) {
+  for (const bad of [{ ...dispatch, update: ' ' }, { ...dispatch, update: 'x'.repeat(ORCHESTRATOR_STATUS_LINE_MAX_CHARS + 1) }]) {
     assert.equal(OrchestratorDispatchArgsSchema.safeParse(bad).success, false);
   }
 });

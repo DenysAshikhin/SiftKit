@@ -30,7 +30,6 @@ import { ORCHESTRATOR_MAX_WRITE_PATHS } from '../../src/orchestrator/plan.ts';
 import type { MockPlannerResponseInput } from '../../src/planner-protocol/mock-response.ts';
 import { ALTERNATE_MODEL_PRESET_ID, DashboardModelQueueHarness } from '../helpers/dashboard-model-queue-harness.ts';
 import { requestJson } from '../helpers/dashboard-http.ts';
-import { readStatusModelRequests } from '../helpers/model-request-status.ts';
 import { makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask } from '../helpers/orchestrator-plan.ts';
 import { APPROVING_VERDICT, ESCALATING_VERDICTS, ScriptedEngineService, type ParentTurn } from '../helpers/scripted-engine-service.ts';
 import { requestSse } from '../helpers/sse-http.ts';
@@ -42,9 +41,13 @@ const RUN_TIMEOUT_MS = 120_000;
 const TARGET = 'src/greeting.ts';
 const GREETING = 'export const greeting = "hi";\n';
 const TARGET_EXISTS: OrchestratorVerificationCheck = {
-  kind: 'command', command: `if [ -f ${TARGET} ]; then exit 0; else exit 1; fi`, cwd: '.', expectedExitCode: 0,
+  kind: 'command', command: `node -e "process.exit(require('node:fs').existsSync('${TARGET}') ? 0 : 1)"`, cwd: '.', expectedExitCode: 0,
 };
 const PASSING_CHECK: OrchestratorVerificationCheck = { kind: 'command', command: 'exit 0', cwd: '.', expectedExitCode: 0 };
+const PACKAGE_CWD_CHECK_COMMAND = 'node -e "process.stdout.write(process.cwd() + \'|\' + process.env.SIFTKIT_AGENT_RUN_ID)"';
+const PACKAGE_CWD_CHECK: OrchestratorVerificationCheck = {
+  kind: 'command', command: PACKAGE_CWD_CHECK_COMMAND, cwd: 'packages/app', expectedExitCode: 0,
+};
 
 function makeRepo(): string {
   const root = createManagedTempDir('siftkit-orchestrated-repo-');
@@ -78,9 +81,9 @@ function tool(name: string, args: JsonObject): MockPlannerResponseInput {
 
 const savePlan = (plan: OrchestratorPlan = planOf()) => tool('save_plan', { plan });
 
-function dispatch(child: { taskId: string; purpose?: OrchestratorChildPurpose; instruction?: string; update?: string }) {
-  return tool('dispatch', { update: child.update ?? 'The run is under way.', taskId: child.taskId, purpose: child.purpose ?? 'implementation',
-    instruction: child.instruction ?? `Do task ${child.taskId}.` });
+function dispatch(child: { taskId: string; purpose?: OrchestratorChildPurpose; update?: string }) {
+  return tool('dispatch', { taskId: child.taskId, ...(child.purpose === undefined ? {} : { purpose: child.purpose }),
+    ...(child.update === undefined ? {} : { update: child.update }) });
 }
 
 const GREETING_EVIDENCE = { path: TARGET, line: 1, snippet: 'export const greeting' };
@@ -115,12 +118,17 @@ const AGENT_REPORT: MockPlannerResponseInput = { content: JSON.stringify({ statu
 const DEVIATING_AGENT_REPORT: MockPlannerResponseInput = { content: JSON.stringify({ status: 'completed',
   deviations: [{ what: 'Updated the route shape.', why: 'The existing route contract was stale.' }] }) };
 
-/** A writer that creates the greeting, approved by its own reviewer, and reports. */
-const WRITER: MockPlannerResponseInput[] = [writeFile(GREETING), APPROVING_VERDICT, AGENT_REPORT];
+function runDeclaredCheck(check: OrchestratorVerificationCheck): MockPlannerResponseInput {
+  if (check.kind !== 'command') throw new Error('The scripted worker fixtures need command checks.');
+  return tool('run', { command: check.command, cwd: check.cwd });
+}
 
-/** A writer that creates the farewell module, approved by its own reviewer, and reports. */
+/** A writer that creates the greeting, runs its declared check, and reports. */
+const WRITER: MockPlannerResponseInput[] = [writeFile(GREETING), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, AGENT_REPORT];
+
+/** A writer that creates the farewell module, runs its declared check, and reports. */
 const FAREWELL_WRITER: MockPlannerResponseInput[] = [writeFile("export const farewell = 'bye';\n", 'src/farewell.ts'),
-  APPROVING_VERDICT, AGENT_REPORT];
+  APPROVING_VERDICT, runDeclaredCheck(PASSING_CHECK), APPROVING_VERDICT, AGENT_REPORT];
 
 // ---- the harness ----
 
@@ -182,7 +190,7 @@ for (const { from, statusUpdates } of [{ from: 'the dashboard', statusUpdates: t
   test(`a run started from ${from} has workers that ${statusUpdates ? 'write' : 'write no'} status updates`, async (t) => {
     const context = await startHarness(t, 'siftkit-orchestrator-updates-');
     const { engine } = context;
-    engine.parent.push([savePlan(), dispatch({ taskId: 'greeting', instruction: 'Create src/greeting.ts exporting greeting.' }),
+    engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }),
       review('greeting', 'pass'), COMPLETE]);
     engine.children.push(WRITER);
 
@@ -200,7 +208,7 @@ test('one conversation plans, dispatches a writer, reviews it, and finishes; the
   async (t) => {
     const context = await startHarness(t, 'siftkit-orchestrator-happy-');
     const { engine } = context;
-    engine.parent.push([savePlan(), dispatch({ taskId: 'greeting', instruction: 'Create src/greeting.ts exporting greeting.' }),
+    engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }),
       review('greeting', 'pass'), COMPLETE]);
     engine.children.push(WRITER);
 
@@ -222,7 +230,7 @@ test('one conversation plans, dispatches a writer, reviews it, and finishes; the
     assert.equal(fs.readFileSync(path.join(context.repo, TARGET), 'utf8'), GREETING);
     assert.ok(fs.existsSync(path.join(context.repo, state.planPath ?? 'missing')));
     const child = engine.prompts('children')[0] ?? '';
-    assert.match(child, /Instruction from the orchestrator:\nCreate src\/greeting\.ts exporting greeting\./u);
+    assert.match(child, /Expected to change: src\/greeting\.ts/u);
     assert.deepEqual(events.map((event) => event.sequence), events.map((_, index) => index + 1));
     assert.ok(events.some((event) => event.message === 'Task greeting: review pass.'));
     const childRequests = engine.repoSearchRequests.filter((request) => request.taskKind !== 'orchestrator');
@@ -239,13 +247,33 @@ test('one conversation plans, dispatches a writer, reviews it, and finishes; the
     'a worker run gets no chat session of its own');
   });
 
+test('a worker runs its declared check from the declared cwd with its normal run environment', async (t) => {
+  const context = await startHarness(t, 'siftkit-orchestrator-worker-cwd-');
+  const { engine } = context;
+  fs.mkdirSync(path.join(context.repo, 'packages', 'app'), { recursive: true });
+  const task = { ...WRITE_TASK, verification: [PACKAGE_CWD_CHECK] };
+  engine.parent.push([savePlan(planOf([task])), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE]);
+  engine.children.push([writeFile(GREETING), APPROVING_VERDICT,
+    tool('run', { command: PACKAGE_CWD_CHECK_COMMAND, cwd: 'packages/app' }), APPROVING_VERDICT, AGENT_REPORT]);
+
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
+
+  assertCompleted(state, engine);
+  const check = state.attempts[0]?.result?.checks[0];
+  assert.ok(check);
+  assert.equal(check.executed, true);
+  assert.equal(check.exitCode, 0);
+  assert.match(check.output, /packages[\\/]app/u);
+  assert.match(check.output, /\|repo-search/u);
+});
+
 test('a passing deviation review requires a real plan update and persists its impact', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-deviation-review-');
   const { engine } = context;
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass', { deviationImpact: 'plan_updated' }),
     tool('update_tasks', { update: [{ taskId: 'greeting', set: { title: 'Use the updated route contract' } }] }),
     review('greeting', 'pass', { deviationImpact: 'plan_updated' }), COMPLETE]);
-  engine.children.push([writeFile(GREETING), APPROVING_VERDICT, DEVIATING_AGENT_REPORT]);
+  engine.children.push([writeFile(GREETING), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, DEVIATING_AGENT_REPORT]);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
@@ -260,7 +288,8 @@ test('a prompt-cache break in the orchestrator or its worker becomes a run event
   const { engine } = context;
   const evicted = { promptEvalTokens: 50_000, promptCacheTokens: 0 };
   engine.parent.push([savePlan(), { ...dispatch({ taskId: 'greeting' }), ...evicted }, review('greeting', 'pass'), COMPLETE]);
-  engine.children.push([writeFile(GREETING), APPROVING_VERDICT, { ...AGENT_REPORT, ...evicted }]);
+  engine.children.push([writeFile(GREETING), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT,
+    { ...AGENT_REPORT, ...evicted }]);
 
   const { state, events } = await followRun(context, (await startRun(context, 'off')).runId);
 
@@ -269,7 +298,7 @@ test('a prompt-cache break in the orchestrator or its worker becomes a run event
     .map((event) => [event.message.replace(/grew [\d,]+\./u, 'grew N.'), event.taskId, event.childRunId]);
   assert.deepEqual(warnings, [
     ['Orchestrator warning: Prompt cache broke on turn 2: re-prefilled 50,000 tokens where the prompt grew N.', null, null],
-    ['Worker warning: Prompt cache broke on turn 2: re-prefilled 50,000 tokens where the prompt grew N.', 'greeting',
+    ['Worker warning: Prompt cache broke on turn 3: re-prefilled 50,000 tokens where the prompt grew N.', 'greeting',
       state.attempts[0]?.childRunId],
   ]);
 });
@@ -278,7 +307,7 @@ test('failing checks go back to the same child, which fixes them and resubmits i
   const context = await startHarness(t, 'siftkit-orchestrator-resubmit-');
   const { engine } = context;
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE]);
-  engine.children.push([tool('read', { path: 'src/app.ts' }), AGENT_REPORT, ...WRITER]);
+  engine.children.push([runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, AGENT_REPORT, ...WRITER]);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
@@ -295,7 +324,7 @@ test('a writer that edits a test outside its writePaths reaches the orchestrator
   const { engine } = context;
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), { content: '{"status":"blocked","reason":"Stop after the report."}' }]);
   engine.children.push([writeFile(GREETING), APPROVING_VERDICT, writeFile('// allow-listed\n', 'tests/audit.test.ts'), APPROVING_VERDICT,
-    writeFile('export const other = 2;\n', 'src/other.ts'), APPROVING_VERDICT, AGENT_REPORT]);
+    writeFile('export const other = 2;\n', 'src/other.ts'), APPROVING_VERDICT, runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, AGENT_REPORT]);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
@@ -382,9 +411,9 @@ test('a child out of resubmits reports its failing checks, and the orchestrator 
   const context = await startHarness(t, 'siftkit-orchestrator-retry-');
   const { engine } = context;
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'fail'),
-    dispatch({ taskId: 'greeting', instruction: 'Write src/greeting.ts itself; the last attempt never created it.' }),
+    dispatch({ taskId: 'greeting', purpose: 'implementation' }),
     review('greeting', 'pass'), COMPLETE]);
-  engine.children.push([tool('read', { path: 'src/app.ts' }), AGENT_REPORT, AGENT_REPORT, AGENT_REPORT], WRITER);
+  engine.children.push([runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, AGENT_REPORT, AGENT_REPORT, AGENT_REPORT], WRITER);
 
   const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
@@ -393,11 +422,11 @@ test('a child out of resubmits reports its failing checks, and the orchestrator 
     [['implementation', 1, 'checks_failed', 3], ['implementation', 2, 'passed', 1]]);
   const reported = engine.parentToolOutputs()[1] ?? '';
   assert.match(reported, /## greeting \(implementation attempt 1\): checks_failed/u);
-  assert.match(reported, /- FAIL `if \[ -f src\/greeting\.ts \][^\n]*exited 1\n/u, 'the parent reads the failing check output');
+  assert.ok(reported.includes(`- FAIL \`${TARGET_EXISTS.command}\` exited 1\n`), 'the parent reads the failing check output');
   assert.match(engine.parentToolOutputs()[2] ?? '', /Recorded fail for greeting; it is now reviewing\./u);
   const [, second] = engine.prompts('children');
   assert.match(second ?? '', /implementation attempt 2 of 2/u);
-  assert.match(second ?? '', /Write src\/greeting\.ts itself; the last attempt never created it\./u, 'the retry carries the orchestrator\'s new instruction');
+  assert.match(second ?? '', /Expected to change: src\/greeting\.ts/u, 'the retry carries the current plan task');
 });
 
 test('code refuses an invalid plan or dispatch in the tool result, and the conversation goes on until it finishes blocked', async (t) => {
@@ -474,30 +503,24 @@ test('update_tasks sent whole as a string inside its update argument, as a live 
   assert.deepEqual(state.plan?.tasks.map((task) => task.id), ['greeting', 'farewell']);
 });
 
-test('a child releases its model while its submission checks run, and the checks carry no nested-run marker', async (t) => {
+test('a worker runs its declared check with the worker environment before submitting', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-check-lease-');
   const { engine } = context;
-  const signals = createManagedTempDir('siftkit-orchestrator-check-signals-');
-  const started = path.join(signals, 'started.txt');
-  const released = path.join(signals, 'released.txt');
-  const holdingCheck: OrchestratorVerificationCheck = { kind: 'command', cwd: '.', expectedExitCode: 0, command: [
-    `echo "$SIFTKIT_AGENT_RUN_ID|$SIFTKIT_AGENT_SERVER_URL" > '${started}'`,
-    `for i in $(seq 600); do [ -f '${released}' ] && break; sleep 0.05; done`,
-    'exit 0',
-  ].join('; ') };
+  const holdingCheck: OrchestratorVerificationCheck = { kind: 'command', cwd: '.', expectedExitCode: 0,
+    command: 'node -e "process.stdout.write(process.cwd() + \'|\' + process.env.SIFTKIT_AGENT_RUN_ID + \'|\' + process.env.SIFTKIT_AGENT_SERVER_URL)"' };
   engine.parent.push([savePlan(planOf([{ ...WRITE_TASK, verification: [holdingCheck] }])), dispatch({ taskId: 'greeting' }),
     review('greeting', 'pass'), COMPLETE]);
-  engine.children.push(WRITER);
+  engine.children.push([writeFile(GREETING), APPROVING_VERDICT,
+    tool('run', { command: holdingCheck.command, cwd: '.' }), APPROVING_VERDICT, AGENT_REPORT]);
 
-  const run = startRun(context, 'off').then((state) => followRun(context, state.runId));
-  while (!fs.existsSync(started)) await delay(50);
-  const { activeRequests } = await readStatusModelRequests(context.baseUrl);
-  fs.writeFileSync(released, '');
-  const { state } = await run;
+  const { state } = await followRun(context, (await startRun(context, 'off')).runId);
 
   assertCompleted(state, engine);
-  assert.deepEqual(activeRequests, [], 'neither the parked parent nor the checking child holds a model');
-  assert.equal(fs.readFileSync(started, 'utf8').trim(), '|', 'the check sees no nested-run marker');
+  const check = state.attempts[0]?.result?.checks[0];
+  assert.ok(check);
+  assert.equal(check.executed, true);
+  assert.equal(check.exitCode, 0);
+  assert.match(check.output, /\|repo-search\|/u, 'the worker check carries its normal run environment');
 });
 
 test('a supplied plan is quoted to the orchestrator, and a missing one fails before the conversation starts', async (t) => {
@@ -523,7 +546,10 @@ test('a supplied plan is quoted to the orchestrator, and a missing one fails bef
   assert.match(String(rejected.body.error), /not an orchestrator/u);
 });
 
-const ESCALATING_WRITER: MockPlannerResponseInput[] = [writeFile(GREETING), ...ESCALATING_VERDICTS, AGENT_REPORT];
+const ESCALATING_WRITER: MockPlannerResponseInput[] = [writeFile(GREETING), ...ESCALATING_VERDICTS,
+  runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, AGENT_REPORT];
+const ESCALATING_WRITER_INTERACTIVE: MockPlannerResponseInput[] = [writeFile(GREETING), ...ESCALATING_VERDICTS,
+  runDeclaredCheck(TARGET_EXISTS), AGENT_REPORT];
 
 test('with approval off a child escalation is approved without waking the orchestrator', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-approval-off-');
@@ -563,7 +589,7 @@ test('while a child awaits a decision, code refuses a check, a second dispatch, 
   const { engine } = context;
   const refusedThenDecide: ParentTurn = (output) => ({ toolCalls: [
     tool('run_check', { command: 'node --version', cwd: '.' }),
-    dispatch({ taskId: 'greeting', instruction: 'Again.' }),
+    dispatch({ taskId: 'greeting' }),
     tool('update_tasks', { update: [{ taskId: 'greeting', set: { title: 'Renamed' } }] }),
     tool('decide', { approvalId: announcedApprovalId(output), decision: 'approve', reason: 'Inside its scope.' }),
   ].flatMap((turn) => turn.toolCalls ?? []) });
@@ -607,7 +633,7 @@ test('interactive runs forward child approvals and every check to the person, by
   const context = await startHarness(t, 'siftkit-orchestrator-interactive-');
   const { engine } = context;
   engine.parent.push([savePlan(), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE]);
-  engine.children.push(ESCALATING_WRITER);
+  engine.children.push(ESCALATING_WRITER_INTERACTIVE);
   const started = await startRun(context, 'interactive');
   const following = followRun(context, started.runId);
 
@@ -616,9 +642,11 @@ test('interactive runs forward child approvals and every check to the person, by
     body: JSON.stringify({ runId: started.runId, approvalId: randomUUID(), decision: 'approve' }) });
   assert.equal(wrong.statusCode, 409);
   const kinds: string[] = [];
+  const childCommands: string[] = [];
   const commands: string[] = [];
   for (let approval: OrchestratorRunState | null = childApproval; approval !== null; approval = await waitForApprovalOrEnd(context, started.runId)) {
     kinds.push(approval.approval?.kind ?? 'none');
+    if (approval.approval?.kind === 'child') childCommands.push(approval.approval.command);
     if (approval.approval?.kind === 'check') commands.push(approval.approval.command);
     const decided = await requestJson(`${context.baseUrl}/orchestrator/decide`, { method: 'POST',
       body: JSON.stringify({ runId: started.runId, approvalId: approval.approval?.approvalId, decision: 'approve' }) });
@@ -627,8 +655,9 @@ test('interactive runs forward child approvals and every check to the person, by
 
   const { state } = await following;
   assertCompleted(state, engine);
-  assert.deepEqual(kinds, ['child', 'check', 'check'], 'the child write, the task check, then the final check');
-  assert.deepEqual(commands, [TARGET_EXISTS.command, PASSING_CHECK.command], 'each check command is approved on its own');
+  assert.deepEqual(kinds, ['child', 'child', 'check'], 'the child write, worker check, then the parent final check');
+  assert.match(childCommands[1] ?? '', /existsSync.*cwd="\."/u, 'the worker approval carries its exact check and cwd');
+  assert.deepEqual(commands, [PASSING_CHECK.command], 'the parent final check is approved on its own');
   assert.equal(engine.parentToolOutputs().some((output) => output.includes('Approval needed')), false, 'the orchestrator is never asked');
 });
 
@@ -639,8 +668,9 @@ test('a failing final verification rejects the finish with its output, and a fix
   const context = await startHarness(t, 'siftkit-orchestrator-final-fix-');
   const { engine } = context;
   engine.parent.push([savePlan(planOf([WRITE_TASK], [SAYS_BYE])), dispatch({ taskId: 'greeting' }), review('greeting', 'pass'), COMPLETE,
-    dispatch({ taskId: 'greeting', purpose: 'fix', instruction: 'Make the greeting say bye.' }), review('greeting', 'pass'), COMPLETE]);
-  engine.children.push(WRITER, [writeFile('export const greeting = "bye";\n'), APPROVING_VERDICT, AGENT_REPORT]);
+    dispatch({ taskId: 'greeting', purpose: 'fix' }), review('greeting', 'pass'), COMPLETE]);
+  engine.children.push(WRITER, [writeFile('export const greeting = "bye";\n'), APPROVING_VERDICT,
+    runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, AGENT_REPORT]);
 
   const { state, events } = await followRun(context, (await startRun(context, 'off')).runId);
 
@@ -658,7 +688,8 @@ test('a failed finish needs a child to run before the next one, and a spent disp
     COMPLETE, COMPLETE,
     dispatch({ taskId: 'greeting', purpose: 'fix' }), review('greeting', 'pass'),
     dispatch({ taskId: 'greeting', purpose: 'fix' }), COMPLETE]);
-  engine.children.push(WRITER, [writeFile('export const greeting = "hey";\n'), APPROVING_VERDICT, AGENT_REPORT]);
+  engine.children.push(WRITER, [writeFile('export const greeting = "hey";\n'), APPROVING_VERDICT,
+    runDeclaredCheck(TARGET_EXISTS), APPROVING_VERDICT, AGENT_REPORT]);
 
   const { state, events } = await followRun(context,
     (await startRun(context, 'off', { budget: { minutes: 60, dispatches: 2 } })).runId);
@@ -922,6 +953,7 @@ test('a task out of attempts blocks the finish until it is retired and replaced 
   assert.deepEqual(state.retiredTasks.map((task) => [task.taskId, task.status, task.approach, task.reason]),
     [['greeting', 'failed', 1, 'Four children never created the file.']]);
   assert.equal(state.attempts.length, 5, 'the retired task keeps its four attempts on record');
+  assert.match(state.attempts[0]?.result?.checks[0]?.evidenceProblem ?? '', /no completed worker evidence/u);
   const outputs = engine.parentToolOutputs();
   assert.ok(outputs.some((output) => /Recorded fail for greeting; it is now failed\. It is out of attempts: retire it/u.test(output)));
   assert.ok(outputs.some((output) => /^Plan updated: .*plan\.md now has 1 task\(s\)\./u.test(output)));

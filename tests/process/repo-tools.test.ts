@@ -199,6 +199,27 @@ test('run executes a command in the repository root', async () => {
   assert.match(result.output, /marker-ok/u);
 });
 
+test('run executes from an explicit repository-relative cwd and records it', async () => {
+  const root = makeRepo();
+  fs.mkdirSync(path.join(root, 'nested'));
+  const result = await executeRepoTool(nativeCall('run', {
+    command: 'node -e "process.stdout.write(process.cwd())"', cwd: 'nested',
+  }), makeContext(root));
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  assert.equal(result.output.trim(), path.join(root, 'nested'));
+  assert.match(result.command, /cwd="nested"/u);
+});
+
+test('run refuses an explicit cwd whose symlink leaves the repository', async () => {
+  const root = makeRepo();
+  const outside = path.dirname(root);
+  fs.symlinkSync(outside, path.join(root, 'escape'), 'junction');
+  const result = await executeRepoTool(nativeCall('run', { command: 'echo should-not-run', cwd: 'escape' }), makeContext(root));
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.reason, /repository root/u);
+});
+
 test('run keeps the bash host wrapper out of visible commands, fingerprints, and transcripts', async () => {
   const root = makeRepo();
   const args = { command: 'echo marker-clean' };

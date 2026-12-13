@@ -9,7 +9,7 @@ import { CURRENT_SCHEMA_VERSION, closeAllRuntimeDatabases, getRuntimeDatabase, g
 import { writeConfig } from '../src/status-server/config-store.ts';
 import { getDefaultServerConfig } from './helpers/mock-config.ts';
 import { makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask, savePlanned } from './helpers/orchestrator-plan.ts';
-import { withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
+import { seedHistoricalDispatches, withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 
 const OLD_DESCRIPTION = 'Prepares an implementation plan, delegates bounded steps to repo-agent and repo-search workers, and verifies each one.';
@@ -26,9 +26,9 @@ function seedSchema88(description: string, catalogIndent = 0): { dbPath: string;
     approval: 'off', task: 'Add greeting.' }));
   const state = savePlanned(store, created, makeOrchestratorPlan([SURVEY, WRITE]));
   const survey = store.reserveAttempt(state.runId, state.revision, 'survey',
-    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: SURVEY, instruction: 'Find it.' }, 'The run is under way.');
+    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: SURVEY }, 'The run is under way.');
   const write = store.reserveAttempt(state.runId, store.read(state.runId).revision, 'greeting',
-    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: WRITE, instruction: 'Write it.' }, 'The run is under way.');
+    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: WRITE }, 'The run is under way.');
   closeAllRuntimeDatabases();
   const catalogText = withRuntimeDatabaseConnection(dbPath, (database) => {
     const settle = database.prepare('UPDATE orchestrator_attempts SET attempt_json = ? WHERE child_run_id = ?');
@@ -48,7 +48,7 @@ function seedSchema88(description: string, catalogIndent = 0): { dbPath: string;
     const stored = catalog.map((preset) => (preset.id === 'orchestrator' ? { ...preset, description } : preset));
     const text = JSON.stringify(stored, null, catalogIndent);
     database.prepare('UPDATE app_config SET presets_json = ? WHERE id = 1').run(text);
-    database.exec('UPDATE runtime_schema SET version = 88 WHERE id = 1');
+    seedHistoricalDispatches(database, 88);
     return text;
   });
   return { dbPath, runId: state.runId, catalogText };

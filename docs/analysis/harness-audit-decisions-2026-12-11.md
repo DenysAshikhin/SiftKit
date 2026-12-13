@@ -44,11 +44,11 @@ Deferred. The reviewer is due for a separate redesign. Leave its current behavio
 
 ## 4. Use the plan as the worker brief and let workers run verification
 
-Agreed approach, pending implementation. Remove freeform implementation instructions from dispatch. Build the assignment from the current plan. Update the plan before dispatch if requirements change. Include previous review findings and failed checks on fix attempts.
+Dispatch uses the current plan task. A task ID is enough when only one kind of work is valid. When both a fix and a fresh implementation are possible, select the purpose explicitly. Update the plan before dispatch if requirements change. A fix includes the previous review findings and failed checks.
 
 Workers run the targeted tests needed for TDD and all checks assigned to their task, including lint, typecheck, builds and full suites where specified. Remove the instruction prohibiting workers from running full suites or lint. Workers inspect failures, fix issues in scope and rerun affected checks.
 
-Under the proposed enforcement rule, the harness verifies recorded command results at submission. Match each required check to its command, working directory, expected exit code and workspace state. A background job must have finished. Return missing, failed or stale checks to the worker. Avoid rerunning valid checks automatically. Keep plan-wide final verification separate.
+At submission, the harness checks each declared command against the worker’s recorded execution in the specified directory. It verifies the exit status and compares the Git commit and tracked and untracked changes before execution, at completion and at submission. Ignored files and orchestrator artifacts are outside that comparison. A check that is missing, still running, stopped, failed or stale needs attention. The worker can inspect the job output and rerun affected checks. The harness does not repeat the worker’s checks. Final verification remains separate.
 
 ## 5A. Simplify command execution and notify workers on completion
 

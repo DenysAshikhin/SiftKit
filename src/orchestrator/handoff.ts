@@ -73,7 +73,7 @@ export function renderAttemptForParent(result: OrchestratorAttemptResult, diffst
       : renderReport(result.report)),
     renderChanges(diffstat),
     ...(findings.length > 0 ? [`Host findings:\n${findings.map((finding) => `- ${finding}`).join('\n')}`] : []),
-    ...(commandChecks.length > 0 ? [`Checks (the gate's last run):\n${commandChecks.map(renderCheck).join('\n')}`] : []),
+    ...(commandChecks.length > 0 ? [`Worker checks:\n${commandChecks.map(renderCheck).join('\n')}`] : []),
   ].join('\n');
 }
 
@@ -108,6 +108,7 @@ function isCommandCheck(check: OrchestratorCheckResult): check is CommandCheckRe
 function renderCheck(check: CommandCheckResult): string {
   const failure = orchestratorCheckFailure(check);
   if (failure === null) return `- pass \`${check.check.command}\``;
+  if (check.evidenceProblem) return `- FAIL ${failure}\n${renderCheckOutput(check, CHECK_TAIL_CHARS)}`;
   return `- FAIL \`${check.check.command}\` ${!check.executed ? 'never ran' : check.timedOut ? 'timed out' : `exited ${check.exitCode ?? 'unknown'}`}\n`
     + renderCheckOutput(check, CHECK_TAIL_CHARS);
 }

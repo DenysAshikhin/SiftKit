@@ -108,6 +108,16 @@ export async function checkpointWorkspace(repoRoot: string): Promise<WorkspaceCh
   return { head: await headCommit(repoRoot), files: await captureWorkspace(repoRoot) };
 }
 
+/** Stable fingerprint of the repository head and every tracked or untracked dirty file in a checkpoint. */
+export function fingerprintWorkspace(checkpoint: WorkspaceCheckpoint): string {
+  const digest = createHash('sha256');
+  digest.update(checkpoint.head ?? 'unborn');
+  for (const path of [...checkpoint.files.keys()].sort()) {
+    digest.update(`\n${path}\0${contentHash(checkpoint.files.get(path) ?? null)}`);
+  }
+  return digest.digest('hex');
+}
+
 /** How many paths one `git restore` takes, to stay under the Windows command-line limit. */
 const RESTORE_BATCH = 50;
 

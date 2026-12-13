@@ -3,14 +3,19 @@ import {
   ORCHESTRATOR_MAX_RESUBMITS,
   ORCHESTRATOR_STATUS_LINE_MAX_CHARS,
   ORCHESTRATOR_WHY_MAX_CHARS,
+  orchestratorCheckFailure,
   type ApprovalMode,
   type OrchestratorBudget,
+  type OrchestratorCheckResult,
   type OrchestratorChildWork,
+  type OrchestratorPlan,
+  type OrchestratorReviewRecord,
+  type OrchestratorReviewFinding,
   type OrchestratorVerificationCheck,
 } from '@siftkit/contracts';
 
 import { AGENT_SHELL } from '../repo-search/engine/git-bash.ts';
-import { renderReportInstruction } from './handoff.ts';
+import { renderCheckOutput, renderReportInstruction } from './handoff.ts';
 import { ORCHESTRATOR_MAX_WRITE_PATHS } from './plan.ts';
 import type { PlanWorker } from './scheduler.ts';
 
@@ -28,7 +33,7 @@ function describeWorker({ preset, model }: PlanWorker): string {
 
 const APPROVAL_RULES: Record<ApprovalMode, string> = {
   off: 'Approvals: off. Children review their own risky actions; anything they escalate is approved without asking you.',
-  auto: 'Approvals: when dispatch or decide returns a child\'s approval request, call decide. Approve actions the task needs within'
+  auto: 'Approvals: workers review their own actions first; when dispatch or decide returns a child\'s approval request, call decide. Approve actions the task needs within'
     + ' its scope; deny destructive, out-of-scope, or unexplained ones; escalate to the user only what you cannot judge.',
   interactive: 'Approvals: the user answers every escalated child action and every check command; you are never asked.',
 };
@@ -47,7 +52,7 @@ export type OrchestratorBrief = {
 export function buildOrchestratorPrompt(brief: OrchestratorBrief): string {
   return [
     'You run this orchestrator job from start to finish in this one conversation. You read the code, plan, verify, and review;',
-    'repo-agent subagents make every change. Everything you learn stays with you across tasks: use it in later instructions.',
+    'repo-agent subagents make every change. Everything you learn stays with you across tasks and is reflected in the saved plan.',
     `Repository root: ${brief.repoRoot}. You, run_check, and every child already work there: `
       + 'write repository-relative paths in instructions and never name another repository path.',
     `Requested task: ${brief.task ?? '(none; execute the supplied plan)'}`,
@@ -84,10 +89,9 @@ export function buildOrchestratorPrompt(brief: OrchestratorBrief): string {
     '   - dependsOn names every task whose output or changes a task needs.',
     `   - why is one plain sentence, at most ${ORCHESTRATOR_WHY_MAX_CHARS} characters, for the person watching: what the task is for, with no file,`,
     '     command, or tool names.',
-    '3. Dispatch one task at a time, with its dependencies complete. Every child starts fresh and knows only its instruction:',
-    '   include what it must change, the files and lines you found, what earlier tasks changed that matters to it, and the',
-    '   pitfalls you already know. Write each instruction as final decisions, each step stated once: never leave a corrected',
-    `   option ("— actually") in it. dispatch waits until the child reports. Code runs a child's checks each time it finishes;`,
+    '3. Dispatch one task at a time, with its dependencies complete. Every child starts fresh and receives the current saved',
+    '   plan task, its steps, checks, acceptance criteria, and repository scope. A fix also receives the previous review findings',
+    '   and failed checks. dispatch waits until the child reports. The worker runs every declared command check before it reports;',
     `   it fixes its own failures up to ${ORCHESTRATOR_MAX_RESUBMITS} times before its report reaches you.`,
     '   Its update tells the person watching where the whole run is and what comes next: one or two plain sentences, at most',
     `   ${ORCHESTRATOR_STATUS_LINE_MAX_CHARS} characters, with no file names, paths, commands, code, or tool names, and nothing you have not confirmed.`,
@@ -131,28 +135,54 @@ export function buildOrchestratorPrompt(brief: OrchestratorBrief): string {
   ].join('\n');
 }
 
-/** One fresh child's whole assignment: the plan task, the orchestrator's instruction, the checks, and the report it ends with. */
+/** Context recorded by the host for a fix assignment. */
+export type OrchestratorFixContext = {
+  reviewFindings: readonly OrchestratorReviewFinding[];
+  failedChecks: readonly OrchestratorCheckResult[];
+  unmetCriteria: readonly Pick<OrchestratorReviewRecord['criteria'][number], 'index'>[];
+};
+
+/** One fresh child's whole assignment: the current plan task, checks, and the report it ends with. */
 export function buildChildInstruction(input: {
+  plan: Pick<OrchestratorPlan, 'goal' | 'constraints'>;
   work: OrchestratorChildWork;
   attempt: number;
   repoRoot: string;
   scratchPath: string;
   preexistingDirtyPaths: readonly string[];
+  fixContext?: OrchestratorFixContext;
 }): string {
   const { task } = input.work;
+  const fixContext = input.work.kind === 'fix' ? input.fixContext : undefined;
+  const reviewFindings = fixContext?.reviewFindings ?? [];
+  const failedChecks = fixContext?.failedChecks ?? [];
+  const unmetCriteria = fixContext?.unmetCriteria ?? [];
   return [
     `${input.work.kind === 'fix' ? 'Fix' : 'Implement'} ONLY task '${task.id}' — ${task.title} — from plan ${input.work.planPath}`
       + ` (hash ${input.work.planHash}); ${input.work.kind} attempt ${input.attempt} of ${ORCHESTRATOR_MAX_ATTEMPTS}.`,
     `Repository root: ${input.repoRoot}. Your tools and shell already run there; keep every command and path inside it.`,
+    `Overall goal: ${input.plan.goal}`,
+    ...input.plan.constraints.map((constraint) => `Constraint: ${constraint}`),
     ...(task.why === null ? [] : [`Why this task exists: ${task.why}`]),
-    'Instruction from the orchestrator:', input.work.instruction,
     `Read: ${task.readPaths.join(', ') || '(as needed)'}`,
     `Expected to change: ${task.writePaths.join(', ')}`,
     `Scratch directory for temporary files: ${input.scratchPath}`,
+    ...(task.temporaryPaths.length === 0 ? [] : [`Planned temporary paths: ${task.temporaryPaths.join(', ')}`]),
     'Steps (by index):', ...task.steps.map((step, index) => `${index}. ${step.instruction} Expected: ${step.expectedResult}`),
-    'Checks (code runs every command check when you finish; they must pass):', ...task.verification.map((check) => `- ${formatCheck(check)}`),
-    'While you work, run only the test files for the code you change, and the typecheck once before you finish; do not run the'
-      + ' full suites or lint yourself: code runs every check above when you finish and returns failures to you.',
+    'Checks (the worker runs every command check before reporting; they must pass):', ...task.verification.map((check) => `- ${formatCheck(check)}`),
+    'Use run for every declared command check, with its declared cwd; omit cwd only for the repository root. Run each declared command exactly.',
+    'Inspect and fix any failure, then rerun the affected checks after changes before finishing.',
+    ...(input.work.kind !== 'fix' ? [] : [
+      'Previous review findings:',
+      ...(reviewFindings.length === 0 ? ['- none recorded.'] : reviewFindings.map((finding) => `- ${finding.path}:${finding.line} — ${finding.issue}`)),
+      'Unmet review criteria from the previous attempt:',
+      ...(unmetCriteria.length === 0 ? ['- none recorded.'] : unmetCriteria.map((criterion) => `- criterion ${criterion.index} was not met.`)),
+      'Failed checks from the previous attempt:',
+      ...(failedChecks.length === 0 ? ['- none recorded.'] : failedChecks.map((check) => {
+        const failure = orchestratorCheckFailure(check);
+        return `- ${failure ?? 'Check failed.'}\n${renderCheckOutput(check, 4_000)}`;
+      })),
+    ]),
     'Acceptance criteria (by index):', ...task.acceptance.map((entry, index) => `${index}. ${entry}`),
     ...(input.preexistingDirtyPaths.length === 0 ? [] : [
       `These files already had uncommitted changes before you started; preserve them: ${input.preexistingDirtyPaths.join(', ')}`,

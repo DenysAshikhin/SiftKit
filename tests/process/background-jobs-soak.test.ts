@@ -38,7 +38,7 @@ test('500 background jobs leave memory, handles and processes where they started
     const jobs = new BackgroundJobs(slots);
     const command = COMMANDS[index % COMMANDS.length];
     assert.ok(command);
-    assert.equal(jobs.start({ command, cwd: process.cwd(), timeoutMs: 120_000, env: {} }).ok, true);
+    assert.equal((await jobs.start({ command, cwd: process.cwd(), timeoutMs: 120_000, env: {} })).ok, true);
     if (index % 7 === 0) await jobs.stop('j1');
     else await jobs.wait('j1', 120_000, undefined);
     await jobs.dispose();

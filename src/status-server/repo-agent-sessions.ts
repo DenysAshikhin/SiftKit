@@ -184,7 +184,9 @@ export class RepoAgentSession implements ApprovalGateObserver, ApprovalParkLease
     this.executionSignal = options.engineRequest.evidenceRecorder?.abortSignal
       ? AbortSignal.any([this.abortController.signal, options.engineRequest.evidenceRecorder.abortSignal]) : this.abortController.signal;
     this.state = this.store.readState(this.runId);
-    this.backgroundJobs = options.engineRequest.taskKind === 'repo-agent' ? new BackgroundJobs(options.backgroundJobSlots) : null;
+    this.backgroundJobs = options.engineRequest.taskKind === 'repo-agent'
+      ? new BackgroundJobs(options.backgroundJobSlots, options.engineRequest.submissionGate?.workerVerificationEvidence)
+      : null;
     this.gate = new ApprovalGate({
       evidenceRecorder: options.engineRequest.evidenceRecorder,
       requestId: options.requestId,

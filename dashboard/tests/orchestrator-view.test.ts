@@ -90,7 +90,7 @@ test('a pending task shows the wait the latest dispatch recorded for it', () => 
 test('attempt summary counts each purpose against the attempt limit', () => {
   const attempt = (purpose: 'implementation' | 'fix', number: 1 | 2) => OrchestratorAttemptSchema.parse({
     taskId: 'write', purpose, attempt: number, childRunId: CHILD_ID, reservedAtUtc: AT, status: 'running', result: null,
-    work: { kind: purpose, planPath: 'plan.md', planHash: 'h', task: planTask('write', 'repo-agent'), instruction: 'Write it.' },
+    work: { kind: purpose, planPath: 'plan.md', planHash: 'h', task: planTask('write', 'repo-agent') },
   });
   assert.equal(attemptSummary('write', []), '—');
   assert.equal(attemptSummary('write', [attempt('implementation', 1), attempt('implementation', 2), attempt('fix', 1)]),

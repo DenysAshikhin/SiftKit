@@ -28,7 +28,7 @@ function attempt(task: OrchestratorTask, purpose: OrchestratorChildPurpose, numb
   return OrchestratorAttemptSchema.parse({
     taskId: task.id, purpose, attempt: number, childRunId: `00000000-0000-4000-8000-00000000000${number}`, status, result: null,
     reservedAtUtc: '2026-10-11T12:00:00.000Z',
-    work: { kind: purpose, planPath: 'plan.md', planHash: 'h', task, instruction: 'Do it.' },
+    work: { kind: purpose, planPath: 'plan.md', planHash: 'h', task },
   });
 }
 

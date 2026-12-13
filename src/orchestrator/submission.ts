@@ -6,7 +6,11 @@ import {
   type OrchestratorSubmissionOutcome,
 } from '@siftkit/contracts';
 
-import type { SubmissionGate, SubmissionVerdict } from '../repo-search/engine/submission-gate.ts';
+import type {
+  SubmissionGate,
+  SubmissionVerdict,
+  WorkerVerificationEvidence,
+} from '../repo-search/engine/submission-gate.ts';
 import { HANDOFF_REPORT_MAX_CHARS, parseHandoffReport, renderCheckOutput, renderReportInstruction } from './handoff.ts';
 import type { WorkspaceChanges } from './workspace.ts';
 
@@ -15,9 +19,8 @@ const MAX_UNUSABLE_REPORTS = { length: 2, shape: 2 } as const;
 /** How much of each failing check's output tail the child reads back, after its digest. */
 const CHECK_TAIL_CHARS = 4_000;
 
-/** What the run does for its one running child's submission: the task's checks under the run's approval policy, and its changes. */
+/** Changes measured relative to the worker's baseline. */
 export interface SubmissionHost {
-  runTaskChecks(): Promise<OrchestratorCheckResult[]>;
   measureChanges(): Promise<WorkspaceChanges>;
 }
 
@@ -31,18 +34,17 @@ export type SubmissionRecord = {
   findings: string[];
 };
 
-/**
- * One child's finish gate. Code runs the task's checks on every finish; a failing check goes back to the same
- * child until its resubmits run out, and an unusable report is sent back apart from it.
- */
+/** Judges recorded checks without rerunning them. Report and verification retries have separate budgets. */
 export class WorkerSubmission implements SubmissionGate {
   private submissions = 0;
   private readonly unusable = { length: 0, shape: 0 };
   private last: SubmissionRecord | null = null;
   private readonly host: SubmissionHost;
+  readonly workerVerificationEvidence: WorkerVerificationEvidence;
 
-  constructor(host: SubmissionHost) {
+  constructor(host: SubmissionHost, workerVerificationEvidence: WorkerVerificationEvidence) {
     this.host = host;
+    this.workerVerificationEvidence = workerVerificationEvidence;
   }
 
   /** The judged submission the child ended on; null when it never finished. */
@@ -65,7 +67,7 @@ export class WorkerSubmission implements SubmissionGate {
         : [`Your report could not be used: ${parsed.problem}`, renderReportInstruction()].join('\n') };
     }
     this.submissions += 1;
-    const checks = await this.host.runTaskChecks();
+    const checks = await this.workerVerificationEvidence.review();
     const changes = await this.host.measureChanges();
     const findings = checks.flatMap((check) => orchestratorCheckFailure(check) ?? []);
     const outcome = findings.length > 0 ? 'checks_failed' : 'passed';

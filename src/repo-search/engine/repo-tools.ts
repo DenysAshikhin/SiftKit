@@ -37,7 +37,7 @@ import type { ImageDataUrl, ImageMetadata, ImageTokenBudget } from '@siftkit/con
 import { isImagePath } from '../../llm-protocol/image-attachments.ts';
 import { executeImageRead, executeImageShow } from './image-read.ts';
 import type { RejectionKind } from './task-loop-support.ts';
-import { isRepoRelativePathIgnored, resolveRepoScopedPath, toPosixPath } from './repo-paths.ts';
+import { isRepoRelativePathIgnored, resolveRepoScopedDirectory, resolveRepoScopedPath, toPosixPath } from './repo-paths.ts';
 import { describeFileLines, formatFileLines, formatLineCount, READ_MAX_BYTES, splitSourceLines } from '../../lib/source-lines.ts';
 
 export const GREP_DEFAULT_LIMIT = 100;
@@ -296,6 +296,7 @@ export function buildRepoToolRequestedCommand(toolName: string, args: JsonObject
   if (toolName === 'run') {
     return formatToolCommand('run', [
       ['command', readString(args.command)],
+      ['cwd', typeof args.cwd === 'string' && args.cwd.trim() !== '' ? args.cwd : undefined],
       ['timeoutMs', parsePositiveInteger(args.timeoutMs)],
       ['background', args.background === true ? true : undefined],
       // Kept in the recorded command so the transcript shows why a person was asked about this one.
@@ -1018,8 +1019,12 @@ function executeEdit(args: EditToolArgs, context: RepoToolContext): RepoToolExec
 
 async function executeRun(args: RunToolArgs, context: RepoToolContext): Promise<RepoToolExecution> {
   const command = buildRepoToolRequestedCommand('run', args);
+  const cwd = resolveRepoScopedDirectory(context.repoRoot, args.cwd ?? '.');
+  if (cwd === null) {
+    return refused('run', command, 'cwd must be an existing directory inside the repository root');
+  }
   const result = await runAgentCommand(args.command, {
-    cwd: context.repoRoot,
+    cwd: cwd.absolutePath,
     abortSignal: context.abortSignal,
     timeoutMs: resolveRunTimeoutMs(args),
     env: buildAgentRunEnv(context.agentRunId, context.agentServerUrl),

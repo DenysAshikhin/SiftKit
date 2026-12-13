@@ -14,6 +14,12 @@ const WRITE_EVENTS = ['INSERT', 'UPDATE'] as const;
 
 export type WriteEvent = (typeof WRITE_EVENTS)[number];
 
+/** Versions 84 through 107 required an instruction on every saved dispatch. */
+export function seedHistoricalDispatches(database: RuntimeDatabase, version: number): void {
+  database.exec("UPDATE orchestrator_attempts SET attempt_json = json_set(attempt_json, '$.work.instruction', 'Implement it.')");
+  database.prepare('UPDATE runtime_schema SET version = ? WHERE id = 1').run(version);
+}
+
 /** Opens a second connection to `databasePath`; the owner's own handle is never disturbed. */
 export function withRuntimeDatabaseConnection<T>(databasePath: string, run: (database: RuntimeDatabase) => T): T {
   if (getRuntimeDatabaseStorage() === 'memory') {

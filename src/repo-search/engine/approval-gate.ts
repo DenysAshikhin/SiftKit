@@ -11,6 +11,7 @@ import type { ChatToolCallIdentity } from '../../state/chat-journal-schema.ts';
 import type { ChatRunEvidenceRecorder } from './chat-run-evidence.ts';
 import { BACKGROUND_JOB_TOOL_NAME, GMAIL_TOOL_NAMES, WEB_CHAT_TOOL_NAMES } from '../../planner-protocol/repo-search.ts';
 import { findRunScripts } from './shell-command-policy.ts';
+import { resolveRepoScopedDirectory } from './repo-paths.ts';
 
 const LOGGED_COMMAND_MAX_CHARS = 100;
 
@@ -58,13 +59,19 @@ export function buildApprovalReviewPayload(input: {
   }
   const command = input.args.command;
   if (input.toolName !== 'run' || typeof command !== 'string') return null;
-  const { packageScripts, files } = findRunScripts(command, input.repoRoot);
+  const requestedCwd = typeof input.args.cwd === 'string' ? input.args.cwd : '.';
+  const startCwd = typeof input.args.cwd === 'string'
+    ? resolveRepoScopedDirectory(input.repoRoot, requestedCwd)?.absolutePath
+    : input.repoRoot;
+  if (startCwd === undefined) return null;
+  const { packageScripts, files } = findRunScripts(command, input.repoRoot, startCwd);
   const scripts = files.map(({ relativePath, absolutePath, sizeBytes }) => ({
     path: relativePath, content: sizeBytes <= RUN_SCRIPT_REVIEW_MAX_BYTES ? fs.readFileSync(absolutePath, 'utf8') : null,
   }));
   if (packageScripts.length + scripts.length === 0 && input.escalationReason === null) return null;
   return JSON.stringify({
     toolName: 'run',
+    ...(typeof input.args.cwd === 'string' ? { cwd: requestedCwd } : {}),
     ...(input.escalationReason === null ? {} : { escalation: input.escalationReason }),
     packageScripts,
     scripts,

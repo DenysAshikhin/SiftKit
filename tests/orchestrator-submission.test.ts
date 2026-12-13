@@ -4,18 +4,17 @@ import test from 'node:test';
 import type { OrchestratorCheckResult, OrchestratorHandoffReport } from '@siftkit/contracts';
 import { HANDOFF_REPORT_MAX_CHARS } from '../src/orchestrator/handoff.ts';
 import { WorkerSubmission, type SubmissionHost } from '../src/orchestrator/submission.ts';
+import type { WorkerJobSettlement, WorkerVerificationAttempt, WorkerVerificationEvidence } from '../src/repo-search/engine/submission-gate.ts';
 import type { WorkspaceChanges } from '../src/orchestrator/workspace.ts';
-import { makeOrchestratorTask } from './helpers/orchestrator-plan.ts';
 
 const CHECK = { kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 } as const;
-const TASK = makeOrchestratorTask({ id: 'greeting', workerPresetId: 'repo-agent', writePaths: ['src/greeting.ts'], verification: [CHECK] });
 
 function checkResult(exitCode: number): OrchestratorCheckResult {
   return { check: CHECK, executed: true, exitCode, timedOut: false, output: exitCode === 0 ? 'ok' : 'FAIL greeting.test.ts',
     digest: exitCode === 0 ? null : 'Digest of the whole output:\nnode:test: FAILED (1 tests, 0 pass, 1 fail)\n✖ greets — tests/greeting.test.ts:3:5' };
 }
 
-/** Answers each check run from a script and charges the current changed paths and digest. */
+/** Supplies measured workspace changes; worker checks are recorded explicitly below. */
 class ScriptedHost implements SubmissionHost {
   checkRuns = 0;
   digest = 'digest';
@@ -27,11 +26,11 @@ class ScriptedHost implements SubmissionHost {
     this.paths = paths;
   }
 
-  runTaskChecks(): Promise<OrchestratorCheckResult[]> {
+  nextCheck(): OrchestratorCheckResult {
     this.checkRuns += 1;
     const exitCode = this.exitCodes.shift();
     if (exitCode === undefined) throw new Error('Unscripted check run.');
-    return Promise.resolve(TASK.verification.flatMap((check) => (check.kind === 'command' ? [checkResult(exitCode)] : [])));
+    return checkResult(exitCode);
   }
 
   measureChanges(): Promise<WorkspaceChanges> {
@@ -39,11 +38,46 @@ class ScriptedHost implements SubmissionHost {
   }
 }
 
+class ScriptedEvidence implements WorkerVerificationEvidence {
+  requiresApproval(): boolean { return false; }
+  private attemptId = 0;
+  private result: OrchestratorCheckResult | null = null;
+
+  start(): Promise<WorkerVerificationAttempt> {
+    this.attemptId += 1;
+    return Promise.resolve({ id: this.attemptId, key: 'scripted' });
+  }
+
+  settle(_attempt: WorkerVerificationAttempt, result: WorkerJobSettlement): Promise<void> {
+    this.result = { check: CHECK, executed: result.status === 'completed', exitCode: result.exitCode,
+      timedOut: result.status === 'timed_out', output: result.output, digest: result.digest };
+    return Promise.resolve();
+  }
+
+  review(): Promise<OrchestratorCheckResult[]> {
+    return Promise.resolve(this.result === null ? [] : [this.result]);
+  }
+}
+
+async function recordCheck(gate: WorkerSubmission, result: OrchestratorCheckResult): Promise<void> {
+  const attempt = await gate.workerVerificationEvidence.start(CHECK.command, process.cwd());
+  assert.ok(attempt);
+  await gate.workerVerificationEvidence.settle(attempt, {
+    status: 'completed', exitCode: result.exitCode ?? 1, output: result.output, digest: result.digest,
+  });
+}
+
+function makeGate(host: ScriptedHost): WorkerSubmission {
+  return new WorkerSubmission(host, new ScriptedEvidence());
+}
+
 const REPORT: OrchestratorHandoffReport = { status: 'completed', deviations: [] };
 const ANSWER = JSON.stringify(REPORT);
 
 test('a valid report whose checks pass is accepted once, with the measured facts recorded', async () => {
-  const gate = new WorkerSubmission(new ScriptedHost([0]));
+  const host = new ScriptedHost([0]);
+  const gate = makeGate(host);
+  await recordCheck(gate, host.nextCheck());
   const verdict = await gate.review(ANSWER);
   assert.equal(verdict.kind, 'accept');
   assert.deepEqual(gate.record(), { report: REPORT, outcome: 'passed', submissions: 1, checks: [checkResult(0)],
@@ -52,13 +86,15 @@ test('a valid report whose checks pass is accepted once, with the measured facts
 
 test('failing checks return their real output to the same child until the resubmits run out', async () => {
   const host = new ScriptedHost([1, 1, 1]);
-  const gate = new WorkerSubmission(host);
+  const gate = makeGate(host);
   for (const submitted of [1, 2]) {
+    await recordCheck(gate, host.nextCheck());
     const verdict = await gate.review(ANSWER);
     assert.equal(verdict.kind, 'reject');
     assert.match(verdict.kind === 'reject' ? verdict.message : '', new RegExp(`submission ${submitted} of 3[\\s\\S]*Output of [^\\n]*\\n`
       + 'Digest of the whole output:\\nnode:test: FAILED \\(1 tests, 0 pass, 1 fail\\)\\n✖ greets — tests/greeting\\.test\\.ts:3:5\\nFAIL greeting\\.test\\.ts', 'u'));
   }
+  await recordCheck(gate, host.nextCheck());
   assert.equal((await gate.review(ANSWER)).kind, 'accept');
   assert.equal(gate.record()?.outcome, 'checks_failed');
   assert.equal(gate.record()?.submissions, 3);
@@ -66,7 +102,9 @@ test('failing checks return their real output to the same child until the resubm
 });
 
 test('writePaths are guidance: a change to an unplanned file passes with its checks and is left to the orchestrator', async () => {
-  const gate = new WorkerSubmission(new ScriptedHost([0], ['src/greeting.ts', 'src/app.ts']));
+  const host = new ScriptedHost([0], ['src/greeting.ts', 'src/app.ts']);
+  const gate = makeGate(host);
+  await recordCheck(gate, host.nextCheck());
   assert.equal((await gate.review(ANSWER)).kind, 'accept');
   assert.equal(gate.record()?.outcome, 'passed');
   assert.deepEqual(gate.record()?.changes.paths, ['src/greeting.ts', 'src/app.ts']);
@@ -75,7 +113,7 @@ test('writePaths are guidance: a change to an unplanned file passes with its che
 
 test('an unusable report is sent back without spending a resubmit, and a third one ends the attempt', async () => {
   const host = new ScriptedHost([]);
-  const gate = new WorkerSubmission(host);
+  const gate = makeGate(host);
   const shape = await gate.review(JSON.stringify({ kind: 'task-report', id: 'greeting' }));
   assert.match(shape.kind === 'reject' ? shape.message : '', /status[\s\S]*Finish with only this JSON[\s\S]*"status":"completed \| incomplete"/u,
     'a shape error names the field and repeats the template');
@@ -88,7 +126,7 @@ test('an unusable report is sent back without spending a resubmit, and a third o
 });
 
 test('an attempt that ends on unusable reports still records what changed', async () => {
-  const gate = new WorkerSubmission(new ScriptedHost([], ['src/greeting.ts', 'docs/x.md']));
+  const gate = makeGate(new ScriptedHost([], ['src/greeting.ts', 'docs/x.md']));
   for (const answer of ['a', 'b']) assert.equal((await gate.review(answer)).kind, 'reject');
   assert.equal((await gate.review('c')).kind, 'accept');
   assert.deepEqual(gate.record()?.changes.paths, ['src/greeting.ts', 'docs/x.md']);
@@ -96,7 +134,7 @@ test('an attempt that ends on unusable reports still records what changed', asyn
 
 test('length overruns spend their own budget, then a well-shaped long report is judged with a note instead of discarded', async () => {
   const host = new ScriptedHost([0]);
-  const gate = new WorkerSubmission(host);
+  const gate = makeGate(host);
   const deviations = Array.from({ length: 40 }, (_, index) => ({ what: `${index} ${'d'.repeat(200)}`, why: 'w'.repeat(20) }));
   const long = JSON.stringify({ ...REPORT, deviations });
   for (let overrun = 1; overrun <= 2; overrun += 1) {
@@ -106,6 +144,7 @@ test('length overruns spend their own budget, then a well-shaped long report is 
   }
   assert.equal((await gate.review('not json')).kind, 'reject', 'shape errors still have their whole budget');
   assert.equal(host.checkRuns, 0);
+  await recordCheck(gate, host.nextCheck());
   assert.equal((await gate.review(long)).kind, 'accept');
   const record = gate.record();
   assert.equal(record?.outcome, 'passed', 'the length note does not fail the attempt');
@@ -115,14 +154,17 @@ test('length overruns spend their own budget, then a well-shaped long report is 
 });
 
 test('only the whole report is limited: a long field in a report under the limit is accepted', async () => {
-  const gate = new WorkerSubmission(new ScriptedHost([0]));
+  const host = new ScriptedHost([0]);
+  const gate = makeGate(host);
+  await recordCheck(gate, host.nextCheck());
   assert.equal((await gate.review(JSON.stringify({ ...REPORT, deviations: [{ what: 'u'.repeat(2_000), why: 'w' }] }))).kind, 'accept');
   assert.equal(gate.record()?.outcome, 'passed');
 });
 
 test('an attempt that ends on unusable reports keeps its last judged submission and flags later edits', async () => {
   const host = new ScriptedHost([1]);
-  const gate = new WorkerSubmission(host);
+  const gate = makeGate(host);
+  await recordCheck(gate, host.nextCheck());
   assert.equal((await gate.review(ANSWER)).kind, 'reject');
   host.digest = 'edited-after-checks';
   for (const answer of ['a', 'b']) assert.equal((await gate.review(answer)).kind, 'reject');

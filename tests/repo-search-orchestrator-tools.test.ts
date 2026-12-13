@@ -20,7 +20,7 @@ import { DEADLINE_GROWTH_READ_TOKENS, writeSizedReadFile } from './helpers/sized
 
 const MOCK_LOOP_DEFAULTS = createMockLoopDefaults('siftkit-orchestrator-tools-');
 const TOOLS = resolveRepoSearchPlannerToolDefinitions(['read', ...ORCHESTRATOR_TOOL_NAMES]);
-const DISPATCH = { update: 'The run is under way.', taskId: 'greeting', purpose: 'implementation', instruction: 'Create src/greeting.ts.' };
+const DISPATCH = { taskId: 'greeting' };
 
 class RecordingHost implements OrchestratorToolHost {
   readonly calls: OrchestratorToolCall[] = [];
@@ -79,11 +79,11 @@ test('change_approach reaches the host parsed', async () => {
 test('a host refusal is a failed tool result the model reads, and invalid arguments never reach the host', async () => {
   const host = new RecordingHost(() => ({ ok: false, output: 'Task greeting is not in the saved plan.' }));
   const result = await run(host, [
-    { toolCalls: [{ name: 'dispatch', arguments: { taskId: 'greeting' } }] },
+    { toolCalls: [{ name: 'dispatch', arguments: { ...DISPATCH, instruction: 'Override the plan.' } }] },
     { toolCalls: [{ name: 'dispatch', arguments: DISPATCH }] },
     { content: 'done' }, { content: 'done' },
   ]);
-  assert.equal(host.calls.length, 1);
+  assert.deepEqual(host.calls, [{ toolName: 'dispatch', args: DISPATCH }]);
   const dispatched = result.commands.filter((entry) => entry.command.startsWith('dispatch'));
   assert.equal(dispatched.at(-1)?.exitCode, 1);
   assert.match(dispatched.at(-1)?.output ?? '', /not in the saved plan/u);

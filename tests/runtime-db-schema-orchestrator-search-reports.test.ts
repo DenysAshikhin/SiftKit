@@ -5,7 +5,7 @@ import test from 'node:test';
 import { OrchestratorRunStore } from '../src/orchestrator/run-store.ts';
 import { CURRENT_SCHEMA_VERSION, closeAllRuntimeDatabases, getRuntimeDatabase, getSchemaVersion } from '../src/state/runtime-db.ts';
 import { makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask, savePlanned } from './helpers/orchestrator-plan.ts';
-import { withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
+import { seedHistoricalDispatches, withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 
 const SURVEY = makeOrchestratorTask({ id: 'survey', workerPresetId: 'repo-search', writePaths: [] });
@@ -20,9 +20,9 @@ function seedSchema85(): { dbPath: string; runId: string } {
     approval: 'off', task: 'Add greeting.' }));
   const state = savePlanned(store, created, makeOrchestratorPlan([SURVEY, WRITE]));
   const survey = store.reserveAttempt(state.runId, state.revision, 'survey',
-    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: SURVEY, instruction: 'Find it.' }, 'The run is under way.');
+    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: SURVEY }, 'The run is under way.');
   const write = store.reserveAttempt(state.runId, store.read(state.runId).revision, 'greeting',
-    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: WRITE, instruction: 'Write it.' }, 'The run is under way.');
+    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: WRITE }, 'The run is under way.');
   closeAllRuntimeDatabases();
   withRuntimeDatabaseConnection(dbPath, (database) => {
     const settle = database.prepare('UPDATE orchestrator_attempts SET attempt_json = ? WHERE child_run_id = ?');
@@ -38,7 +38,7 @@ function seedSchema85(): { dbPath: string; runId: string } {
         changedPaths: attempt.work.task.writePaths, changeDigest: 'd',
       } }), attempt.childRunId);
     }
-    database.exec('UPDATE runtime_schema SET version = 85 WHERE id = 1');
+    seedHistoricalDispatches(database, 85);
   });
   return { dbPath, runId: state.runId };
 }

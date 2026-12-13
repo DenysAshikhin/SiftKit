@@ -225,7 +225,7 @@ const REPO_TOOL_REGISTRY: Record<string, PlannerToolDefinition> = {
   dispatch: buildRepoToolDefinition({
     toolName: 'dispatch',
     description: 'Start a fresh subagent for one saved plan task, then wait. Returns its report once it finishes, or earlier when it needs your approval decision. One child runs at a time.',
-    exampleArgs: { taskId: 'greeting', purpose: 'implementation', instruction: 'Create src/greeting.ts exporting greeting; keep src/app.ts unchanged.',
+    exampleArgs: { taskId: 'greeting', purpose: 'implementation',
       update: 'The plan is ready. Building the shared greeting first, because the rest depends on it.' },
   }),
   decide: buildRepoToolDefinition({

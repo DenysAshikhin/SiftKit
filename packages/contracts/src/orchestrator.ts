@@ -103,10 +103,10 @@ export type OrchestratorCommandEvidence = z.infer<typeof OrchestratorCommandEvid
 export const OrchestratorCriterionEvidenceSchema = z.union([OrchestratorCodeEvidenceSchema, OrchestratorCommandEvidenceSchema]);
 export type OrchestratorCriterionEvidence = z.infer<typeof OrchestratorCriterionEvidenceSchema>;
 
-/** One fresh child's assignment: the plan task, and the orchestrator's own instruction for this attempt. */
+/** One fresh child's assignment: a snapshot of the current plan task and the attempt purpose. */
 export const OrchestratorChildWorkSchema = z.object({
   kind: OrchestratorChildPurposeSchema, planPath: z.string().min(1), planHash: z.string().min(1),
-  task: OrchestratorTaskSchema, instruction: z.string().trim().min(1),
+  task: OrchestratorTaskSchema,
 }).strict();
 export type OrchestratorChildWork = z.infer<typeof OrchestratorChildWorkSchema>;
 
@@ -155,12 +155,15 @@ export const OrchestratorCheckResultSchema = z.object({
   check: OrchestratorVerificationCheckSchema,
   executed: z.boolean(), exitCode: z.number().int().nullable(), timedOut: z.boolean(), output: z.string(),
   digest: z.string().nullable(),
+  /** Why the recorded execution cannot verify the submission, even with the expected exit code. */
+  evidenceProblem: z.string().trim().min(1).optional(),
 }).strict();
 export type OrchestratorCheckResult = z.infer<typeof OrchestratorCheckResultSchema>;
 
 /** Why a command check failed, or null; evidence checks are judged by the review, never here. */
 export function orchestratorCheckFailure(result: OrchestratorCheckResult): string | null {
   if (result.check.kind !== 'command') return null;
+  if (result.evidenceProblem !== undefined) return result.evidenceProblem;
   const command = `Check \`${result.check.command}\``;
   if (!result.executed) return `${command} never ran.`;
   if (result.timedOut) return `${command} timed out.`;
@@ -201,6 +204,8 @@ export type OrchestratorAttemptResult = z.infer<typeof OrchestratorAttemptResult
 export const OrchestratorAttemptSchema = z.object({
   taskId: z.string().min(1), purpose: OrchestratorChildPurposeSchema, attempt: OrchestratorAttemptNumberSchema,
   childRunId: z.string().uuid(), work: OrchestratorChildWorkSchema,
+  /** Historical dispatch text, never part of a new assignment. */
+  archivedInstruction: z.string().min(1).optional(),
   status: z.enum(['reserved', 'running', 'settled', 'abandoned']), result: OrchestratorAttemptResultSchema.nullable(),
   reservedAtUtc: z.string().datetime(),
 }).strict();
@@ -337,10 +342,10 @@ export const OrchestratorChangeApproachArgsSchema = z.object({
 }).strict();
 export type OrchestratorChangeApproachArgs = z.infer<typeof OrchestratorChangeApproachArgsSchema>;
 
-/** Starts one fresh child for one saved task; children run one at a time. */
+/** Starts one fresh child for one saved task; omitted purpose and update use host-derived defaults. */
 export const OrchestratorDispatchArgsSchema = z.object({
-  taskId: z.string().min(1), purpose: OrchestratorChildPurposeSchema, instruction: z.string().trim().min(1),
-  update: OrchestratorStatusLineSchema.shape.text,
+  taskId: z.string().min(1), purpose: OrchestratorChildPurposeSchema.optional(),
+  update: OrchestratorStatusLineSchema.shape.text.optional(),
 }).strict();
 export type OrchestratorDispatchArgs = z.infer<typeof OrchestratorDispatchArgsSchema>;
 

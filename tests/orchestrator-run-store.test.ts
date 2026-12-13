@@ -31,7 +31,7 @@ const PLAN = makeOrchestratorPlan([makeOrchestratorTask(), makeOrchestratorTask(
 function work(kind: OrchestratorChildWork['kind'] = 'implementation', taskId = 'inspect'): OrchestratorChildWork {
   const task = PLAN.tasks.find((entry) => entry.id === taskId);
   assert.ok(task);
-  return { kind, planPath: 'docs/plan.md', planHash: 'hash-1', task, instruction: kind === 'fix' ? 'Fix the finding.' : 'Implement it.' };
+  return { kind, planPath: 'docs/plan.md', planHash: 'hash-1', task };
 }
 
 function planned(store: OrchestratorRunStore, request = startRequest()) {
@@ -73,7 +73,7 @@ test('each purpose allows two attempts and implementation attempts never consume
   const secondFix = store.reserveAttempt(state.runId, state.revision, 'inspect', work('fix'), 'The run is under way.');
   state = store.read(state.runId);
   assert.deepEqual([firstFix.purpose, firstFix.attempt, secondFix.attempt], ['fix', 1, 2]);
-  assert.equal(secondFix.work.instruction, 'Fix the finding.');
+  assert.equal('instruction' in secondFix.work, false);
   assert.throws(() => store.reserveAttempt(state.runId, state.revision, 'inspect', work('fix'), 'The run is under way.'),
     /Task 'inspect' reached the fix attempt limit/u);
 });
@@ -222,7 +222,7 @@ test('every reservation records where the run stands, and the newest hundred lin
     for (const kind of ['implementation', 'implementation', 'fix', 'fix'] as const) {
       count += 1;
       if (count > 101) break;
-      store.reserveAttempt(state.runId, state.revision, task.id, { kind, planPath: 'docs/plan.md', planHash: 'hash-1', task, instruction: 'Do it.' }, `Line ${count}.`);
+      store.reserveAttempt(state.runId, state.revision, task.id, { kind, planPath: 'docs/plan.md', planHash: 'hash-1', task }, `Line ${count}.`);
       state = store.read(state.runId);
     }
   }

@@ -40,7 +40,7 @@ test('an attempt renders as the child status and deviations, the measured diffst
   assert.match(text, /Status: incomplete/u);
   assert.match(text, /Deviations:\n- Kept the old export\. Why: The CLI still imports it\.\n- Left the CLI wiring\. Why: It belongs to the cli task\./u);
   assert.match(text, /Changes \(measured since the attempt began\):\n- src\/store\.ts \+12 -3\n- tests\/store\.test\.ts \+40 -0 \(new\)/u);
-  assert.match(text, /Checks \(the gate's last run\):\n- pass `npm test`/u);
+  assert.match(text, /Worker checks:\n- pass `npm test`/u);
   assert.match(text, /- FAIL `npm run lint` exited 1\nDigest of the whole output:\neslint: FAILED \(1 errors, 0 warnings\)\n✖ unused import \(no-unused-vars\) — src\/store\.ts:4:1\n[^]*src\/store\.ts:4 unused import/u);
   assert.doesNotMatch(text, /all good/u, 'passing output is not shown');
   assert.doesNotMatch(text, /"status":/u);
@@ -53,6 +53,13 @@ test('a report with changes says they are uncommitted and what a diff against HE
   assert.doesNotMatch(renderAttemptForParent(result(), []), /Uncommitted/u);
 });
 
+test('a stale check with exit zero shows its actual problem once in the handoff', () => {
+  const evidenceProblem = 'Check `npm test` is stale: the workspace changed after it finished.';
+  const text = renderAttemptForParent(result({ checks: [{ ...passing, evidenceProblem }], findings: [evidenceProblem] }), []);
+  assert.equal(text.split(evidenceProblem).length, 2);
+  assert.doesNotMatch(text, /exited 0/u);
+});
+
 test('a completed attempt without deviations says so in one line', () => {
   const text = renderAttemptForParent(result({ report: { status: 'completed', deviations: [] } }), DIFFSTAT);
   assert.match(text, /Status: completed\nDeviations: none\./u);
@@ -63,7 +70,7 @@ test('an attempt names empty changes and lists only command checks', () => {
     executed: false, exitCode: null, timedOut: false, output: '', digest: null };
   const text = renderAttemptForParent(result({ checks: [passing, evidence] }), []);
   assert.match(text, /Changes: none\.\n/u);
-  assert.match(text, /Checks \(the gate's last run\):\n- pass `npm test`$/u);
+  assert.match(text, /Worker checks:\n- pass `npm test`$/u);
   const onlyEvidence = renderAttemptForParent(result({ checks: [evidence] }), []);
   assert.doesNotMatch(onlyEvidence, /Checks|Read the diff/u);
 });

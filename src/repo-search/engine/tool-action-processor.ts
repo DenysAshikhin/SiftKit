@@ -87,6 +87,7 @@ import type { StatusUpdates } from './status-updates.ts';
 import { buildAgentRunEnv } from '../../lib/agent-run-marker.ts';
 import { DEFAULT_JOB_WAIT_MS } from './run-limits.ts';
 import { TurnCommandResultFinalizedEventSchema } from '../live-snapshot/schemas.ts';
+import { resolveRepoScopedDirectory } from './repo-paths.ts';
 
 type ToolActionOutcome = 'next' | 'stop_batch';
 
@@ -472,7 +473,9 @@ export class ToolActionProcessor {
 
     const commandProblem = findShellCommandProblem(nativeCall, this.deps.repoRoot) ?? findShellReadCommand(nativeCall);
     const manualReview = requiresManualReview(nativeCall);
-    const refusal = this.findPreApprovalRefusal(commandProblem, manualReview);
+    const invalidRunCwd = commandProblem !== null && nativeCall.toolName === 'run' && nativeCall.args.cwd !== undefined
+      && resolveRepoScopedDirectory(this.deps.repoRoot, nativeCall.args.cwd) === null;
+    const refusal = invalidRunCwd ? commandProblem : this.findPreApprovalRefusal(commandProblem, manualReview);
     if (refusal !== null) {
       counters.safetyRejects += 1;
       this.recordRejectedToolCall(turn, state, {
@@ -505,12 +508,14 @@ export class ToolActionProcessor {
     }
 
     if (this.deps.approvalGate) {
+      const interactiveCheck = nativeCall.toolName === 'run'
+        && this.deps.backgroundJobs?.verificationEvidence?.requiresApproval(nativeCall.args.command, nativeCall.args.cwd ?? '.');
       const decision = await this.deps.approvalGate.request({
         call: this.callIdentity(turn, state, progressToolCallId),
         turn,
         toolName: normalizedToolName,
         command,
-        manualReview,
+        manualReview: manualReview || interactiveCheck === true,
         reviewPayload: buildApprovalReviewPayload({
           toolName: normalizedToolName,
           args: toolAction.args,
@@ -1002,13 +1007,15 @@ export class ToolActionProcessor {
   private async runJob(args: RunToolArgs, command: string): Promise<RepoToolExecution> {
     const jobs = this.deps.backgroundJobs;
     if (jobs === null) return { ok: false, rejectionKind: 'failed', command, reason: 'this run has no background jobs; run the command in the foreground', toolType: 'run' };
+    const cwd = resolveRepoScopedDirectory(this.deps.repoRoot, args.cwd ?? '.');
+    if (cwd === null) return { ok: false, rejectionKind: 'safety', command, reason: 'cwd must be an existing directory inside the repository root', toolType: 'run' };
     const input: StartJobInput = {
       command: args.command,
-      cwd: this.deps.repoRoot,
+      cwd: cwd.absolutePath,
       timeoutMs: resolveRunTimeoutMs(args),
       env: buildAgentRunEnv(this.deps.task.id, this.deps.agentServerUrl),
     };
-    const result = args.background === true ? jobs.start(input) : await jobs.run(input, this.deps.abortSignal);
+    const result = args.background === true ? await jobs.start(input, this.deps.abortSignal) : await jobs.run(input, this.deps.abortSignal);
     return toJobExecution('run', command, result);
   }
 

@@ -177,7 +177,9 @@ function runReviewRepo(files: Record<string, string>) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), content);
   }
-  const text = (command: string) => buildApprovalReviewPayload({ toolName: 'run', args: { command }, repoRoot: root, escalationReason: null });
+  const text = (command: string, cwd?: string) => buildApprovalReviewPayload({
+    toolName: 'run', args: { command, ...(cwd === undefined ? {} : { cwd }) }, repoRoot: root, escalationReason: null,
+  });
   const shown = (command: string) => RunPayloadSchema.parse(parseJsonValueText(text(command) ?? ''));
   return { text, shown, paths: (command: string) => shown(command).scripts.map((script) => script.path) };
 }
@@ -250,6 +252,16 @@ test('a package script is shown with its pre and post scripts, the scripts it ru
     assert.deepEqual(repo.shown(command).packageScripts, [{ name: 'test', command: null }], command);
   }
   assert.deepEqual(repo.shown('npm run release').packageScripts, [{ name: 'release', command: null }]);
+});
+
+test('an explicit run cwd scopes approval review to that package', () => {
+  const repo = runReviewRepo({
+    'package.json': JSON.stringify({ scripts: { test: 'echo root-test' } }),
+    'packages/app/package.json': JSON.stringify({ scripts: { test: 'echo app-test' } }),
+  });
+  assert.deepEqual(parseJsonValueText(repo.text('npm test', 'packages/app') ?? ''), {
+    toolName: 'run', cwd: 'packages/app', packageScripts: [{ name: 'test', command: 'echo app-test' }], scripts: [],
+  });
 });
 
 test('the approver judges a shown script like an edit payload, a check by that payload, and returns unsure for one it was not shown', () => {

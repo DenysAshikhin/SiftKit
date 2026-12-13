@@ -14,7 +14,7 @@ function makeJobs(t: TestContext, slots = new BackgroundJobSlots()): BackgroundJ
   return jobs;
 }
 
-function start(jobs: BackgroundJobs, command: string, timeoutMs = TIMEOUT_MS): JobReply {
+function start(jobs: BackgroundJobs, command: string, timeoutMs = TIMEOUT_MS): Promise<JobReply> {
   return jobs.start(input(command, timeoutMs));
 }
 
@@ -36,7 +36,7 @@ test('a job gives the result its command gives in the foreground', async (t) => 
   const command = 'echo one; echo two; exit 3';
   const foreground = await runAgentCommand(command, { cwd: process.cwd(), timeoutMs: TIMEOUT_MS });
   const jobs = makeJobs(t);
-  assert.match(outputOf(start(jobs, command)), /Started background job j1/u);
+  assert.match(outputOf(await start(jobs, command)), /Started background job j1/u);
   const reply = await jobs.wait('j1', TIMEOUT_MS, undefined);
   assert.ok(reply.ok);
   assert.equal(reply.exitCode, foreground.exitCode);
@@ -71,7 +71,7 @@ test('run returns a still-running job after its short wait', async (t) => {
 
 test('explicit background startup remains immediate and completion notification is exactly once', async (t) => {
   const jobs = makeJobs(t);
-  const reply = start(jobs, 'echo background; exit 7');
+  const reply = await start(jobs, 'echo background; exit 7');
   assert.ok(reply.ok);
   assert.equal(reply.jobId, 'j1');
   assert.equal(reply.completed, false);
@@ -90,7 +90,7 @@ test('explicit background startup remains immediate and completion notification 
 
 async function accumulateCompletions(jobs: BackgroundJobs, count: number): Promise<void> {
   for (let index = 1; index <= count; index += 1) {
-    outputOf(start(jobs, `echo completion${index}`));
+    outputOf(await start(jobs, `echo completion${index}`));
     const deadline = Date.now() + TIMEOUT_MS;
     while (jobs.running().length > 0 && Date.now() < deadline) await delay(50);
     assert.equal(jobs.running().length, 0);
@@ -100,20 +100,20 @@ async function accumulateCompletions(jobs: BackgroundJobs, count: number): Promi
 test('an unread completion backlog is bounded until notifications are consumed', async (t) => {
   const jobs = makeJobs(t);
   await accumulateCompletions(jobs, 8);
-  const refused = start(jobs, 'echo not-started');
+  const refused = await start(jobs, 'echo not-started');
   assert.match(refusalOf(refused), /awaiting notification/u);
   const notifications = jobs.takeCompletions();
   assert.equal(notifications.length, 8);
   assert.match(notifications[0] ?? '', /j1/u);
   assert.match(notifications[7] ?? '', /j8/u);
-  assert.match(outputOf(start(jobs, 'echo allowed')), /Started background job/u);
+  assert.match(outputOf(await start(jobs, 'echo allowed')), /Started background job/u);
 });
 
 test('active jobs reserve space in the unread completion bound', async (t) => {
   const jobs = makeJobs(t);
   await accumulateCompletions(jobs, 7);
-  outputOf(start(jobs, 'sleep 60'));
-  assert.match(refusalOf(start(jobs, 'echo not-started')), /active jobs/u);
+  outputOf(await start(jobs, 'sleep 60'));
+  assert.match(refusalOf(await start(jobs, 'echo not-started')), /active jobs/u);
   await jobs.stop('j8');
   assert.equal(jobs.takeCompletions().length, 7);
 });
@@ -130,7 +130,7 @@ test('an already-aborted run does not start a job', async (t) => {
 
 test('a wait that runs out shows the output so far and leaves the job running', async (t) => {
   const jobs = makeJobs(t);
-  start(jobs, 'echo started; sleep 60');
+  await start(jobs, 'echo started; sleep 60');
   let text = '';
   for (let tries = 0; tries < 40 && !text.includes('started'); tries += 1) text = outputOf(await jobs.wait('j1', 250, undefined));
   assert.match(text, /started\n\[job j1 running for \d+ s\]$/u);
@@ -143,7 +143,7 @@ test('a job past its time is killed with everything it started', async (t) => {
   const marker = agentProcessMarker();
   t.after(() => { killMarkedProcesses(marker); });
   const jobs = makeJobs(t);
-  start(jobs, `${leaveProcessesCommand(marker)}; sleep 120`, 6_000);
+  await start(jobs, `${leaveProcessesCommand(marker)}; sleep 120`, 6_000);
   const reply = await jobs.wait('j1', TIMEOUT_MS, undefined);
   assert.ok(reply.ok);
   assert.equal(reply.exitCode, 124);
@@ -156,17 +156,25 @@ test('a run has two jobs, a server four, and a slot comes back only when a job h
   const slots = new BackgroundJobSlots();
   const [first, second, third] = [makeJobs(t, slots), makeJobs(t, slots), makeJobs(t, slots)];
   const sleep = 'sleep 60';
-  outputOf(start(first, sleep));
-  outputOf(start(first, sleep));
-  assert.match(refusalOf(start(first, sleep)), /already has 2 background jobs running \(j1, j2\)/u);
-  outputOf(start(second, sleep));
-  outputOf(start(second, sleep));
-  assert.match(refusalOf(start(third, sleep)), /all 4 background jobs of this server are in use/u);
+  outputOf(await start(first, sleep));
+  outputOf(await start(first, sleep));
+  assert.match(refusalOf(await start(first, sleep)), /already has 2 background jobs running \(j1, j2\)/u);
+  outputOf(await start(second, sleep));
+  outputOf(await start(second, sleep));
+  assert.match(refusalOf(await start(third, sleep)), /all 4 background jobs of this server are in use/u);
   await first.stop('j1');
   assert.equal(slots.inUse, 3);
-  outputOf(start(third, sleep));
+  outputOf(await start(third, sleep));
   await Promise.all([first.dispose(), second.dispose(), third.dispose()]);
   assert.equal(slots.inUse, 0);
+});
+
+test('concurrent starts reserve a run slot before awaiting verification', async (t) => {
+  const slots = new BackgroundJobSlots();
+  const jobs = makeJobs(t, slots);
+  const starts = await Promise.all([start(jobs, 'sleep 60'), start(jobs, 'sleep 60'), start(jobs, 'sleep 60')]);
+  assert.equal(starts.filter((reply) => reply.ok).length, 2);
+  assert.equal(slots.inUse, 2);
 });
 
 test('dispose kills every job, ends pending waits, and refuses new work', async (t) => {
@@ -174,7 +182,7 @@ test('dispose kills every job, ends pending waits, and refuses new work', async 
   t.after(() => { killMarkedProcesses(marker); });
   const slots = new BackgroundJobSlots();
   const jobs = makeJobs(t, slots);
-  start(jobs, `${leaveProcessesCommand(marker)}; sleep 120`);
+  await start(jobs, `${leaveProcessesCommand(marker)}; sleep 120`);
   while (countMarkedProcesses(marker) < 2) await delay(100);
   const waiting = jobs.wait('j1', TIMEOUT_MS, undefined);
   await Promise.all([jobs.dispose(), jobs.dispose()]);
@@ -182,13 +190,13 @@ test('dispose kills every job, ends pending waits, and refuses new work', async 
   assert.equal(slots.inUse, 0);
   await delay(500);
   assert.equal(countMarkedProcesses(marker), 0);
-  assert.match(refusalOf(start(jobs, 'echo late')), /run is ending/u);
+  assert.match(refusalOf(await start(jobs, 'echo late')), /run is ending/u);
   assert.match(refusalOf(jobs.output('j1')), /no background job "j1"; known jobs: none/u);
 });
 
 test('an aborted wait rejects and leaves nothing behind', async (t) => {
   const jobs = makeJobs(t);
-  start(jobs, 'sleep 60');
+  await start(jobs, 'sleep 60');
   const abort = new AbortController();
   const waiting = jobs.wait('j1', TIMEOUT_MS, abort.signal);
   abort.abort(new Error('stopped by user'));
@@ -199,7 +207,7 @@ test('an aborted wait rejects and leaves nothing behind', async (t) => {
 test('a result names the files written while the job ran, and only those', async (t) => {
   const jobs = makeJobs(t);
   jobs.noteChangedPath('src/before.ts');
-  start(jobs, 'sleep 1');
+  await start(jobs, 'sleep 1');
   jobs.noteChangedPath('src/during.ts');
   await jobs.wait('j1', TIMEOUT_MS, undefined);
   jobs.noteChangedPath('src/after.ts');
@@ -208,9 +216,9 @@ test('a result names the files written while the job ran, and only those', async
 
 test('only the last eight results are kept, including late completions of older jobs', async (t) => {
   const jobs = makeJobs(t);
-  outputOf(start(jobs, 'sleep 60'));
+  outputOf(await start(jobs, 'sleep 60'));
   for (let index = 2; index <= 10; index += 1) {
-    start(jobs, `echo job${index}`);
+    await start(jobs, `echo job${index}`);
     await jobs.wait(`j${index}`, TIMEOUT_MS, undefined);
   }
   await jobs.stop('j1');

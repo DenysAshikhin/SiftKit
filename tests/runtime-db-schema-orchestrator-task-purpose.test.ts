@@ -9,7 +9,7 @@ import { CURRENT_SCHEMA_VERSION, closeAllRuntimeDatabases, getRuntimeDatabase, g
 import { writeConfig } from '../src/status-server/config-store.ts';
 import { getDefaultServerConfig } from './helpers/mock-config.ts';
 import { makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask, savePlanned } from './helpers/orchestrator-plan.ts';
-import { withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
+import { seedHistoricalDispatches, withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 
 const StateRowSchema = z.object({ state_json: z.string() });
@@ -30,7 +30,7 @@ function seedSchema98(damage: (state: JsonObject) => JsonObject): { dbPath: stri
   const task = makeOrchestratorTask({ id: 'greeting' });
   const state = savePlanned(store, store.create(makeOrchestratorRequest({ repoRoot })), makeOrchestratorPlan([task]));
   const attempt = store.reserveAttempt(state.runId, state.revision, 'greeting',
-    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task, instruction: 'Do it.' }, 'The run is under way.');
+    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task }, 'The run is under way.');
   const unplanned = store.create(makeOrchestratorRequest({ repoRoot })).runId;
   closeAllRuntimeDatabases();
   withRuntimeDatabaseConnection(dbPath, (database) => {
@@ -47,7 +47,7 @@ function seedSchema98(damage: (state: JsonObject) => JsonObject): { dbPath: stri
     const work = JsonObjectSchema.parse(stored.work);
     database.prepare('UPDATE orchestrator_attempts SET attempt_json = ? WHERE child_run_id = ?')
       .run(JSON.stringify({ ...stored, work: { ...work, task: withoutWhy(JsonObjectSchema.parse(work.task)) } }), attempt.childRunId);
-    database.exec('UPDATE runtime_schema SET version = 98 WHERE id = 1');
+    seedHistoricalDispatches(database, 98);
   });
   return { dbPath, planned: state.runId, unplanned };
 }

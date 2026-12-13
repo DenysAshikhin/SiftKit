@@ -5,6 +5,7 @@ import type { OrchestratorPlan, OrchestratorTask, OrchestratorVerificationCheck,
 import type { SiftConfig } from '../config/types.ts';
 import { PresetCatalog } from '../preset-catalog.ts';
 import { resolveRepoScopedPath } from '../repo-search/engine/repo-paths.ts';
+import { findPathsOutsideRepo } from '../repo-search/engine/shell-command-policy.ts';
 
 const MUTATING_TOOLS = ['write', 'edit', 'run'] as const;
 
@@ -114,9 +115,15 @@ function assertDependencies(tasks: OrchestratorTask[]): void {
 export function validateOrchestratorPlan(plan: OrchestratorPlan, config: SiftConfig, repoRoot: string, scratchDir: string): OrchestratorPlan {
   assertDependencies(plan.tasks);
   const tasks = plan.tasks.map((task) => {
-    requireOrchestratorWorkerPreset(config, task);
+    const worker = requireOrchestratorWorkerPreset(config, task);
+    if (task.verification.some((check) => check.kind === 'command') && !worker.allowedTools.includes('run')) {
+      throw new Error(`Task '${task.id}' worker preset '${worker.id}' must allow run for command checks.`);
+    }
     if (task.writePaths.length === 0) throw new Error(`Task '${task.id}' lists no writePaths; name the files it is expected to change.`);
     const owner = `Task '${task.id}'`;
+    const instructions = task.steps.flatMap((step) => [step.instruction, step.expectedResult]);
+    const outside = findPathsOutsideRepo([...instructions, ...task.acceptance].join('\n'), repoRoot);
+    if (outside.length > 0) throw new Error(`${owner} names ${outside.join(', ')} outside the repository root. Use repository-relative paths.`);
     return {
       ...task,
       readPaths: task.readPaths.map((entry) => scopePath(repoRoot, owner, entry)),

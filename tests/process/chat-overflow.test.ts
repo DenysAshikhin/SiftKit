@@ -20,7 +20,7 @@ const RUN = makeOrchestratorRunState({
     criteria: [{ index: 0, met: false, evidence: [{ path: HOSTILE_PATH, line: 1, snippet: UNBROKEN }] }],
     findings: [{ path: HOSTILE_PATH, line: 1, issue: UNBROKEN }] } })],
   attempts: [{ taskId: TASK.id, purpose: 'implementation', attempt: 1, childRunId: CHILD_ID, reservedAtUtc: AT,
-    work: { kind: 'implementation', planPath: 'plan.md', planHash: 'h', task: TASK, instruction: UNBROKEN }, status: 'settled',
+    work: { kind: 'implementation', planPath: 'plan.md', planHash: 'h', task: TASK }, status: 'settled',
     result: { taskId: TASK.id, purpose: 'implementation', attempt: 1, childRunId: CHILD_ID, workerStatus: 'completed', workerOutput: UNBROKEN,
       report: null, outcome: 'checks_failed', submissions: 3, passed: false, checks: [{ check: CHECK, executed: true, exitCode: 1, timedOut: false, output: UNBROKEN, digest: null }],
       findings: [], changedPaths: [HOSTILE_PATH], changeDigest: 'd' } }],

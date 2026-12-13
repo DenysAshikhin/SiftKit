@@ -13,7 +13,7 @@ function attempt(number: number): OrchestratorAttempt {
   return OrchestratorAttemptSchema.parse({
     taskId: TASK.id, purpose: number > 2 ? 'fix' : 'implementation', attempt: number > 2 ? number - 2 : number,
     childRunId: `00000000-0000-4000-8000-00000000000${number}`, status: 'settled', result: null, reservedAtUtc: CREATED,
-    work: { kind: number > 2 ? 'fix' : 'implementation', planPath: 'plan.md', planHash: 'h', task: TASK, instruction: 'Do it.' },
+    work: { kind: number > 2 ? 'fix' : 'implementation', planPath: 'plan.md', planHash: 'h', task: TASK },
   });
 }
 

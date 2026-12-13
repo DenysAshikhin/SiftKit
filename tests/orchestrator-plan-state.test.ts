@@ -16,7 +16,7 @@ function attempt(task: OrchestratorTask, number = 1): OrchestratorAttempt {
   return OrchestratorAttemptSchema.parse({
     taskId: task.id, purpose: 'implementation', attempt: number, childRunId: `00000000-0000-4000-8000-00000000000${number}`,
     status: 'settled', result: null, reservedAtUtc: AT,
-    work: { kind: 'implementation', planPath: 'plan.md', planHash: 'h', task, instruction: 'Do it.' },
+    work: { kind: 'implementation', planPath: 'plan.md', planHash: 'h', task },
   });
 }
 

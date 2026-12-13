@@ -94,6 +94,9 @@ export const EditToolArgsSchema = z.object({
 
 export const RunToolArgsSchema = z.object({
   command: CommandSchema.describe('Command to execute'),
+  cwd: DirectoryPathSchema
+    .describe('Repository-relative directory to execute in (optional, defaults to the repository root)')
+    .optional(),
   timeoutMs: PositiveIntegerSchema.max(MAX_RUN_TIMEOUT_MS, `timeoutMs is at most ${MAX_RUN_TIMEOUT_MS}.`)
     .describe(`Timeout in milliseconds (optional, default ${DEFAULT_RUN_TIMEOUT_MS}, max ${MAX_RUN_TIMEOUT_MS})`)
     .optional(),

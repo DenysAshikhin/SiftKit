@@ -22,6 +22,7 @@ function configWithCustomWorkers(): SiftConfig {
   assert.ok(repoAgent);
   config.Presets.push(
     { ...repoAgent, id: 'careful-writer', label: 'Careful Writer', builtin: false, deletable: true },
+    { ...repoAgent, id: 'writer-without-run', label: 'Writer Without Run', builtin: false, deletable: true, allowedTools: ['read', 'write', 'edit'] },
     { ...repoAgent, id: 'read-only-agent', label: 'Read-only Agent', builtin: false, deletable: true, allowedTools: ['read', 'grep'] },
   );
   return config;
@@ -48,8 +49,21 @@ test('a custom repo-agent worker preset that can change files is accepted', () =
   assert.doesNotThrow(() => validateOrchestratorPlan(plan, configWithCustomWorkers(), createRepo(), SCRATCH_DIR));
 });
 
+test('command-verifying tasks require a worker run tool, while evidence-only tasks do not', () => {
+  const repoRoot = createRepo();
+  assert.throws(() => validateOrchestratorPlan(makeOrchestratorPlan([makeOrchestratorTask({
+    workerPresetId: 'writer-without-run', verification: [{ kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 }],
+  })]), configWithCustomWorkers(), repoRoot, SCRATCH_DIR), /worker preset 'writer-without-run' must allow run for command checks/u);
+  assert.doesNotThrow(() => validateOrchestratorPlan(makeOrchestratorPlan([makeOrchestratorTask({
+    workerPresetId: 'writer-without-run',
+  })]), configWithCustomWorkers(), repoRoot, SCRATCH_DIR));
+});
+
 for (const [name, tasks, pattern] of [
   ['duplicate task ids', [makeOrchestratorTask(), makeOrchestratorTask()], /Duplicate task id 'inspect'/u],
+  ['a worker step outside the repository', [makeOrchestratorTask({
+    steps: [{ instruction: 'Edit C:/another-repo/app.ts', expectedResult: 'Performs the requested task.' }],
+  })], /Task 'inspect'.*outside the repository root/u],
   ['a missing dependency', [makeOrchestratorTask({ dependsOn: ['ghost'] })],
     /Task 'inspect' depends on missing task 'ghost': add 'ghost' in this same call, or remove it from dependsOn\./u],
   ['a self dependency', [makeOrchestratorTask({ dependsOn: ['inspect'] })], /Task 'inspect' depends on itself/u],

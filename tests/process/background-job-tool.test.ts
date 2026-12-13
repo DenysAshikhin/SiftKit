@@ -119,7 +119,7 @@ test('a normal long run is promoted after the short wait and remains controllabl
 test('a completed background job is delivered automatically exactly once', async (t) => {
   const jobs = new BackgroundJobs(new BackgroundJobSlots());
   const input: StartJobInput = { command: "node -e 'console.log(\"automatic\")'", cwd: process.cwd(), timeoutMs: 60_000, env: {} };
-  const started = jobs.start(input);
+  const started = await jobs.start(input);
   assert.ok(started.ok);
   await waitForJobsToSettle(jobs);
   const { task, transcriptText } = await runAgent(t, [

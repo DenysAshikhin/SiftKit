@@ -8,7 +8,7 @@ import { CURRENT_SCHEMA_VERSION, closeAllRuntimeDatabases, getRuntimeDatabase, g
 import { writeConfig } from '../src/status-server/config-store.ts';
 import { getDefaultServerConfig } from './helpers/mock-config.ts';
 import { makeOrchestratorPlan, makeOrchestratorRequest, makeOrchestratorTask, savePlanned } from './helpers/orchestrator-plan.ts';
-import { withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
+import { seedHistoricalDispatches, withRuntimeDatabaseConnection } from './helpers/runtime-database-probe.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 
 const CHECK = { kind: 'command', command: 'npm test', cwd: '.', expectedExitCode: 0 } as const;
@@ -24,7 +24,7 @@ function seedSchema89(checks: JsonValue): { dbPath: string; runId: string } {
     approval: 'off', task: 'Add greeting.' }));
   const state = savePlanned(store, created, makeOrchestratorPlan([WRITE]));
   const attempt = store.reserveAttempt(state.runId, state.revision, 'greeting',
-    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: WRITE, instruction: 'Write it.' }, 'The run is under way.');
+    { kind: 'implementation', planPath: 'docs/plan.md', planHash: 'hash', task: WRITE }, 'The run is under way.');
   closeAllRuntimeDatabases();
   withRuntimeDatabaseConnection(dbPath, (database) => {
     database.prepare('UPDATE orchestrator_attempts SET attempt_json = ? WHERE child_run_id = ?').run(JSON.stringify({ ...attempt, status: 'settled', result: {
@@ -32,7 +32,7 @@ function seedSchema89(checks: JsonValue): { dbPath: string; runId: string } {
       workerOutput: 'done', report: null, outcome: 'checks_failed', submissions: 3, passed: false, checks,
       findings: ['Check `npm test` exited 1; expected 0.'], changedPaths: ['src/greeting.ts'], changeDigest: 'd',
     } }), attempt.childRunId);
-    database.exec('UPDATE runtime_schema SET version = 89 WHERE id = 1');
+    seedHistoricalDispatches(database, 89);
   });
   return { dbPath, runId: state.runId };
 }

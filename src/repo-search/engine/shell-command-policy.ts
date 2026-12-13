@@ -5,7 +5,7 @@ import { parseJsonValueText } from '../../lib/json.ts';
 import { z } from '../../lib/zod.ts';
 import { UNFILTERED_CHECK_OUTPUT_RULE } from '../../output-digest/types.ts';
 import type { RepoNativeToolCall } from '../repo-tool-arguments.ts';
-import { resolveRepoScopedPath } from './repo-paths.ts';
+import { resolveRepoScopedDirectory, resolveRepoScopedPath } from './repo-paths.ts';
 
 /**
  * One bash statement: its tokens with quotes removed, where each token starts in its text, the text with quoted
@@ -427,9 +427,9 @@ class RunScriptCollector {
 }
 
 /** The package scripts and repository files a command runs (`npm test`, `node probe.ts`, `./probe.sh`). */
-export function findRunScripts(command: string, repoRoot: string): RunScripts {
+export function findRunScripts(command: string, repoRoot: string, startCwd = repoRoot): RunScripts {
   const collector = new RunScriptCollector(repoRoot);
-  collector.collect(command, repoRoot);
+  collector.collect(command, startCwd);
   return collector.result();
 }
 
@@ -444,13 +444,17 @@ export function requiresManualReview(call: RepoNativeToolCall): boolean {
   return call.toolName === 'run' && call.args.escalate === true;
 }
 
-/** Why a run or run_check command may not run, judged before approval so no reviewer call is spent on it. */
+/** Check the actual working directory before reviewing any shell operations. */
 export function findShellCommandProblem(call: RepoNativeToolCall, repoRoot: string): string | null {
   if (call.toolName !== 'run' && call.toolName !== 'run_check') return null;
-  const cwdText = call.toolName === 'run_check' ? call.args.cwd : '.';
-  const cwd = resolveInside(repoRoot, repoRoot, cwdText);
-  if (cwd === null) return outsideRoot(cwdText, repoRoot);
-  return findEscapingPath(call.args.command, cwd, repoRoot)
+  const cwd = call.args.cwd ?? '.';
+  const directory = cwd === '.' ? repoRoot : resolveRepoScopedDirectory(repoRoot, cwd)?.absolutePath;
+  if (directory === undefined) {
+    return resolveRepoScopedPath(repoRoot, cwd) === null
+      ? outsideRoot(cwd, repoRoot)
+      : `cwd \`${cwd}\` must be an existing directory inside the repository root ${repoRoot}.`;
+  }
+  return findEscapingPath(call.args.command, directory, repoRoot)
     ?? findSiftKitInvocation(call.args.command)
     ?? findEscapeForm(call.args.command)
     ?? findNulRedirect(call.args.command)
