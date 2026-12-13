@@ -15,13 +15,7 @@ Test the 20 GiB RAM disk cache with two full contexts when GPU use is available.
 
 Compare rejections per 100 attempts and affected runs with the baseline of 11 rejections across 284 attempts in 19 repo-agent runs. Track `run_check` separately. Group requests by operation, including compound commands. Check whether the next structured call succeeded, how many retries followed and which capabilities were missing or hard to discover. Watch schema size and invalid arguments.
 
-## 6A. Keep retrieval output familiar and reduce repetition
-
-Prefer established tool output formats that models are likely to recognize. Preserve exact source text, whitespace, line numbers and file attribution. Avoid custom shorthand, summaries of source code and silent omissions. Leave previous conversation messages intact.
-
-- Use native ripgrep `--heading` to print each file path once per group. Preserve the distinction between matches and surrounding lines. Let ripgrep merge overlapping context windows.
-- Support filenames-only searches when explicitly requested. Remove redundant metadata while keeping truncation notices and enough information to continue a search. Ensure match counting and truncation still work with headings.
-- Keep the numbered `read` format and existing `find` and `ls` output. Keep current default limits. Lower limits are deferred.
+## 6A. Validate retrieval quality
 
 Compare live follow-up calls, file attribution mistakes, edit failures and task success on equivalent searches.
 

@@ -139,6 +139,12 @@ test('buildPromptToolResult keeps non-zero exit code but strips exit_code=0', ()
   assert.match(errorResult, /^exit_code=1/mu);
 });
 
+test('buildPromptToolResult preserves headed grep whitespace', () => {
+  const output = '\nalpha.ts\n1:match\n\n2:next\n\n beta.ts \n1:other\n\n';
+
+  assert.equal(buildPromptToolResult({ toolName: 'grep', output }), output);
+});
+
 test('a run result shows a failing exit code and says what an empty result means', () => {
   assert.equal(buildRunPromptToolResult({ exitCode: 0, output: 'ok\n' }), 'ok');
   assert.equal(buildRunPromptToolResult({ exitCode: 2, output: 'boom\r\n' }), 'exit_code=2\nboom');

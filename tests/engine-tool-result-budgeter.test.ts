@@ -50,6 +50,46 @@ test('oversized successful output is fitted down to the cap with a truncation ma
   assert.ok(fitted.resultText.length < lines.join('\n').length);
 });
 
+test('headed grep fitting preserves internal empty lines and complete file groups', async () => {
+  const output = [
+    'alpha.ts',
+    '1:match',
+    '2-',
+    '--',
+    '4:next',
+    '',
+    '2-file.ts',
+    '1:other',
+    '',
+    'beta.ts',
+    '1:' + 'word '.repeat(300),
+    '2:more more more more more more more more more more',
+    '3:last last last last last last last last last last',
+  ].join('\n');
+  const fitted = await makeBudgeter().fit({
+    taskId: 't1', turn: 1, toolName: 'grep', resultText: output, rawResultText: output,
+    capacity: { kind: 'available', perToolCapTokens: 180, remainingTokenAllowance: 180 },
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: null,
+  });
+
+  assert.match(fitted.resultText, /alpha\.ts\n1:match\n2-\n--\n4:next\n\n2-file\.ts\n1:other/u);
+  assert.match(fitted.resultText, /Cut by the per-tool context limit/u);
+  assert.doesNotMatch(fitted.resultText, /beta\.ts/u);
+});
+
+test('headed grep fitting retains early matches from one large file', async () => {
+  const output = ['large.ts', ...Array.from({ length: 40 }, (_, index) => `${index + 1}:match-${index + 1} detail detail detail`)].join('\n');
+  const fitted = await makeBudgeter().fit({
+    taskId: 't1', turn: 1, toolName: 'grep', resultText: output, rawResultText: output,
+    capacity: { kind: 'available', perToolCapTokens: 180, remainingTokenAllowance: 180 },
+    commandSucceededForFitting: true, outputUnit: 'lines', keep: 'head', digest: null, continueArgument: null,
+  });
+
+  assert.match(fitted.resultText, /^large\.ts\n1:match-1 detail detail detail/u);
+  assert.match(fitted.resultText, /Cut by the per-tool context limit/u);
+  assert.ok(!fitted.resultText.includes('40:match-40'));
+});
+
 test('timing spans are recorded for raw/prompt/fit tokenization paths', async () => {
   // config undefined + useEstimatedTokensOnly:false -> countTokensWithFallback estimate path, no HTTP.
   const timingRecorder = new TemporaryTimingRecorder('repo-search', 'test-run', 'unused.json');

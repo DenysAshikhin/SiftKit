@@ -190,7 +190,7 @@ export function buildPromptToolResult(options: BuildPromptToolResultOptions): st
   if (options.toolName === 'run') {
     throw new Error('Invalid run tool call: use buildRunPromptToolResult with its exit code.');
   }
-  return body.trim();
+  return options.toolName === 'grep' ? body : body.trim();
 }
 
 /** A failed command's output led by its exit code, or `empty` when it printed nothing. */

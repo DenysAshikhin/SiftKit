@@ -39,21 +39,66 @@ test('grep numbers a file\'s last line with the count find reports', async () =>
   // A blank last line cannot match '.', so those fixtures are checked by the other tools only.
   for (const fixture of LINE_COUNT_FIXTURES.filter((entry) => !entry.lastLineBlank)) {
     const lineNumbers: number[] = [];
+    let currentPath = '';
     for (const entry of grepped.output.split('\n')) {
-      const match = /^(.+?):(\d+):/u.exec(entry);
-      if (match !== null && match[1] === `${directory}/${fixture.name}`) lineNumbers.push(Number(match[2]));
+      if (entry !== '' && entry !== '--' && !/^\d+[:-]/u.test(entry)) {
+        currentPath = entry;
+        continue;
+      }
+      const match = /^(\d+):/u.exec(entry);
+      if (match !== null && currentPath === `${directory}/${fixture.name}`) lineNumbers.push(Number(match[1]));
     }
     assert.equal(Math.max(...lineNumbers), fixture.lines, `grep ${fixture.name}:\n${grepped.output}`);
   }
 });
 
-test('grep finds matches with file:line anchors and respects the ignore policy', async () => {
+test('grep uses native headings and preserves match, context, gaps, and source whitespace', async () => {
+  const root = makeRepo();
+  fs.writeFileSync(
+    path.join(root, 'whitespace.txt'),
+    'before\nneedle  with spaces  \nafter\n\nfar\nneedle two\nend\n',
+    'utf8',
+  );
+
+  const result = await executeRepoTool(
+    nativeCall('grep', { pattern: 'needle', path: 'whitespace.txt', context: 1 }),
+    makeContext(root),
+  );
+
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  assert.equal(
+    result.output,
+    'whitespace.txt\n1-before\n2:needle  with spaces  \n3-after\n--\n5-far\n6:needle two\n7-end',
+  );
+});
+
+test('grep maxLines counts notices and never leaves an orphan heading or context group', async () => {
+  const root = makeRepo();
+  fs.writeFileSync(path.join(root, 'many.txt'), 'needle one\nneedle two\nneedle three\nneedle four\n', 'utf8');
+
+  const result = await executeRepoTool(
+    nativeCall('grep', { pattern: 'needle', path: 'many.txt', maxLines: 4 }),
+    makeContext(root),
+  );
+
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  assert.equal(result.output, [
+    'many.txt',
+    '1:needle one',
+    '2:needle two',
+    '... 2 more lines beyond maxLines=4; narrow the pattern, glob, or path.',
+  ].join('\n'));
+});
+
+test('grep finds matches with headings and line anchors while respecting the ignore policy', async () => {
   const root = makeRepo();
   const result = await executeRepoTool(nativeCall('grep', { pattern: 'alpha' }), makeContext(root));
   assert.ok(result.ok, `grep failed: ${result.ok ? '' : result.reason}`);
   // Paths use '/' on every platform, as find, ls, and read print them.
-  assert.match(result.output, /^src\/a\.ts:2:alpha$/mu);
-  assert.match(result.output, /^src\/nested\/b\.ts:1:alpha nested$/mu);
+  assert.match(result.output, /^src\/a\.ts$/mu);
+  assert.match(result.output, /^2:alpha$/mu);
+  assert.match(result.output, /^src\/nested\/b\.ts$/mu);
+  assert.match(result.output, /^1:alpha nested$/mu);
   assert.doesNotMatch(result.output, /node_modules/u);
 });
 
@@ -79,7 +124,7 @@ test('grep limit caps returned matches and says so', async () => {
   const root = makeRepo();
   const result = await executeRepoTool(nativeCall('grep', { pattern: 'alpha', limit: 1 }), makeContext(root));
   assert.ok(result.ok);
-  assert.equal(result.output.split('\n').filter((line) => /:\d+:/u.test(line)).length, 1);
+  assert.equal(result.output.split('\n').filter((line) => /^\d+:/u.test(line)).length, 1);
   assert.match(result.output, /limit/u);
 });
 
@@ -89,7 +134,7 @@ test('grep limit counts matches, not context lines', async () => {
   fs.writeFileSync(path.join(root, 'haystack.txt'), body, 'utf8');
   const result = await executeRepoTool(nativeCall('grep', { pattern: 'needle', path: 'haystack.txt', context: 1, limit: 5 }), makeContext(root));
   assert.ok(result.ok);
-  const matchLines = result.output.split('\n').filter((line) => /^haystack\.txt:\d+:/u.test(line));
+  const matchLines = result.output.split('\n').filter((line) => /^\d+:needle/u.test(line));
   assert.equal(matchLines.length, 5);
   assert.ok(result.output.includes('pad5'), `shared trailing context was removed: ${result.output}`);
   assert.ok(result.output.includes('1 more matches beyond limit=5'), `unexpected output: ${result.output}`);
@@ -104,7 +149,7 @@ test('grep accepts context 0 as matches-only output', async () => {
   );
   assert.ok(result.ok, `grep context 0 rejected: ${result.ok ? '' : result.reason}`);
   const lines = result.output.split(/\r\n|\r|\n/u).filter((line) => line.trim() !== '');
-  assert.deepEqual(lines, ['src/a.ts:2:alpha', 'src/a.ts:4:alpha']);
+  assert.deepEqual(lines, ['src/a.ts', '2:alpha', '4:alpha']);
 });
 
 test('grep limit removes the detached context group of the first omitted match', async () => {
@@ -153,7 +198,7 @@ test('grep runs backreference and lookaround patterns, which the default regex e
   for (const pattern of [String.raw`\b(\w+) \1\b`, String.raw`the(?= word)`]) {
     const result = await executeRepoTool(nativeCall('grep', { pattern, path: 'repeats.txt' }), makeContext(root));
     assert.ok(result.ok, `${pattern}: ${result.ok ? '' : result.reason}`);
-    assert.match(result.output, /repeats\.txt:1:say the the word/u, pattern);
+    assert.match(result.output, /repeats\.txt\n1:say the the word/u, pattern);
   }
 });
 

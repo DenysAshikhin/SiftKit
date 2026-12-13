@@ -698,7 +698,7 @@ function buildGrepArgs(
 ): string[] {
   // '/' separators on every platform, so grep paths match the ones find, ls, and read print.
   // --engine auto switches to PCRE2 only for patterns the default engine refuses (backreferences, lookaround).
-  const argv = ['--no-ignore', '--color', 'never', '--path-separator', '/', '--engine', 'auto'];
+  const argv = ['--no-ignore', '--color', 'never', '--path-separator', '/', '--engine', 'auto', '--heading'];
   if (args.filesOnly) argv.push('--files-with-matches');
   else argv.push('--line-number', '--with-filename');
   argv.push(args.ignoreCase === false ? '--case-sensitive' : '--ignore-case');
@@ -719,37 +719,6 @@ function buildGrepArgs(
   return argv;
 }
 
-const GREP_MATCH_LINE_PATTERN = /^.+?:\d+:/u;
-
-/**
- * Applies `limit` to match lines only. With context enabled, rg interleaves `path-12-text`
- * context lines and `--` group separators; counting those as matches made the cap fire early and
- * the "more matches" figure wrong.
- */
-function truncateGrepOutput(outputLines: string[], limit: number): string {
-  let totalMatches = 0;
-  let lastRetainedMatchIndex = -1;
-  let cutIndex = -1;
-  for (let index = 0; index < outputLines.length; index += 1) {
-    if (!GREP_MATCH_LINE_PATTERN.test(outputLines[index])) {
-      continue;
-    }
-    totalMatches += 1;
-    if (totalMatches <= limit) {
-      lastRetainedMatchIndex = index;
-      continue;
-    }
-    if (cutIndex === -1) {
-      const separatorIndex = outputLines.lastIndexOf('--', index - 1);
-      cutIndex = separatorIndex > lastRetainedMatchIndex ? separatorIndex : index;
-    }
-  }
-  if (cutIndex === -1) {
-    return outputLines.join('\n');
-  }
-  return `${outputLines.slice(0, cutIndex).join('\n')}\n... ${totalMatches - limit} more matches beyond limit=${limit}; narrow the pattern, glob, or path.`;
-}
-
 function truncateGrepFiles(outputLines: string[], limit: number): string {
   if (outputLines.length <= limit) {
     return outputLines.join('\n');
@@ -757,25 +726,35 @@ function truncateGrepFiles(outputLines: string[], limit: number): string {
   return `${outputLines.slice(0, limit).join('\n')}\n... ${outputLines.length - limit} more files beyond limit=${limit}; narrow the pattern, glob, or path.`;
 }
 
-function truncateGrepLines(output: string, maxLines: number | undefined): string {
-  if (maxLines === undefined) {
-    return output;
+/** A file heading or context gap may only survive a cut together with its first match. */
+function grepPrefixEnd(lines: readonly string[], end: number): number {
+  for (let i = end - 1; i >= 0; i -= 1) {
+    if (lines[i] === '') return i;
+    if (i === 0 || lines[i - 1] === '') continue;
+    if (lines[i] === '--') return i;
+    if (/^\d+:/u.test(lines[i])) return end;
   }
-  const outputLines = output.split('\n');
-  if (outputLines.length <= maxLines) {
-    return output;
+  return 0;
+}
+
+function truncateGrepOutput(lines: string[], limit: number, maxLines: number | undefined): string {
+  let matches = 0;
+  let end = lines.length;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i - 1] === '' || !/^\d+:/u.test(lines[i])) continue;
+    matches += 1;
+    if (matches === limit + 1) end = grepPrefixEnd(lines, i);
   }
-  const matchNotice = outputLines.at(-1)?.startsWith('... ') === true ? outputLines.at(-1) : undefined;
-  const bodyLines = matchNotice === undefined ? outputLines : outputLines.slice(0, -1);
-  const noticeSlots = matchNotice === undefined ? 1 : 2;
-  const visibleBodyLines = Math.max(0, maxLines - noticeSlots);
-  const notice = `... ${bodyLines.length - visibleBodyLines} more lines beyond maxLines=${maxLines}; narrow the pattern, glob, or path.`;
-  const shown = bodyLines.slice(0, visibleBodyLines);
-  if (matchNotice !== undefined && maxLines > 1) {
-    shown.push(matchNotice);
+  const notices: string[] = [];
+  if (matches > limit) notices.push(`... ${matches - limit} more matches beyond limit=${limit}; narrow the pattern, glob, or path.`);
+  if (maxLines !== undefined && end + notices.length > maxLines) {
+    const kept = grepPrefixEnd(lines, Math.max(0, maxLines - notices.length - 1));
+    notices.push(`... ${end - kept} more lines beyond maxLines=${maxLines}; narrow the pattern, glob, or path.`);
+    end = kept;
   }
-  shown.push(notice);
-  return shown.slice(0, maxLines).join('\n');
+  const visible = lines.slice(0, end);
+  if (maxLines === 1 && notices.length === 2) return notices.join(' ');
+  return visible.concat(notices).join('\n');
 }
 
 async function executeGrep(args: GrepToolArgs, context: RepoToolContext): Promise<RepoToolExecution> {
@@ -803,10 +782,9 @@ async function executeGrep(args: GrepToolArgs, context: RepoToolContext): Promis
     return failure('grep', command, `rg failed: ${result.output || `exit ${result.exitCode}`}`);
   }
   // A root search prints paths as './src/a.ts'; the prefix goes so they match find, ls, and read.
-  const matchLines = result.stdout.split('\n')
-    .map((line) => line.replace(/\r$/u, ''))
-    .map((line) => (searchPath === '.' && line.startsWith('./') ? line.slice(2) : line))
-    .filter(Boolean);
+  const matchLines = result.stdout.split(/\r?\n/u)
+    .map((line) => (searchPath === '.' && line.startsWith('./') ? line.slice(2) : line));
+  if (matchLines.at(-1) === '') matchLines.pop();
   if (matchLines.length === 0) {
     return {
       ok: true, requestedCommand: command, command, exitCode: 0,
@@ -814,8 +792,8 @@ async function executeGrep(args: GrepToolArgs, context: RepoToolContext): Promis
     };
   }
   const output = filesOnly
-    ? truncateGrepFiles(matchLines, limit)
-    : truncateGrepLines(truncateGrepOutput(matchLines, limit), args.maxLines);
+    ? truncateGrepFiles(matchLines.filter((line) => line !== ''), limit)
+    : truncateGrepOutput(matchLines, limit, args.maxLines);
   return { ok: true, requestedCommand: command, command, exitCode: 0, output, toolType: 'grep', outputUnit: filesOnly ? 'files' : 'lines' };
 }
 

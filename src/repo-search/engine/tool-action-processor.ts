@@ -1285,7 +1285,11 @@ export class ToolActionProcessor {
     // Only a completed, accepted execution buys back an invalid-response strike.
     decayInvalidResponses(counters);
     const executed = { exitCode: nativeExecution.exitCode, output: nativeExecution.output };
-    const baseOutput = normalizedToolName === 'git' ? executed.output.replace(/\r?\n$/u, '') : executed.output.trim();
+    const baseOutput = normalizedToolName === 'git'
+      ? executed.output.replace(/\r?\n$/u, '')
+      : normalizedToolName === 'grep'
+        ? executed.output
+        : executed.output.trim();
     if (normalizedToolName === 'web_search' || normalizedToolName === 'web_fetch') {
       this.deps.chatWebGroundingPolicy.recordToolResult({
         toolName: normalizedToolName,

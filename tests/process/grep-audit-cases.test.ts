@@ -12,6 +12,17 @@ import { GrepToolArgsSchema } from '../../src/repo-search/repo-tool-arguments.ts
 import { fingerprintToolCall } from '../../src/tool-loop-governor.ts';
 import { makeContext, makeRepo, nativeCall } from '../helpers/repo-tools-fixtures.ts';
 
+test('maxLines drops a detached context window when its first match cannot fit', async () => {
+  const root = makeRepo();
+  fs.writeFileSync(path.join(root, '1-file.ts'), 'first\nneedle\nthird\nfourth\nfifth\nneedle\nneedle last\n');
+  const result = await executeRepoTool(
+    nativeCall('grep', { path: '1-file.ts', pattern: 'needle', before: 1, maxLines: 6 }),
+    makeContext(root),
+  );
+  assert.ok(result.ok);
+  assert.equal(result.output, '1-file.ts\n1-first\n2:needle\n... 4 more lines beyond maxLines=6; narrow the pattern, glob, or path.');
+});
+
 test('598b061c:20 stays refused while structured grep provides asymmetric context and a line cap', async () => {
   const original = String.raw`grep -n "ALLOW_UNSEALED" -A 12 -B 6 tests/gmail-credential-store.test.ts | head -60`;
   const refusal = findShellReadCommand(nativeCall('run', { command: original }));
@@ -33,9 +44,10 @@ test('598b061c:20 stays refused while structured grep provides asymmetric contex
   const result = await executeRepoTool(nativeCall('grep', args), makeContext(root));
   assert.ok(result.ok, result.ok ? '' : result.reason);
   assert.ok(result.output.split('\n').length <= 60, result.output);
-  assert.match(result.output, /tests\/gmail-credential-store\.test\.ts:20:line-20 ALLOW_UNSEALED/u);
-  assert.match(result.output, /tests\/gmail-credential-store\.test\.ts-14-line-14/u);
-  assert.match(result.output, /tests\/gmail-credential-store\.test\.ts-32-line-32/u);
+  assert.match(result.output, /tests\/gmail-credential-store\.test\.ts\n/u);
+  assert.match(result.output, /^20:line-20 ALLOW_UNSEALED$/mu);
+  assert.match(result.output, /^14-line-14$/mu);
+  assert.match(result.output, /^32-line-32$/mu);
   assert.match(result.output, /more matches beyond limit=8/u);
   assert.match(result.output, /maxLines=60/u);
   assert.match(result.command, /before=6 after=12 maxLines=60/u);
@@ -67,7 +79,7 @@ test('0e476148:22 stays refused while files-only grep returns distinct scoped fi
   assert.ok(result.ok, result.ok ? '' : result.reason);
   assert.deepEqual(result.output.split('\n').sort(), ['tests/dashboard.ts', 'tests/route-table.ts', 'tests/routes.ts']);
   assert.doesNotMatch(result.output, /hidden-match/u);
-  assert.doesNotMatch(result.output, /:\d+:/u);
+  assert.doesNotMatch(result.output, /^\d+:/mu);
 });
 
 test('grep schema rejects conflicting context modes and files-only line controls', () => {

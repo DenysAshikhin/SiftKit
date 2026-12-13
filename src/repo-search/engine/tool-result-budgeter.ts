@@ -20,6 +20,21 @@ type CountedTokenResult = {
   estimated: boolean;
 };
 
+/** Keep the heading and leading context with the first match, including across file boundaries. */
+function grepResults(output: string): string[] {
+  const lines = output.split('\n');
+  const segments: string[] = [];
+  let start = 0;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i - 1] === '' || !/^\d+:/u.test(lines[i])) continue;
+    segments.push(lines.slice(start, i + 1).join('\n'));
+    start = i + 1;
+  }
+  if (segments.length === 0) return [output];
+  if (start < lines.length) segments[segments.length - 1] += '\n' + lines.slice(start).join('\n');
+  return segments;
+}
+
 export class ToolResultBudgeter {
   private readonly config: SiftConfig | undefined;
   private readonly useEstimatedTokensOnly: boolean;
@@ -107,11 +122,12 @@ export class ToolResultBudgeter {
         })).visibleText;
         headerTokenCount = await this.countTokenValue(headerText);
       }
+      const headed = options.toolName === 'grep' && options.outputUnit === 'lines';
       const fitResult = await fitter.fitSegments({
-        segments: options.resultText.split(/\r?\n/u).filter((line) => line.length > 0),
+        segments: headed ? grepResults(options.resultText) : options.resultText.split(/\r?\n/u).filter((line) => line.length > 0),
         separator: '\n',
         maxTokens: Math.max(1, Math.min(outputBudgetTokens, successBudgetTokens - headerTokenCount)),
-        unit: options.outputUnit,
+        unit: headed ? 'results' : options.outputUnit,
         keep: fullOutput ? options.keep : 'tail',
         continueArgument: options.continueArgument,
       });

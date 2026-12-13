@@ -180,6 +180,19 @@ test('porcelain status keeps both status columns in the transcript and command h
   }
 });
 
+test('a headed grep result preserves source whitespace in the prompt result', async () => {
+  const root = createManagedTempDir('siftkit-grep-heading-whitespace-');
+  const output = ' alpha.ts\n1:match\n2-\n\n beta.ts \n1:match  \t';
+  const grepCommand = buildRepoToolRequestedCommand('grep', { pattern: 'match', path: '.' });
+  const { processor, commands } = makeProcessor(root, ['grep'], 'repo-search', null, {
+    [grepCommand]: { exitCode: 0, stdout: output, stderr: '' },
+  });
+
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'grep_heading_whitespace', toolName: 'grep', args: { pattern: 'match', path: '.' } }], '', 0, false);
+
+  assert.equal(commands[0]?.promptOutput?.split('\n\n[tool budget]')[0], output);
+});
+
 test('a typed Git action executes through the native tool path', async () => {
   const root = createManagedTempDir('siftkit-git-prefix-');
   const { processor, commands, counters, events } = makeProcessor(
