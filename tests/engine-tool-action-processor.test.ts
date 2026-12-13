@@ -7,6 +7,7 @@ import type { AgentLoopToolAction } from '../src/agent-loop/types.ts';
 import { TaskCommandSchema } from '../src/repo-search/prompts.ts';
 import { z } from '../src/lib/zod.ts';
 import type { ApprovalRequester } from '../src/repo-search/engine/approval-gate.ts';
+import type { OrchestratorToolHost } from '../src/repo-search/engine/orchestrator-tool-host.ts';
 import { buildRepoToolRequestedCommand } from '../src/repo-search/engine/repo-tools.ts';
 import { QuestionGate } from '../src/repo-search/engine/question-gate.ts';
 import { decayInvalidResponses, type LoopCounters } from '../src/repo-search/engine/task-loop-support.ts';
@@ -563,6 +564,103 @@ test('a mocked validation run is automatically shaped', async () => {
   assert.doesNotMatch(commands[0]?.output ?? '', /validation-line-1\b/u);
   assert.equal(commands[1]?.reason, null);
   assert.doesNotMatch(commands[1]?.output ?? '', /validation-line-1\b/u);
+});
+
+test('a validation display filter executes its underlying command and keeps the full failure digest', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-filter-');
+  const output = readDigestFixture('pytest/fail.txt').trimEnd();
+  const requested = 'npm test | tail -2';
+  const underlying = buildRepoToolRequestedCommand('run', { command: 'npm test' });
+  const { processor, commands, events } = makeProcessor(root, ['run'], 'repo-agent', null, {
+    [underlying]: { exitCode: 1, stdout: output, stderr: '' },
+  });
+
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'filtered_validation', toolName: 'run', args: { command: requested } }], '', 0, false);
+
+  const command = commands[0];
+  assert.ok(command);
+  assert.equal(command.exitCode, 1);
+  assert.equal(command.command, underlying);
+  assert.match(command.output, /Digest of the whole output:\npytest: FAILED/u);
+  assert.match(command.output, /test_throws/u);
+  assert.match(command.output, /test_math\.py:7|test_math\.py::test_throws/u);
+  assert.doesNotMatch(command.output, /platform win32/u);
+  const result = events.find((event) => event.kind === 'turn_command_result');
+  const start = events.find((event) => event.kind === 'turn_command_start');
+  assert.equal(start?.requestedCommand, buildRepoToolRequestedCommand('run', { command: requested }));
+  assert.equal(start?.commandToRun, underlying);
+  assert.equal(result?.requestedCommand, buildRepoToolRequestedCommand('run', { command: requested }));
+  assert.equal(result?.executedCommand, underlying);
+});
+
+test('a filtered validation asks approval for the underlying command', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-filter-approval-');
+  const underlying = buildRepoToolRequestedCommand('run', { command: 'npm test' });
+  let approvedCommand = '';
+  const approvalGate: ApprovalRequester = {
+    request(input): Promise<{ kind: 'approve' }> {
+      approvedCommand = input.command;
+      return Promise.resolve({ kind: 'approve' });
+    },
+  };
+  const { processor, commands } = makeProcessor(root, ['run'], 'repo-agent', approvalGate, {
+    [underlying]: { exitCode: 0, stdout: 'passed\n', stderr: '' },
+  });
+
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'filtered_approval', toolName: 'run', args: { command: 'npm test | tail -2' } }], '', 0, false);
+
+  assert.equal(approvedCommand, underlying);
+  assert.equal(commands[0]?.command, underlying);
+});
+
+test('run_check passes the original request to its host while logging the underlying command', async () => {
+  const root = createManagedTempDir('siftkit-run-check-filter-');
+  const requested = buildRepoToolRequestedCommand('run_check', { command: 'npm test | tail -2', cwd: '.' });
+  const underlying = buildRepoToolRequestedCommand('run_check', { command: 'npm test', cwd: '.' });
+  let hostCommand = '';
+  const host: OrchestratorToolHost = {
+    execute(call): Promise<{ ok: boolean; output: string }> {
+      if (call.toolName !== 'run_check') throw new Error(`Unexpected host tool ${call.toolName}`);
+      hostCommand = call.args.command;
+      return Promise.resolve({ ok: true, output: 'exit 0\nchecked' });
+    },
+    contextDigest(): string { return ''; },
+    planSaved(): boolean { return true; },
+  };
+  const { processor, commands, events } = makeProcessor(root, ['run_check'], 'orchestrator', null, undefined, { orchestratorTools: host });
+
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'run_check_filter', toolName: 'run_check', args: {
+    command: 'npm test | tail -2', cwd: '.',
+  } }], '', 0, false);
+
+  assert.equal(hostCommand, 'npm test | tail -2');
+  assert.equal(commands[0]?.command, underlying);
+  const start = events.find((event) => event.kind === 'turn_command_start');
+  const result = events.find((event) => event.kind === 'turn_command_result');
+  assert.equal(start?.requestedCommand, requested);
+  assert.equal(start?.commandToRun, underlying);
+  assert.equal(result?.requestedCommand, requested);
+  assert.equal(result?.executedCommand, underlying);
+});
+
+test('an ambiguous validation filter is rejected before escalation approval', async () => {
+  const root = createManagedTempDir('siftkit-run-validation-filter-ambiguous-');
+  let approvalRequestCount = 0;
+  const approvalGate: ApprovalRequester = {
+    request(): Promise<{ kind: 'approve' }> {
+      approvalRequestCount += 1;
+      return Promise.resolve({ kind: 'approve' });
+    },
+  };
+  const { processor, commands, events } = makeProcessor(root, ['run'], 'repo-agent', approvalGate);
+
+  await processor.executeBatch(1, [{ kind: 'tool', callId: 'ambiguous_filter', toolName: 'run', args: {
+    command: 'npm test | tail -2 | head -1', escalate: true,
+  } }], '', 0, false);
+
+  assert.equal(approvalRequestCount, 0);
+  assert.equal(commands[0]?.safe, false);
+  assert.match(String(events.find((event) => event.kind === 'turn_command_result')?.rejectionReason), /ambiguous|filter|pipeline/u);
 });
 
 test('an intervening duplicate leaves validation shaping unchanged', async () => {

@@ -83,7 +83,7 @@ Baseline from the 19 repo-agent runs was 11 read-only rejections across 284 `run
 
 ## 5C. Apply simple validation filters after capture
 
-Agreed approach, pending implementation. For a recognized validation command ending in an unambiguous display filter, run the underlying check once. Capture its unfiltered output and actual exit status, build the failure digest, then apply the requested line selection to the displayed output. Keep the digest visible and retain the output for later inspection under 5A.
+For a recognized validation command ending in an unambiguous display filter, run the underlying check once. Capture its unfiltered output and actual exit status, build the failure digest, then apply the requested line selection to the displayed output. Keep the digest visible and retain job output for later inspection under 5A. If capture limits omitted bytes, flag the selection as potentially incomplete.
 
 For example, `npm test 2>&1 | tail -40` should return the digest and last 40 lines. A failing test must still fail the check even if its diagnostic precedes those lines.
 

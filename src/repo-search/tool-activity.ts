@@ -2,7 +2,7 @@ import { ToolActivitySchema, type ToolActivity, type ToolActivityKind, type Tool
 
 import type { RepoNativeToolCall } from './repo-tool-arguments.ts';
 import { GMAIL_TOOL_OPERATIONS } from '../planner-protocol/repo-search.ts';
-import { isValidationCommand } from './engine/validation-command-output-policy.ts';
+import { isValidationCommand } from './engine/shell-command-policy.ts';
 
 function deriveActivityKind(call: RepoNativeToolCall): ToolActivityKind {
   switch (call.toolName) {

@@ -79,7 +79,14 @@ import {
 } from '../repo-tool-arguments.ts';
 import { getAbortError, throwIfAborted } from '../../lib/abort.ts';
 import { resolveToolActionIdentity } from './tool-call-identity.ts';
-import { findShellCommandProblem, findShellReadCommand, requiresManualReview } from './shell-command-policy.ts';
+import {
+  findShellCommandProblem,
+  findShellReadCommand,
+  prepareValidationCommand,
+  requiresManualReview,
+  selectDisplayLines,
+  type DisplaySelection,
+} from './shell-command-policy.ts';
 import type { RepoSearchRuntimeProfile } from './runtime-profile.ts';
 import type { OrchestratorToolHost } from './orchestrator-tool-host.ts';
 import type { BackgroundJobs, JobReply, StartJobInput } from './background-jobs.ts';
@@ -137,6 +144,9 @@ type AcceptedToolContext = ValidatedToolAction & {
   capacity: AvailableToolResultCapacity;
   /** Allocated once per processed action, before any outcome can be recorded against it. */
   progressToolCallId: string;
+  /** Parsed run command; the original call remains in the transcript. */
+  executionCommand: string;
+  selection: DisplaySelection | null;
 };
 
 type NativeExecutionContext = AcceptedToolContext & {
@@ -184,9 +194,9 @@ type RepeatKind = keyof typeof REPEAT_KINDS;
 const EDIT_DEADLINE_TOOLS = new Set(['edit', 'write', 'run', BACKGROUND_JOB_TOOL_NAME]);
 
 /** A job's exit code is its command's, and its tail carries the status line, so a cut keeps the end. */
-function toJobExecution(toolType: 'run' | 'job', command: string, reply: JobReply): RepoToolExecution {
+function toJobExecution(toolType: 'run' | 'job', command: string, reply: JobReply, requestedCommand = command): RepoToolExecution {
   return reply.ok
-    ? { ok: true, requestedCommand: command, command, exitCode: reply.exitCode, output: reply.output, toolType,
+    ? { ok: true, requestedCommand, command, exitCode: reply.exitCode, output: reply.output, toolType,
       outputUnit: 'lines', outputKeep: 'tail', ...(reply.digest === null ? {} : { digest: reply.digest }) }
     : { ok: false, rejectionKind: 'failed', command, reason: reply.reason, toolType };
 }
@@ -471,11 +481,21 @@ export class ToolActionProcessor {
       return 'next';
     }
 
-    const commandProblem = findShellCommandProblem(nativeCall, this.deps.repoRoot) ?? findShellReadCommand(nativeCall);
+    const validation = nativeCall.toolName === 'run' || nativeCall.toolName === 'run_check'
+      ? prepareValidationCommand(nativeCall.args.command)
+      : null;
+    let action = nativeCall;
+    if (validation?.ok && validation.selection !== null) {
+      if (nativeCall.toolName === 'run') action = { ...nativeCall, args: { ...nativeCall.args, command: validation.command } };
+      if (nativeCall.toolName === 'run_check') action = { ...nativeCall, args: { ...nativeCall.args, command: validation.command } };
+    }
+    const executionCommand = buildNativeToolRequestedCommand(action);
+    const commandProblem = findShellCommandProblem(action, this.deps.repoRoot) ?? findShellReadCommand(action);
     const manualReview = requiresManualReview(nativeCall);
     const invalidRunCwd = commandProblem !== null && nativeCall.toolName === 'run' && nativeCall.args.cwd !== undefined
       && resolveRepoScopedDirectory(this.deps.repoRoot, nativeCall.args.cwd) === null;
-    const refusal = invalidRunCwd ? commandProblem : this.findPreApprovalRefusal(commandProblem, manualReview);
+    const refusal = validation?.ok === false ? validation.reason
+      : invalidRunCwd ? commandProblem : this.findPreApprovalRefusal(commandProblem, manualReview);
     if (refusal !== null) {
       counters.safetyRejects += 1;
       this.recordRejectedToolCall(turn, state, {
@@ -495,30 +515,34 @@ export class ToolActionProcessor {
       ? fingerprintGitToolCall(nativeCall.args)
       : fingerprintToolCall({ toolName: normalizedToolName, command, args: toolAction.args });
     const prospectiveToolType = normalizedToolName;
-    const screened = this.screenWebAndDuplicates(turn, {
+    const context: AcceptedToolContext = {
       ...validated,
       toolAction,
       fingerprint,
       normalizedKey: command,
       capacity,
       progressToolCallId,
-    }, prospectiveToolType, state);
+      nativeCall: action.toolName === 'run_check' ? nativeCall : action,
+      executionCommand,
+      selection: validation?.ok ? validation.selection : null,
+    };
+    const screened = this.screenWebAndDuplicates(turn, context, prospectiveToolType, state);
     if (screened !== null) {
       return screened;
     }
 
     if (this.deps.approvalGate) {
-      const interactiveCheck = nativeCall.toolName === 'run'
-        && this.deps.backgroundJobs?.verificationEvidence?.requiresApproval(nativeCall.args.command, nativeCall.args.cwd ?? '.');
+      const interactiveCheck = action.toolName === 'run'
+        && this.deps.backgroundJobs?.verificationEvidence?.requiresApproval(action.args.command, action.args.cwd ?? '.');
       const decision = await this.deps.approvalGate.request({
         call: this.callIdentity(turn, state, progressToolCallId),
         turn,
         toolName: normalizedToolName,
-        command,
+        command: executionCommand,
         manualReview: manualReview || interactiveCheck === true,
         reviewPayload: buildApprovalReviewPayload({
           toolName: normalizedToolName,
-          args: toolAction.args,
+          args: action.args,
           repoRoot: this.deps.repoRoot,
           // The escalated call carries the objection it escaped, so the person judges the same thing the guard did.
           escalationReason: manualReview ? commandProblem ?? ESCALATION_REQUESTED_REASON : null,
@@ -544,14 +568,6 @@ export class ToolActionProcessor {
       }
     }
 
-    const context: AcceptedToolContext = {
-      ...validated,
-      toolAction,
-      fingerprint,
-      normalizedKey: command,
-      capacity,
-      progressToolCallId,
-    };
     return this.executeAcceptedTool(turn, context, prospectiveToolType, state, promptTokenCount);
   }
 
@@ -997,14 +1013,19 @@ export class ToolActionProcessor {
 
   /** Web chat tools are answered by the person in the chat; every other tool runs natively. */
   private async executeTool(turn: number, state: TurnBatchState, context: AcceptedToolContext): Promise<RepoToolExecution> {
-    const call = context.nativeCall;
+    const { nativeCall: call, executionCommand: command } = context;
     if (call.toolName === 'ask_user') return this.askUser(turn, state, context.progressToolCallId, call.args, context.command);
-    if (isOrchestratorToolCall(call)) return this.runOrchestratorTool(call, context.command);
+    if (isOrchestratorToolCall(call)) return this.runOrchestratorTool(call, context.command, command);
     if (call.toolName === 'job') return this.answerJob(call.args, context.command);
-    return this.runNativeExecution(call, context.command);
+    return this.runNativeExecution(call, command, context.command, context.selection);
   }
 
-  private async runJob(args: RunToolArgs, command: string): Promise<RepoToolExecution> {
+  private async runJob(
+    args: RunToolArgs,
+    command: string,
+    requestedCommand: string,
+    selection: DisplaySelection | null,
+  ): Promise<RepoToolExecution> {
     const jobs = this.deps.backgroundJobs;
     if (jobs === null) return { ok: false, rejectionKind: 'failed', command, reason: 'this run has no background jobs; run the command in the foreground', toolType: 'run' };
     const cwd = resolveRepoScopedDirectory(this.deps.repoRoot, args.cwd ?? '.');
@@ -1014,9 +1035,10 @@ export class ToolActionProcessor {
       cwd: cwd.absolutePath,
       timeoutMs: resolveRunTimeoutMs(args),
       env: buildAgentRunEnv(this.deps.task.id, this.deps.agentServerUrl),
+      ...(selection === null ? {} : { selection }),
     };
     const result = args.background === true ? await jobs.start(input, this.deps.abortSignal) : await jobs.run(input, this.deps.abortSignal);
-    return toJobExecution('run', command, result);
+    return toJobExecution('run', command, result, requestedCommand);
   }
 
   private async answerJob(args: JobToolArgs, command: string): Promise<RepoToolExecution> {
@@ -1032,11 +1054,18 @@ export class ToolActionProcessor {
   }
 
   /** The host's answer is the tool result; orchestrator tools are offered only to runs given a host. */
-  private async runOrchestratorTool(call: OrchestratorToolCall, command: string): Promise<RepoToolExecution> {
+  private async runOrchestratorTool(call: OrchestratorToolCall, requestedCommand: string, command: string): Promise<RepoToolExecution> {
     const host = this.deps.orchestratorTools;
     if (!host) throw new Error(`${call.toolName} reached a run without an orchestrator host.`);
     const outcome = await host.execute(call);
-    return { ok: true, requestedCommand: command, command, exitCode: outcome.ok ? 0 : 1, output: outcome.output, toolType: call.toolName };
+    return {
+      ok: true,
+      requestedCommand,
+      command,
+      exitCode: outcome.ok ? 0 : 1,
+      output: outcome.output,
+      toolType: call.toolName,
+    };
   }
 
   /** The user's answer is the tool result; an unanswered question closes the call, then ends the run. */
@@ -1063,6 +1092,8 @@ export class ToolActionProcessor {
   private async runNativeExecution(
     nativeCall: RepoExecutableToolCall,
     command: string,
+    requestedCommand: string,
+    selection: DisplaySelection | null,
   ): Promise<RepoToolExecution> {
     const mockResult = this.deps.mockCommandResults?.[command];
     throwIfAborted(this.deps.abortSignal);
@@ -1087,10 +1118,12 @@ export class ToolActionProcessor {
       });
     }
     const jobs = this.deps.backgroundJobs;
+    const usedMock = mockResult !== undefined;
+    const usesJobs = nativeCall.toolName === 'run' && !usedMock && (jobs !== null || nativeCall.args.background === true);
     const execution: RepoToolExecution = mockResult
       ? {
           ok: true,
-          requestedCommand: command,
+          requestedCommand,
           command,
           exitCode: Number(mockResult.exitCode),
           output: [mockResult.stdout, mockResult.stderr]
@@ -1099,8 +1132,8 @@ export class ToolActionProcessor {
           droppedBytes: mockResult.droppedBytes,
           toolType: nativeCall.toolName,
         }
-      : nativeCall.toolName === 'run' && (jobs !== null || nativeCall.args.background === true)
-        ? await this.runJob(nativeCall.args, command)
+      : usesJobs
+        ? await this.runJob(nativeCall.args, command, requestedCommand, selection)
         : await executeRepoTool(nativeCall, {
           repoRoot: this.deps.repoRoot,
           ignorePolicy: this.deps.ignorePolicy,
@@ -1121,15 +1154,16 @@ export class ToolActionProcessor {
     if (!execution.ok || nativeCall.toolName !== 'run') {
       return execution;
     }
-    const output = this.deps.runtimeProfile.applyRunOutput({
-      command: nativeCall.args.command,
-      output: execution.output,
-    });
-    // Digested before validation shaping keeps only the last lines, so the failures it drops still lead the result.
-    // The window's dropped bytes travel with the result, so the digest's heading says what it covers.
-    const digest = execution.digest ?? digestOutput(execution.output, execution.droppedBytes)?.text;
+    if (usesJobs && selection !== null) return execution;
+    const unfilteredOutput = execution.output;
+    const output = selection !== null
+      ? selectDisplayLines(unfilteredOutput, selection)
+      : this.deps.runtimeProfile.applyRunOutput({ command: nativeCall.args.command, output: unfilteredOutput });
+    // Build the digest from the unfiltered command output before applying a display selection.
+    const digest = execution.digest ?? digestOutput(unfilteredOutput, execution.droppedBytes)?.text;
     return {
       ...execution,
+      requestedCommand,
       output,
       digest,
     };
@@ -1200,13 +1234,14 @@ export class ToolActionProcessor {
     const activity = context.activity;
 
     const { progressToolCallId } = context;
+    const { executionCommand } = context;
     this.deps.evidenceRecorder?.recordToolStarted({
       call: this.callIdentity(turn, state, progressToolCallId),
       startedAtUtc: new Date().toISOString(),
     });
     this.deps.progress.toolStart(
       progressToolCallId, turn, activity.activityKind, activity.activitySubject,
-      context.command, promptTokenCount, this.deps.tokenUsage.snapshot().thinkingTokens,
+      executionCommand, promptTokenCount, this.deps.tokenUsage.snapshot().thinkingTokens,
     );
     this.deps.logger?.write({
       kind: 'turn_command_start',
@@ -1215,7 +1250,7 @@ export class ToolActionProcessor {
       toolCallId: progressToolCallId,
       toolName: normalizedToolName,
       requestedCommand: context.command,
-      commandToRun: context.command,
+      commandToRun: executionCommand,
       native: true,
     });
 
@@ -1226,7 +1261,7 @@ export class ToolActionProcessor {
       commandChars: context.command.length,
       native: true,
     });
-    this.deps.statusUpdates?.toolStarted({ turn, toolName: normalizedToolName, activityKind: activity.activityKind, command: context.command });
+    this.deps.statusUpdates?.toolStarted({ turn, toolName: normalizedToolName, activityKind: activity.activityKind, command: executionCommand });
     const nativeExecution = await this.executeTool(turn, state, context).finally(() => { this.deps.statusUpdates?.toolFinished(); });
     const nativeContext: NativeExecutionContext = { ...context, nativeExecution };
     toolExecutionSpan?.end({

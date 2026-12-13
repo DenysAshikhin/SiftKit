@@ -4,6 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { runAgentCommand } from '../../src/repo-search/engine/agent-command.ts';
 import { BackgroundJobs, BackgroundJobSlots, type JobReply } from '../../src/repo-search/engine/background-jobs.ts';
+import type { DisplaySelection } from '../../src/repo-search/engine/shell-command-policy.ts';
+import type { WorkerJobSettlement, WorkerVerificationEvidence } from '../../src/repo-search/engine/submission-gate.ts';
 import { agentProcessMarker, countMarkedProcesses, killMarkedProcesses, leaveProcessesCommand } from '../helpers/agent-processes.ts';
 
 const TIMEOUT_MS = 60_000;
@@ -14,12 +16,12 @@ function makeJobs(t: TestContext, slots = new BackgroundJobSlots()): BackgroundJ
   return jobs;
 }
 
-function start(jobs: BackgroundJobs, command: string, timeoutMs = TIMEOUT_MS): Promise<JobReply> {
-  return jobs.start(input(command, timeoutMs));
+function start(jobs: BackgroundJobs, command: string, timeoutMs = TIMEOUT_MS, selection?: DisplaySelection): Promise<JobReply> {
+  return jobs.start(input(command, timeoutMs, selection));
 }
 
-function input(command: string, timeoutMs = TIMEOUT_MS) {
-  return { command, cwd: process.cwd(), timeoutMs, env: {} };
+function input(command: string, timeoutMs = TIMEOUT_MS, selection?: DisplaySelection) {
+  return { command, cwd: process.cwd(), timeoutMs, env: {}, ...(selection === undefined ? {} : { selection }) };
 }
 
 function outputOf(reply: JobReply): string {
@@ -54,6 +56,83 @@ test('run returns a quick result with its job identity and does not notify twice
   assert.match(reply.output, /quick\r?\n\[job j1 exited 0 after \d+ s\]$/u);
   assert.deepEqual(jobs.takeCompletions(), []);
   assert.equal(outputOf(jobs.output('j1')), reply.output);
+});
+
+test('a quick selected result keeps the exit status while job output retains the original capture', async (t) => {
+  const jobs = makeJobs(t);
+  const reply = await jobs.run(input("printf 'first\\nsecond\\nthird\\n'; exit 3", TIMEOUT_MS, { kind: 'head', count: 1 }), undefined);
+  assert.ok(reply.ok);
+  assert.equal(reply.exitCode, 3);
+  assert.match(reply.output, /^first\n\[job j1 exited 3 after \d+ s\]$/u);
+  assert.doesNotMatch(reply.output, /second|third/u);
+  const original = jobs.output('j1');
+  assert.ok(original.ok);
+  assert.match(original.output, /first\r?\nsecond\r?\nthird/u);
+  assert.equal(original.exitCode, 3);
+});
+
+test('a selected wait result keeps the original exit status after a short wait promotes the job', async (t) => {
+  const jobs = makeJobs(t);
+  const started = await jobs.run(input("printf 'first\\nsecond\\n'; sleep 4; exit 5", TIMEOUT_MS, { kind: 'range', first: 1, last: 1 }), undefined);
+  assert.ok(started.ok);
+  assert.equal(started.completed, false);
+  assert.equal(started.exitCode, 0);
+  const reply = await jobs.wait('j1', TIMEOUT_MS, undefined);
+  assert.ok(reply.ok);
+  assert.equal(reply.exitCode, 5);
+  assert.match(reply.output, /^first\n\[job j1 exited 5 after \d+ s\]$/u);
+  assert.doesNotMatch(reply.output, /second/u);
+});
+
+test('automatic completion uses selected output but keeps the actual exit status and digest', async (t) => {
+  const jobs = makeJobs(t);
+  const started = await start(jobs, "printf 'first\\nsecond\\n'; exit 7", TIMEOUT_MS, { kind: 'head', count: 1 });
+  assert.ok(started.ok);
+  let notifications: string[] = [];
+  for (let tries = 0; tries < 40 && notifications.length === 0; tries += 1) {
+    await delay(100);
+    notifications = jobs.takeCompletions();
+  }
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0] ?? '', /Output:\s*first/u);
+  assert.doesNotMatch(notifications[0]?.split('\nOutput:\n')[1] ?? '', /second/u);
+  assert.match(notifications[0] ?? '', /exit 7/u);
+  const reply = await jobs.wait('j1', TIMEOUT_MS, undefined);
+  assert.ok(reply.ok);
+  assert.equal(reply.exitCode, 7);
+  assert.match(reply.output, /^first\n\[job j1 exited 7 after \d+ s\]$/u);
+});
+
+test('selection does not change the full-output digest or verification evidence', async (t) => {
+  const settlements: WorkerJobSettlement[] = [];
+  const evidence: WorkerVerificationEvidence = {
+    requiresApproval: () => false,
+    start: async () => ({ id: 1, key: 'check-1' }),
+    settle: async (_attempt, result) => { settlements.push(result); },
+    review: async () => [],
+  };
+  const jobs = new BackgroundJobs(new BackgroundJobSlots(), evidence);
+  t.after(() => jobs.dispose());
+  const reply = await jobs.run(input("cat 'tests/fixtures/output-digest/pytest/fail.txt'; exit 1", TIMEOUT_MS, { kind: 'head', count: 1 }), undefined);
+  assert.ok(reply.ok);
+  assert.equal(reply.exitCode, 1);
+  assert.match(reply.digest ?? '', /pytest: FAILED/u);
+  assert.doesNotMatch(reply.output, /short test summary info/u);
+  assert.equal(settlements.length, 1);
+  assert.match(settlements[0]?.output ?? '', /short test summary info/u);
+  assert.match(settlements[0]?.digest ?? '', /pytest: FAILED/u);
+});
+
+test('a selection warns when the capture window omits requested lines', async (t) => {
+  const jobs = makeJobs(t);
+  const command = `node -e "for (let i = 0; i < 2000; i++) console.log('x'.repeat(10000))"`;
+  const reply = await jobs.run(input(command, TIMEOUT_MS, { kind: 'head', count: 1000 }), undefined);
+  assert.ok(reply.ok);
+  assert.equal(reply.exitCode, 0);
+  assert.match(reply.output, /capture window omitted bytes/u);
+  const original = jobs.output('j1');
+  assert.ok(original.ok);
+  assert.doesNotMatch(original.output, /capture window omitted bytes/u);
 });
 
 test('run returns a still-running job after its short wait', async (t) => {

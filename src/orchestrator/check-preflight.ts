@@ -2,7 +2,7 @@ import type { OrchestratorVerificationCheck } from '@siftkit/contracts';
 
 import { runAgentCommand } from '../repo-search/engine/agent-command.ts';
 import { AGENT_SHELL } from '../repo-search/engine/git-bash.ts';
-import { commandNames } from '../repo-search/engine/shell-command-policy.ts';
+import { commandNames, prepareValidationCommand } from '../repo-search/engine/shell-command-policy.ts';
 import { z } from '../lib/zod.ts';
 
 const PREFLIGHT_MARKER = 'SIFTKIT_CHECK_PREFLIGHT:';
@@ -34,7 +34,14 @@ const PREFLIGHT_SCRIPT = [
 /** Why declared command checks cannot run in the check shell: a parse error or an unresolvable command name. */
 export async function findUnrunnableChecks(repoRoot: string, checks: readonly OrchestratorVerificationCheck[],
   abortSignal: AbortSignal): Promise<string[]> {
-  const commands = [...new Set(checks.flatMap((check) => (check.kind === 'command' ? [check.command] : [])))];
+  const distinct = new Set<string>();
+  for (const check of checks) {
+    if (check.kind !== 'command') continue;
+    const prepared = prepareValidationCommand(check.command);
+    if (!prepared.ok) return [prepared.reason];
+    distinct.add(prepared.command);
+  }
+  const commands = [...distinct];
   if (commands.length === 0) return [];
   const names = [...new Set(commands.flatMap(commandNames))];
   const stdinData = [...commands.map((command) => `S${command}\0`), ...names.map((name) => `N${name}\0`)].join('');

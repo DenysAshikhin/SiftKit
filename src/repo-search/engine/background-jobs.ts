@@ -5,6 +5,8 @@ import { copyText } from '../../lib/bounded-output.ts';
 import type { CapturedCommand } from '../../lib/captured-command.ts';
 import { keepOutput } from '../../output-digest/kept-output.ts';
 import { reportedOutput, startAgentCommand } from './agent-command.ts';
+import type { DisplaySelection } from './shell-command-policy.ts';
+import { selectedCheckOutput } from './validation-command-output-policy.ts';
 import type { WorkerJobSettlement, WorkerVerificationAttempt, WorkerVerificationEvidence } from './submission-gate.ts';
 
 const JOBS_PER_RUN = 2;
@@ -45,7 +47,14 @@ export class BackgroundJobSlots {
   }
 }
 
-type JobOutcome = { status: WorkerJobSettlement['status']; exitCode: number; elapsedMs: number; output: string; digest: string | null };
+type JobOutcome = {
+  status: WorkerJobSettlement['status']; exitCode: number; elapsedMs: number;
+  /** The original bounded capture retained for evidence and `job output`. */
+  output: string;
+  /** The requested display selection, applied before the stored tail limit. */
+  displayOutput: string;
+  digest: string | null;
+};
 
 type JobState = {
   readonly id: string;
@@ -54,6 +63,7 @@ type JobState = {
   readonly startedAtMs: number;
   readonly changedPaths: Set<string>;
   readonly verificationAttempt: WorkerVerificationAttempt | null;
+  readonly selection: DisplaySelection | undefined;
   stopRequested: boolean;
   /** Null once the job has ended, so its output window is free to collect. */
   running: CapturedCommand | null;
@@ -68,7 +78,7 @@ export type JobReply =
   | { ok: true; exitCode: number; output: string; digest: string | null; jobId?: string; completed?: boolean }
   | { ok: false; reason: string };
 
-export type StartJobInput = { command: string; cwd: string; timeoutMs: number; env: Record<string, string> };
+export type StartJobInput = { command: string; cwd: string; timeoutMs: number; env: Record<string, string>; selection?: DisplaySelection };
 
 /** Every background job of one run. Nothing it starts outlives `dispose`. */
 export class BackgroundJobs {
@@ -141,7 +151,7 @@ export class BackgroundJobs {
     }
     const state: JobState = {
       id: `j${this.nextId}`, command: input.command, timeoutMs: input.timeoutMs, startedAtMs: Date.now(), changedPaths: new Set(),
-      verificationAttempt,
+      verificationAttempt, selection: input.selection,
       stopRequested: false, running: command, outcome: null,
       completionDelivered: false,
     };
@@ -161,13 +171,16 @@ export class BackgroundJobs {
     try {
       const result = await command.result;
       const status: WorkerJobSettlement['status'] = result.timedOut ? 'timed_out' : job.stopRequested ? 'stopped' : 'completed';
-      const kept = keepOutput(reportedOutput(result), { tailChars: RESULT_MAX_CHARS, digestChars: DIGEST_MAX_CHARS }, result.droppedBytes);
+      const captured = reportedOutput(result);
+      const kept = keepOutput(captured, { tailChars: RESULT_MAX_CHARS, digestChars: DIGEST_MAX_CHARS }, result.droppedBytes);
       outcome = {
         status, exitCode: result.exitCode, elapsedMs: Date.now() - job.startedAtMs, ...kept,
+        displayOutput: job.selection === undefined ? kept.output : selectedCheckOutput(captured, job.selection, RESULT_MAX_CHARS, result.droppedBytes),
       };
     } catch (error) {
+      const output = error instanceof Error ? error.message : String(error);
       outcome = { status: 'failed', exitCode: 1, elapsedMs: Date.now() - job.startedAtMs, digest: null,
-        output: error instanceof Error ? error.message : String(error) };
+        output, displayOutput: output };
     }
     if (job.verificationAttempt !== null) {
       try {
@@ -226,7 +239,7 @@ export class BackgroundJobs {
 
   output(jobId: string): JobReply {
     const job = this.jobs.get(jobId);
-    return job === undefined ? this.unknown(jobId) : this.report(job);
+    return job === undefined ? this.unknown(jobId) : this.report(job, true);
   }
 
   takeCompletions(): string[] {
@@ -299,14 +312,15 @@ export class BackgroundJobs {
   }
 
   /** The status line comes last: a long result keeps its tail. */
-  private report(job: Job): JobReply {
+  private report(job: Job, originalOutput = false): JobReply {
     const { outcome } = job;
     const completed = outcome !== null;
     if (completed && !job.completionDelivered) {
       job.completionDelivered = true;
       this.forgetOldResults();
     }
-    const body = outcome === null ? copyText((job.running?.outputSoFar() ?? '').slice(-LIVE_TAIL_CHARS)) : outcome.output;
+    const runningOutput = copyText((job.running?.outputSoFar() ?? '').slice(-LIVE_TAIL_CHARS));
+    const body = outcome === null ? runningOutput : originalOutput ? outcome.output : outcome.displayOutput;
     const changed = job.changedPaths.size === 0 ? [] : [`Files this run wrote while it ran: ${[...job.changedPaths].join(', ')}`];
     return {
       ok: true, exitCode: outcome?.exitCode ?? 0, digest: outcome?.digest ?? null,
@@ -319,7 +333,9 @@ export class BackgroundJobs {
     const outcome = job.outcome;
     if (outcome === null) throw new Error(`Job ${job.id} has no completion.`);
     const digest = outcome.digest === null ? '' : `Digest:\n${outcome.digest.slice(-COMPLETION_DIGEST_CHARS)}`;
-    const tail = outcome.output.trim().slice(-COMPLETION_TAIL_CHARS) || '(no output)';
+    const output = outcome.displayOutput.trim();
+    const tail = (job.selection?.kind === 'head' || job.selection?.kind === 'range'
+      ? output.slice(0, COMPLETION_TAIL_CHARS) : output.slice(-COMPLETION_TAIL_CHARS)) || '(no output)';
     const text = [
       `Background job ${job.id} completed: ${this.shortCommand(job)}`,
       `exit ${outcome.exitCode} (${this.outcomeLabel(outcome)}) after ${formatSeconds(outcome.elapsedMs)}`,
@@ -328,4 +344,5 @@ export class BackgroundJobs {
     ].filter((part) => part.length > 0).join('\n');
     return text.length <= COMPLETION_MAX_CHARS ? text : `${text.slice(0, COMPLETION_MAX_CHARS - 1)}…`;
   }
+
 }

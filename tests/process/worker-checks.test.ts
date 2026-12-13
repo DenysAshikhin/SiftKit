@@ -34,6 +34,20 @@ test('interactive review covers only the declared command in the declared direct
   assert.equal(new WorkerChecks(root, checks, 'auto').requiresApproval(CHECK.command, 'src'), false);
 });
 
+test('a declared display filter still requires approval and evidence for the underlying check', async () => {
+  const root = makeRepository();
+  const check = { ...CHECK, command: 'npm test 2>&1 | tail -40' };
+  const checks = new WorkerChecks(root, [check], 'interactive');
+  assert.ok(checks.requiresApproval('npm test', '.'));
+  const attempt = await checks.start('npm test', root);
+  assert.ok(attempt);
+  await checks.settle(attempt, { status: 'completed', exitCode: 1, digest: 'failed', output: 'failed before the tail' });
+  const [result] = await checks.review();
+  assert.deepEqual(result?.check, check);
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.output, 'failed before the tail');
+});
+
 test('worker submission accepts a declared command from settled background evidence without rerunning checks', async (t) => {
   const root = makeRepository();
   let measured = 0;

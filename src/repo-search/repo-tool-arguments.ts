@@ -127,7 +127,7 @@ export const RunToolArgsSchema = z.object({
     .describe('Return at once with a job id and keep working; read the result with the job tool (default: false).')
     .optional(),
   escalate: z.boolean()
-    .describe('Manual review in place of an automatic refusal. The command skips the pre-approval command checks (a path outside the repository root, a command that only reads, cut check output, and the rest) and waits for a person to approve or deny it, in every approval mode; it never runs unchecked, and a call naming it is refused outright on a run with no approver. Use it only where a refusal blocked the exact command the task needs, never on ordinary commands.')
+    .describe('Manual review in place of an automatic refusal. The command skips the pre-approval command checks (a path outside the repository root, a command that only reads, an unsupported validation pipeline, and the rest) and waits for a person to approve or deny it, in every approval mode; it never runs unchecked, and a call naming it is refused outright on a run with no approver. Use it only where a refusal blocked the exact command the task needs, never on ordinary commands.')
     .optional(),
 }).strict();
 

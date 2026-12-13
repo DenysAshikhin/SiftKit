@@ -12,9 +12,12 @@ import { describeFileLines } from '../lib/source-lines.ts';
 import { DEFAULT_RUN_TIMEOUT_MS } from '../repo-search/engine/run-limits.ts';
 import { runAgentCommand } from '../repo-search/engine/agent-command.ts';
 import { resolveRepoScopedPath } from '../repo-search/engine/repo-paths.ts';
+import type { DisplaySelection } from '../repo-search/engine/shell-command-policy.ts';
+import { selectedCheckOutput } from '../repo-search/engine/validation-command-output-policy.ts';
 import { keepOutput } from '../output-digest/kept-output.ts';
 
 export const CHECK_OUTPUT_MAX_CHARS = 20_000;
+export const COMMAND_TAIL_CHARS = 4_000;
 const SNIPPET_LINE_TOLERANCE = 2;
 
 /** A check recorded without running: an evidence check awaiting review, or a denied command. */
@@ -31,6 +34,7 @@ export async function runVerificationCheck(input: {
   check: OrchestratorCommandCheck;
   abortSignal: AbortSignal;
   timeoutMs?: number;
+  selection?: DisplaySelection | null;
 }): Promise<OrchestratorCheckResult> {
   const { check } = input;
   const cwd = resolveRepoScopedPath(input.repoRoot, check.cwd);
@@ -39,8 +43,11 @@ export async function runVerificationCheck(input: {
     cwd: cwd.absolutePath, abortSignal: input.abortSignal, timeoutMs: input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
   });
   input.abortSignal.throwIfAborted();
-  return { check, executed: true, exitCode: result.exitCode, timedOut: result.timedOut,
-    ...keepOutput(result.output, { tailChars: CHECK_OUTPUT_MAX_CHARS, digestChars: CHECK_OUTPUT_MAX_CHARS }, result.droppedBytes) };
+  const kept = keepOutput(result.output, { tailChars: CHECK_OUTPUT_MAX_CHARS, digestChars: CHECK_OUTPUT_MAX_CHARS }, result.droppedBytes);
+  const output = input.selection
+    ? selectedCheckOutput(result.output, input.selection, COMMAND_TAIL_CHARS, result.droppedBytes)
+    : kept.output;
+  return { check, executed: true, exitCode: result.exitCode, timedOut: result.timedOut, output, digest: kept.digest };
 }
 
 function normalizeCode(text: string): string {

@@ -1,6 +1,8 @@
 import { IsolatedRuntime } from '../helpers/isolated-runtime.ts';
 import test, { after, before, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { executeRepoSearchRequest } from '../../src/repo-search/execute.ts';
@@ -49,13 +51,13 @@ function turnNewMessagesText(transcriptText: string): string {
 }
 
 async function runAgent(t: TestContext, mockResponses: MockPlannerResponseInput[], options: {
-  jobs?: BackgroundJobs; submissionGate?: SubmissionGate; maxTurns?: number; mockCommandResults?: Record<string, RepoSearchMockCommandResult>;
+  jobs?: BackgroundJobs; submissionGate?: SubmissionGate; maxTurns?: number; mockCommandResults?: Record<string, RepoSearchMockCommandResult>; repoRoot?: string;
 } = {}) {
   const slots = new BackgroundJobSlots();
   const jobs = options.jobs ?? new BackgroundJobs(slots);
   t.after(() => jobs.dispose());
   const result = await executeRepoSearchRequest({
-    presetId: 'repo-search', taskKind: 'repo-agent', prompt: 'use a background job', repoRoot: createManagedTempDir('siftkit-job-tool-'),
+    presetId: 'repo-search', taskKind: 'repo-agent', prompt: 'use a background job', repoRoot: options.repoRoot ?? createManagedTempDir('siftkit-job-tool-'),
     config: CONFIG, maxTurns: options.maxTurns ?? 12, allowedTools: [...INTERACTIVE_REPO_TOOL_NAMES], availableModels: ['mock'],
     mockResponses, mockCommandResults: options.mockCommandResults ?? {}, backgroundJobs: jobs, submissionGate: options.submissionGate,
   });
@@ -114,6 +116,23 @@ test('a normal long run is promoted after the short wait and remains controllabl
 
   assert.match(outputs[0] ?? '', /\[job j1 running for \d+ s\]/u);
   assert.match(task.finalOutput, /^second try\n\nBackground jobs killed because the run ended:/u);
+});
+
+test('a filtered validation background job captures the base command and selects only displayed lines', async (t) => {
+  const repoRoot = createManagedTempDir('siftkit-job-filter-');
+  t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ scripts: { test: 'node emit.js' } }), 'utf8');
+  fs.writeFileSync(path.join(repoRoot, 'emit.js'), "console.log('line-1'); console.log('line-2'); console.log('line-3');\n", 'utf8');
+  const { outputs, task } = await runAgent(t, [
+    call('run', { command: 'npm test | tail -2', background: true }),
+    call('job', { action: 'wait', jobId: 'j1', waitMs: 30_000 }),
+    ...repoAgentFinishResponses('done'),
+  ], { repoRoot });
+
+  assert.match(outputs[1] ?? '', /\[job j1 exited 0/u);
+  assert.match(outputs[1] ?? '', /line-2\r?\nline-3/u);
+  assert.doesNotMatch(outputs[1] ?? '', /line-1/u);
+  assert.equal(task.finalOutput, 'done');
 });
 
 test('a completed background job is delivered automatically exactly once', async (t) => {

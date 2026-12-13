@@ -25,7 +25,7 @@ import { runCli } from '../../src/cli/dispatch.ts';
 import { parseJsonText, parseJsonValueText } from '../../src/lib/json.ts';
 import type { JsonObject } from '../../src/lib/json-types.ts';
 import { z } from '../../src/lib/zod.ts';
-import { COMMAND_TAIL_CHARS } from '../../src/orchestrator/run.ts';
+import { COMMAND_TAIL_CHARS } from '../../src/orchestrator/verification.ts';
 import { ORCHESTRATOR_MAX_WRITE_PATHS } from '../../src/orchestrator/plan.ts';
 import type { MockPlannerResponseInput } from '../../src/planner-protocol/mock-response.ts';
 import { ALTERNATE_MODEL_PRESET_ID, DashboardModelQueueHarness } from '../helpers/dashboard-model-queue-harness.ts';
@@ -724,6 +724,37 @@ test('a run that outlives its time budget stops as budget_exhausted, even while 
 function replayCheckOutput(file: string, exitCode: number): string {
   return `node -e "process.stdout.write(require('node:fs').readFileSync('${file}', 'utf8')); process.exitCode = ${exitCode}"`;
 }
+
+test('a filtered run_check approves the underlying check once, then shows its real failure and selected lines', async (t) => {
+  const context = await startHarness(t, 'siftkit-filtered-check-');
+  const { engine, repo } = context;
+  fs.copyFileSync(digestFixturePath('pytest/fail.txt'), path.join(repo, 'pytest-fail.txt'));
+  fs.writeFileSync(path.join(repo, 'check.ts'), [
+    "import { appendFileSync, readFileSync } from 'node:fs';",
+    "appendFileSync('attempts.txt', 'ran\\n');",
+    "console.log(readFileSync('pytest-fail.txt', 'utf8'));",
+    "console.log('unselected line\\nlast line');",
+    'process.exitCode = 1;',
+  ].join('\n'));
+  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'node check.ts' }, type: 'module' }));
+  const command = 'npm test --silent';
+  engine.parent.push([tool('run_check', { command: command + ' 2>&1 | tail -1', cwd: '.' }),
+    { content: '{"status":"blocked","reason":"The check failed."}' }]);
+  const started = await startRun(context, 'interactive');
+  const following = followRun(context, started.runId);
+  const { approval } = await waitForApproval(context, started.runId);
+  assert.equal(approval?.kind, 'check');
+  assert.equal(approval.command, command);
+  const decided = await requestJson(`${context.baseUrl}/orchestrator/decide`, { method: 'POST',
+    body: JSON.stringify({ runId: started.runId, approvalId: approval.approvalId, decision: 'approve' }) });
+  assert.equal(decided.statusCode, 200);
+  await following;
+  const [result = ''] = engine.parentToolOutputs();
+  assert.match(result, /exit 1\nDigest of the whole output:\npytest: FAILED/u);
+  assert.match(result, /last line$/u);
+  assert.doesNotMatch(result, /unselected line/u);
+  assert.equal(fs.readFileSync(path.join(repo, 'attempts.txt'), 'utf8'), 'ran\n');
+});
 
 test('run_check leads its result with the digest of the whole check output', async (t) => {
   const context = await startHarness(t, 'siftkit-orchestrator-check-digest-');

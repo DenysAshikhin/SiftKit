@@ -1,23 +1,16 @@
-import { commandTexts } from './shell-command-policy.ts';
+import { copyText } from '../../lib/bounded-output.ts';
+import { isValidationCommand, selectDisplayLines, type DisplaySelection } from './shell-command-policy.ts';
 
-const VALIDATION_COMMAND_PATTERNS = [
-  /^(?:npm(?:\.cmd)?|pnpm(?:\.cmd)?|yarn(?:\.cmd)?|bun(?:\.exe)?)\s+(?:run\s+)?(?:test|build|lint|typecheck)(?::[a-z0-9_.-]+)?(?:\s|$)/iu,
-  /^node(?:\.exe)?\s+(?=[^;|]*--test(?:[=\s]|$))/iu,
-  /^(?:jest|vitest|mocha|ava|eslint|tsc)(?:\.cmd)?(?:\s|$)/iu,
-  /^(?:(?:npx|bunx)(?:\.cmd)?|pnpm(?:\.cmd)?\s+exec|yarn(?:\.cmd)?\s+exec)\s+(?:jest|vitest|mocha|ava|eslint|tsc|playwright|cypress)(?:\.cmd)?(?:\s|$)/iu,
-  /^(?:playwright(?:\.cmd)?\s+test|cypress(?:\.cmd)?\s+run)(?:\s|$)/iu,
-  /^(?:python(?:3)?(?:\.exe)?\s+-m\s+pytest|pytest(?:\.exe)?|ruff(?:\.exe)?(?:\s+check)?|mypy(?:\.exe)?|pyright(?:\.cmd)?)(?:\s|$)/iu,
-  /^dotnet(?:\.exe)?\s+(?:build|test)(?:\s|$)/iu,
-  /^cargo(?:\.exe)?\s+(?:build|test|check|clippy)(?:\s|$)/iu,
-  /^go(?:\.exe)?\s+(?:build|test|vet)(?:\s|$)/iu,
-  /^(?:\.?\/)?(?:gradle|gradlew)(?:\.bat)?\b.*\s(?::[a-z0-9_.-]+:)?(?:build|test|check)[a-z0-9_.-]*(?:\s|$)/iu,
-  /^(?:\.?\/)?(?:mvn|mvnw)(?:\.cmd)?\b.*\s(?:compile|package|test|verify|check)(?:\s|$)/iu,
-  /^cmake(?:\.exe)?\s+--build(?:\s|$)/iu,
-  /^ctest(?:\.exe)?(?:\s|$)/iu,
-] as const;
-
-export function isValidationCommand(command: string): boolean {
-  return commandTexts(command).some((text) => VALIDATION_COMMAND_PATTERNS.some((pattern) => pattern.test(text)));
+/** Select from the captured stream before limiting the displayed text. Never use it to decide the check result. */
+export function selectedCheckOutput(captured: string, selection: DisplaySelection, limit: number, droppedBytes: number): string {
+  const text = selectDisplayLines(captured, selection);
+  const warning = droppedBytes > 0 ? 'The capture window omitted bytes. Selected lines may be incomplete.\n' : '';
+  if (text.length + warning.length <= limit) return copyText(warning + text);
+  const marker = '[selected output truncated]';
+  const available = limit - warning.length - marker.length - 1;
+  const body = selection.kind === 'tail'
+    ? `${marker}\n${text.slice(-available)}` : `${text.slice(0, available)}\n${marker}`;
+  return copyText(warning + body);
 }
 
 function pluralizeLines(count: number): string {

@@ -400,7 +400,7 @@ export function buildAgentSystemPrompt(
     RUN_SHELL_GUIDANCE,
     '- Do not read, search, or edit anything under node_modules, including through `run`, unless the task explicitly asks for it.',
     '- Prefer forward slashes for paths (`dashboard/src`, `src/lib/foo.ts`), including inside `run` commands. If a native executable requires backslashes, JSON-escape each one as `\\\\`; an unescaped backslash in JSON can silently corrupt the argument.',
-    `- For test, build, lint, and typecheck commands you receive a digest and the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines. Avoid output redirection and tail pipelines.`,
+    `- For test, build, lint, and typecheck commands you receive a digest and the final ${REPO_AGENT_VALIDATION_OUTPUT_LINE_LIMIT} lines. A single terminal head, tail, or numeric sed line selection is allowed after capture; unsupported pipelines and redirections are rejected.`,
     '- Prefer `edit` (exact replacement) over `write` for existing files; use `write` only for new files or full rewrites.',
     '- Read a file before editing it; re-read after large edits to confirm the result.',
     '- Use `run` to verify changes (build, tests, lint) whenever a relevant check exists.',

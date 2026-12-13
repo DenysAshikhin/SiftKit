@@ -5,7 +5,8 @@ import path from 'node:path';
 
 import { UNFILTERED_CHECK_OUTPUT_RULE } from '../src/output-digest/types.ts';
 import {
-  commandNames, findPathsOutsideRepo, findRunScripts, findShellCommandProblem, findShellReadCommand, requiresManualReview,
+  commandNames, findPathsOutsideRepo, findRunScripts, findShellCommandProblem, findShellReadCommand, prepareValidationCommand,
+  requiresManualReview, selectDisplayLines,
 } from '../src/repo-search/engine/shell-command-policy.ts';
 import { resolveRepoSearchPlannerToolDefinitions } from '../src/repo-search/planner-protocol.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
@@ -17,6 +18,62 @@ function makeRoot(): string {
 }
 
 const run = (command: string) => ({ toolName: 'run' as const, args: { command } });
+
+test('prepares only a terminal display filter around one validation command', () => {
+  for (const [command, selection] of [
+    ['npm test 2>&1 | tail -40', { kind: 'tail', count: 40 }],
+    ['npm run lint | head -n 7', { kind: 'head', count: 7 }],
+    ["npm run typecheck | sed -n '3,9p'", { kind: 'range', first: 3, last: 9 }],
+    ['npm run check | tail -3', { kind: 'tail', count: 3 }],
+    ['./node_modules/.bin/tsc --noEmit | head -5', { kind: 'head', count: 5 }],
+    ['tsx ./src/test-runner/run-tests.ts | tail -2', { kind: 'tail', count: 2 }],
+  ] as const) {
+    assert.deepEqual(prepareValidationCommand(command), {
+      ok: true,
+      command: command.split(' | ')[0].replace(/\s+2>&1$/u, ''),
+      selection,
+    });
+  }
+  assert.deepEqual(prepareValidationCommand('npm test'), { ok: true, command: 'npm test', selection: null });
+});
+
+test('rejects ambiguous validation pipelines and shell actions', () => {
+  for (const command of [
+    'npm test | grep fail',
+    'npm test | tail -n 5 | head -n 2',
+    'npm test | tail --lines=5',
+    'npm test | tail -n 0',
+    'npm test | sed -n 3,9p extra',
+    'npm test -- "$(echo field)" | head -4',
+    'npm test -- hi # | tail -2',
+    'npm test 2>&1 foo | tail -4',
+    'npm test 3>&1 | tail -4',
+    'pnpm run test > failed.log',
+    'py -m mypy src | grep error',
+    'npm test | tail -N 4',
+    'npm test | sed -n 3,9P',
+    'npm test -- ${name:-$(echo hi)} | head -3',
+    'output=$(npm test | tail -5)',
+  ]) {
+    const prepared = prepareValidationCommand(command);
+    assert.equal(prepared.ok, false, command);
+  }
+  assert.deepEqual(prepareValidationCommand('echo "npm test | grep fail"'), {
+    ok: true,
+    command: 'echo "npm test | grep fail"',
+    selection: null,
+  });
+});
+
+test('selects display lines with one-based inclusive line semantics', () => {
+  const output = 'one\ntwo\nthree\nfour\nfive\n';
+  assert.equal(selectDisplayLines(output, { kind: 'head', count: 2 }), 'one\ntwo\n');
+  assert.equal(selectDisplayLines(output, { kind: 'tail', count: 2 }), 'four\nfive\n');
+  assert.equal(selectDisplayLines(output, { kind: 'range', first: 2, last: 4 }), 'two\nthree\nfour\n');
+  assert.equal(selectDisplayLines('one\ntwo', { kind: 'tail', count: 5 }), 'one\ntwo');
+  assert.equal(selectDisplayLines('a\r\nb\rc\n\n', { kind: 'tail', count: 3 }), 'b\rc\n\n');
+  assert.equal(selectDisplayLines('abc\n'.repeat(10000), { kind: 'range', first: 10000, last: 10001 }), 'abc\n');
+});
 
 // `escalate: true` is the agent asking a person instead of being refused; only a `run` call can ask.
 test('requiresManualReview reads only the escalate flag on a run call', () => {
@@ -109,7 +166,6 @@ test('a run_check cwd and command are judged from that cwd', () => {
 test('a test, build, lint, or typecheck command may not have its output cut', () => {
   const root = makeRoot();
   for (const [command, filter] of [
-    ['node ./src/test-runner/run-tests.ts orchestrator 2>&1 | tail -40', 'tail'],
     ['npm run typecheck | grep error', 'grep'],
     ['npm test > out.txt', '>'],
     ['npm run lint 2>&1 | tee log.txt; tail -20 log.txt', 'tee'],
@@ -117,8 +173,6 @@ test('a test, build, lint, or typecheck command may not have its output cut', ()
     ['out=$(npm test 2>&1 | tail -5)', 'tail'],
     ['for i in 1 2 3; do node --test tests/a.test.ts > /dev/null; done', '>'],
     ['./node_modules/.bin/tsc --noEmit | grep error', 'grep'],
-    ['python -m pytest | tail -5', 'tail'],
-    ['FOO=1 npm test | tail -5', 'tail'],
     ['npm test > /dev/null', '>'],
     ['npm test &> log.txt', '&>'],
     ['sleep 5 & npm test | head', 'head'],
@@ -130,7 +184,14 @@ test('a test, build, lint, or typecheck command may not have its output cut', ()
     // Real case (run 560566c3): workers looped a suite through Out-Null and Select-String only to see whether it was flaky.
     assert.match(problem, /To repeat a check, run it again; each run gets its own digest./u);
   }
-  assert.ok(findShellCommandProblem({ toolName: 'run_check', args: { command: 'npm test | tail -5', cwd: '.' } }, root) !== null);
+  for (const command of [
+    'node ./src/test-runner/run-tests.ts orchestrator 2>&1 | tail -40',
+    'python -m pytest | tail -5',
+    'FOO=1 npm test | tail -5',
+  ]) {
+    assert.equal(findShellCommandProblem(run(command), root), null, command);
+  }
+  assert.equal(findShellCommandProblem({ toolName: 'run_check', args: { command: 'npm test | tail -5', cwd: '.' } }, root), null);
 });
 
 test('unfiltered checks and filtered non-check commands are allowed', () => {

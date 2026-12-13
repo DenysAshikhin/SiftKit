@@ -11,7 +11,14 @@ import { resolveRepoScopedDirectory, resolveRepoScopedPath } from './repo-paths.
  * One bash statement: its tokens with quotes removed, where each token starts in its text, the text with quoted
  * content blanked, and which tokens start a command (after a pipe, `(`, `{`, `$(`, a backtick, or assignments).
  */
-type Statement = { tokens: string[]; offsets: number[]; bare: string; commandStarts: number[] };
+type Statement = {
+  tokens: string[];
+  offsets: number[];
+  bare: string;
+  commandStarts: number[];
+  pipeOffsets: number[];
+  unsafeFilter: boolean;
+};
 
 const LOCATION_COMMANDS = new Set(['cd', 'pushd']);
 // A drive path `C:\…` or `C:/…`, or Git Bash's `/c/…`.
@@ -26,10 +33,22 @@ const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'un
 // Reserved words that are never a command: closers, and compound heads whose words are not commands.
 const NOT_COMMANDS = new Set(['fi', 'done', 'esac', 'for', 'case', 'select', 'function']);
 // A check as a command runs it: the executable, by name or path, and the arguments that make it a check.
-const CHECK_INVOCATION = new RegExp(String.raw`^(?:[^\s|]*[\\/])?(?:(?:node|tsx)(?:\s+[^\s|]+)*?\s+[^\s|]*run-tests\.ts|node\s+--test`
-  + String.raw`|npm(?:\.cmd)?\s+(?:run\s+)?(?:test|lint|typecheck|build|check)[\w:-]*|(?:python3?|py)\s+-m\s+(?:pytest|mypy)`
-  + String.raw`|tsc|vitest|eslint|jest|playwright|pytest|mypy|pyright|ruff|msbuild`
-  + String.raw`|cargo\s+(?:test|build|check|clippy)|go\s+(?:test|build|vet)|dotnet\s+(?:test|build))(?![\w.-])`, 'iu');
+const VALIDATION_COMMAND_PATTERNS = [
+  /^(?:npm(?:\.cmd)?|pnpm(?:\.cmd)?|yarn(?:\.cmd)?|bun(?:\.exe)?)\s+(?:run\s+)?(?:test|build|lint|typecheck|check)[\w:.-]*(?:\s|$)/iu,
+  /^(?:(?:node|tsx)(?:\.exe)?\s+[^;|]*run-tests\.ts(?:\s|$)|node(?:\.exe)?\s+(?=[^;|]*--test(?:[=\s]|$)))/iu,
+  /^(?:jest|vitest|mocha|ava|eslint|tsc)(?:\.cmd)?(?:\s|$)/iu,
+  /^(?:(?:npx|bunx)(?:\.cmd)?|pnpm(?:\.cmd)?\s+exec|yarn(?:\.cmd)?\s+exec)\s+(?:jest|vitest|mocha|ava|eslint|tsc|playwright|cypress)(?:\.cmd)?(?:\s|$)/iu,
+  /^(?:playwright(?:\.cmd)?|cypress(?:\.cmd)?\s+run)(?:\s|$)/iu,
+  /^(?:(?:python3?|py)(?:\.exe)?\s+-m\s+(?:pytest|mypy)|pytest(?:\.exe)?|ruff(?:\.exe)?(?:\s+check)?|mypy(?:\.exe)?|pyright(?:\.cmd)?)(?:\s|$)/iu,
+  /^dotnet(?:\.exe)?\s+(?:build|test)(?:\s|$)/iu,
+  /^cargo(?:\.exe)?\s+(?:build|test|check|clippy)(?:\s|$)/iu,
+  /^go(?:\.exe)?\s+(?:build|test|vet)(?:\s|$)/iu,
+  /^(?:\.?\/)?(?:gradle|gradlew)(?:\.bat)?\b.*\s(?::[a-z0-9_.-]+:)?(?:build|test|check)[a-z0-9_.-]*(?:\s|$)/iu,
+  /^(?:\.?\/)?(?:mvn|mvnw)(?:\.cmd)?\b.*\s(?:compile|package|test|verify|check)(?:\s|$)/iu,
+  /^cmake(?:\.exe)?\s+--build(?:\s|$)/iu,
+  /^ctest(?:\.exe)?(?:\s|$)/iu,
+  /^msbuild(?:\.exe)?(?:\s|$)/iu,
+] as const;
 // A redirect into a file (`>`, `>>`, `&>`, `2>`); `2>&1` and `>&2` only merge streams.
 const FILE_REDIRECT = String.raw`(?<![\w-])\d?(&?>>?)(?!&)`;
 const OUTPUT_CUT = new RegExp(String.raw`\|&?\s*(tail|head|grep|egrep|fgrep|sed|awk|tee|cut|sort|uniq|wc|less|more)(?![\w-])|${FILE_REDIRECT}`, 'u');
@@ -57,6 +76,8 @@ function splitStatements(command: string): Statement[] {
   let tokens: string[] = [];
   let offsets: number[] = [];
   let commandStarts: number[] = [];
+  let pipeOffsets: number[] = [];
+  let unsafeFilter = false;
   let atCommandStart = true;
   let token = '';
   let tokenStart: number | null = null;
@@ -76,10 +97,14 @@ function splitStatements(command: string): Statement[] {
   };
   const endStatement = (): void => {
     endToken();
-    if (tokens.length > 0) statements.push({ tokens, offsets, bare, commandStarts });
+    if (tokens.length > 0) {
+      statements.push({ tokens, offsets, bare, commandStarts, pipeOffsets, unsafeFilter: unsafeFilter || quote !== null });
+    }
     tokens = [];
     offsets = [];
     commandStarts = [];
+    pipeOffsets = [];
+    unsafeFilter = false;
     atCommandStart = true;
     bare = '';
   };
@@ -87,6 +112,8 @@ function splitStatements(command: string): Statement[] {
     const char = command.charAt(index);
     const next = command.charAt(index + 1);
     if (quote !== null) {
+      if (quote === '"' && char === '$' && next === '(') unsafeFilter = true;
+      if (quote === '"' && char === '`') unsafeFilter = true;
       if (char === '\\' && quote === '"' && /["\\$`]/u.test(next)) {
         token += next;
         index += 1;
@@ -111,16 +138,19 @@ function splitStatements(command: string): Statement[] {
       tokenStart ??= bare.length;
       bare += ' ';
     } else if (pair === '&&' || pair === '||') {
+      unsafeFilter = true;
       endStatement();
       index += 1;
     } else if (char === ';' || char === '\n' || char === '\r' || (char === '&' && next !== '>' && !/[<>|]/u.test(command.charAt(index - 1)))) {
       endStatement();
     } else if (pair === '$(') {
+      unsafeFilter = true;
       endToken();
       bare += pair;
       index += 1;
       atCommandStart = true;
     } else if (pair === '${') {
+      unsafeFilter = true;
       const close = command.indexOf('}', index);
       const end = close < 0 ? command.length : close + 1;
       tokenStart ??= bare.length;
@@ -128,6 +158,12 @@ function splitStatements(command: string): Statement[] {
       bare += command.slice(index, end);
       index = end - 1;
     } else {
+      if (char === '#' && (index === 0 || /\s/u.test(command.charAt(index - 1)))) unsafeFilter = true;
+      if (char === '<') unsafeFilter = true;
+      if (char === '>') {
+        const streamMerge = /(?:^|\s)2$/u.test(command.slice(0, index)) && /^>&1\s*\|/u.test(command.slice(index));
+        if (!streamMerge) unsafeFilter = true;
+      }
       if (/[\s|(){}`]/u.test(char)) {
         endToken();
       } else {
@@ -135,7 +171,12 @@ function splitStatements(command: string): Statement[] {
         token += char;
       }
       bare += char;
-      if (char === '`') inBacktick = !inBacktick;
+      if (char === '`') {
+        inBacktick = !inBacktick;
+        unsafeFilter = true;
+      }
+      if (char === '|' && next !== '|') pipeOffsets.push(index);
+      if (char === '(' || char === ')' || char === '{' || char === '}') unsafeFilter = true;
       if (char === '|' || char === '(' || char === '{' || (char === '`' && inBacktick)) atCommandStart = true;
     }
   }
@@ -217,20 +258,116 @@ export function commandTexts(command: string): string[] {
   return commandWords(command).map((words) => words.join(' '));
 }
 
-/** A check run as a command whose output the rest of its statement pipes or redirects away. */
-function findCutCheckOutput(command: string): string | null {
-  for (const statement of splitStatements(command)) {
-    const { offsets, bare } = statement;
-    for (const { head } of statementCommands(statement)) {
-      const offset = offsets[head];
-      if (offset === undefined) continue;
-      const check = CHECK_INVOCATION.exec(bare.slice(offset));
-      if (check === null) continue;
-      const cut = OUTPUT_CUT.exec(bare.slice(offset + check[0].length));
-      if (cut !== null) return `\`${cut[1] ?? cut[2] ?? ''}\` cuts the output of a test, build, lint, or typecheck command. ${UNFILTERED_CHECK_OUTPUT_RULE}`;
+export type DisplaySelection =
+  | { kind: 'head' | 'tail'; count: number }
+  | { kind: 'range'; first: number; last: number };
+
+export type PreparedValidationCommand =
+  | { ok: true; command: string; selection: DisplaySelection | null }
+  | { ok: false; reason: string };
+
+function isValidationText(text: string): boolean {
+  const command = text.replace(/^[^\s|]*[\\/](?=[^\s|]*\s|$)/u, '');
+  return VALIDATION_COMMAND_PATTERNS.some((pattern) => pattern.test(command));
+}
+
+/** Whether a command contains one of the validation command families understood by the digest. */
+export function isValidationCommand(command: string): boolean {
+  return commandTexts(command).some(isValidationText);
+}
+
+function oneValidationCommand(command: string): boolean {
+  const texts = commandTexts(command);
+  return texts.length === 1 && isValidationText(texts[0] ?? '');
+}
+
+function parseDisplaySelection(command: string): DisplaySelection | null {
+  const headTail = /^(head|tail)\s+(-\d+|-n\s+\d+)$/u.exec(command.trim());
+  if (headTail !== null) {
+    const countText = headTail[2]?.replace(/^-n\s+/u, '').replace(/^-/u, '');
+    const count = Number(countText);
+    if (Number.isSafeInteger(count) && count > 0) {
+      return { kind: headTail[1] === 'head' ? 'head' : 'tail', count };
+    }
+    return null;
+  }
+  const sed = /^sed\s+-n\s+(['"]?)(\d+),(\d+)p\1$/u.exec(command.trim());
+  if (sed !== null) {
+    const first = Number(sed[2]);
+    const last = Number(sed[3]);
+    if (Number.isSafeInteger(first) && Number.isSafeInteger(last) && first > 0 && last >= first) {
+      return { kind: 'range', first, last };
     }
   }
   return null;
+}
+
+function validationProblem(command: string, fallback: string): string {
+  const cut = OUTPUT_CUT.exec(command);
+  const named = cut?.[1] ?? cut?.[2] ?? fallback;
+  return `\`${named}\` cuts the output of a test, build, lint, or typecheck command. ${UNFILTERED_CHECK_OUTPUT_RULE}`;
+}
+
+/** Parses the only display filters permitted after a recognized validation command. */
+export function prepareValidationCommand(command: string): PreparedValidationCommand {
+  const statements = splitStatements(command);
+  let hasCheck = false;
+  for (const statement of statements) {
+    for (const { head, end } of statementCommands(statement)) {
+      if (!isValidationText(statement.tokens.slice(head, end).join(' '))) continue;
+      hasCheck = true;
+      const rest = statement.bare.slice(statement.offsets[head]);
+      if (statement.pipeOffsets.length === 0 && OUTPUT_CUT.test(rest)) {
+        return { ok: false, reason: validationProblem(rest, 'redirect') };
+      }
+    }
+  }
+  if (!hasCheck) return { ok: true, command, selection: null };
+  const syntax = statements[0];
+  // Compound commands without a display pipeline retain their existing shell behaviour.
+  const pipeOffsets = statements.flatMap((statement) => statement.pipeOffsets);
+  if (pipeOffsets.length === 0) return { ok: true, command, selection: null };
+  if (statements.length !== 1 || syntax === undefined || syntax.unsafeFilter
+    || pipeOffsets.length !== 1) {
+    return { ok: false, reason: validationProblem(command, 'shell syntax') };
+  }
+
+  const pipe = pipeOffsets[0];
+  const left = command.slice(0, pipe).trim();
+  const right = command.slice(pipe + 1).trim();
+  const selection = parseDisplaySelection(right);
+  const base = left.replace(/\s+2>&1$/u, '');
+  if (selection === null || !oneValidationCommand(base)) {
+    return { ok: false, reason: validationProblem(command, right.split(/\s/u)[0] || 'pipeline') };
+  }
+  // Both streams are captured by the runner, so the executed command need not merge them itself.
+  return { ok: true, command: base, selection };
+}
+
+/** Keep original line endings and scan at most twice, without materializing every line. */
+export function selectDisplayLines(output: string, selection: DisplaySelection): string {
+  const endings = /\r\n?|\n/gu;
+  let skip = selection.kind === 'range' ? selection.first - 1 : 0;
+  if (selection.kind === 'tail') {
+    let lines = /[\r\n]$/u.test(output) ? 0 : 1;
+    while (endings.test(output)) lines += 1;
+    skip = Math.max(0, lines - selection.count);
+  }
+  for (let line = 0; line < skip; line += 1) {
+    if (!endings.test(output)) return '';
+  }
+  const start = endings.lastIndex;
+  const take = selection.kind === 'range' ? selection.last - skip : selection.count;
+  for (let line = 0; line < take; line += 1) {
+    if (!endings.test(output)) return output.slice(start);
+  }
+  return output.slice(start, endings.lastIndex);
+}
+
+/** A check run as a command whose output the rest of its statement pipes or redirects away. */
+function findCutCheckOutput(command: string): string | null {
+  const prepared = prepareValidationCommand(command);
+  return prepared.ok ? null : prepared.reason;
 }
 
 /** A redirect to `nul`, which in bash writes a file of that name into the repository. */

@@ -6,6 +6,7 @@ import { copyText } from '../lib/bounded-output.ts';
 import { CHECK_OUTPUT_MAX_CHARS, unexecutedCheck } from './verification.ts';
 import { checkpointWorkspace, fingerprintWorkspace } from './workspace.ts';
 import { resolveRepoScopedPath } from '../repo-search/engine/repo-paths.ts';
+import { prepareValidationCommand } from '../repo-search/engine/shell-command-policy.ts';
 import type {
   WorkerJobSettlement,
   WorkerVerificationAttempt,
@@ -47,8 +48,10 @@ export class WorkerChecks implements WorkerVerificationEvidence {
     this.approval = approval;
     this.checks = checks.map((check) => {
       if (check.kind !== 'command') return { check, key: null };
+      const prepared = prepareValidationCommand(check.command);
+      if (!prepared.ok) throw new Error(prepared.reason);
       const cwd = resolveRepoScopedPath(repoRoot, check.cwd);
-      return { check, key: cwd === null ? null : checkKey(check.command, cwd.absolutePath) };
+      return { check, key: cwd === null ? null : checkKey(prepared.command, cwd.absolutePath) };
     });
   }
 

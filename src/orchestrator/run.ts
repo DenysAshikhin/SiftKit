@@ -43,6 +43,7 @@ import { PresetCatalog } from '../preset-catalog.ts';
 import { PresetSystemContextBuilder } from '../preset-system-context.ts';
 import type { OrchestratorToolHost, OrchestratorToolOutcome } from '../repo-search/engine/orchestrator-tool-host.ts';
 import { resolveRepoScopedPath } from '../repo-search/engine/repo-paths.ts';
+import { prepareValidationCommand } from '../repo-search/engine/shell-command-policy.ts';
 import { findStatusTextProblem } from '../repo-search/status-text.ts';
 import type { SubmissionGate, SubmissionVerdict } from '../repo-search/engine/submission-gate.ts';
 import { taskPassed } from '../repo-search/engine/task-loop-support.ts';
@@ -70,7 +71,7 @@ import { findReviewProblems } from './review.ts';
 import { describeSchedule, dispatchProblem, orchestratorWorkers, type PlanWorker } from './scheduler.ts';
 import { WorkerSubmission } from './submission.ts';
 import { WorkerChecks } from './worker-checks.ts';
-import { runVerificationCheck, unexecutedCheck } from './verification.ts';
+import { COMMAND_TAIL_CHARS, runVerificationCheck, unexecutedCheck } from './verification.ts';
 import { startOrchestratorChild, toChildOutcome } from './workers.ts';
 import {
   captureWorkspace,
@@ -91,8 +92,6 @@ import {
 
 /** No turn count ends the orchestrator: its budget does. The engine still needs a finite limit, far above any real run. */
 const PARENT_TURN_CEILING = 1_000_000;
-/** How much of a command's output tail the orchestrator reads back, after the check's digest. */
-export const COMMAND_TAIL_CHARS = 4_000;
 /** How many restored paths a rollback's result lists. */
 const RESTORED_PATHS_SHOWN = 20;
 
@@ -837,26 +836,32 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
   }
 
   /** Runs command checks in order; in an interactive run the person approves each one before it runs. */
-  private async runChecks(checks: readonly OrchestratorVerificationCheck[], taskId: string | null): Promise<OrchestratorCheckResult[]> {
+  private async runChecks(checks: readonly OrchestratorVerificationCheck[]): Promise<OrchestratorCheckResult[]> {
     const results: OrchestratorCheckResult[] = [];
     for (const check of checks) {
       if (check.kind === 'evidence') {
         results.push(unexecutedCheck(check, ''));
         continue;
       }
+      const prepared = prepareValidationCommand(check.command);
+      if (!prepared.ok) {
+        results.push(unexecutedCheck(check, prepared.reason));
+        continue;
+      }
+      const executed = { ...check, command: prepared.command };
       const decision: ContinuingDecision = this.request.approval === 'interactive'
-        ? await this.askUser({ kind: 'check', approvalId: randomUUID(), taskId, command: check.command, cwd: check.cwd })
+        ? await this.askUser({ kind: 'check', approvalId: randomUUID(), taskId: null, command: executed.command, cwd: executed.cwd })
         : { decision: 'approve' };
       results.push(decision.decision === 'deny'
-        ? unexecutedCheck(check, `Not run: ${decision.reason}`)
-        : await runVerificationCheck({ repoRoot: this.request.repoRoot, check, abortSignal: this.signal }));
+        ? unexecutedCheck(executed, `Not run: ${decision.reason}`)
+        : await runVerificationCheck({ repoRoot: this.request.repoRoot, check: executed, abortSignal: this.signal, selection: prepared.selection }));
     }
     return results;
   }
 
   /** Runs `checks` under exclusive repository ownership with the parent's model released. */
   private runOwnedChecks(checks: readonly OrchestratorVerificationCheck[]): Promise<OrchestratorCheckResult[]> {
-    return this.withModelReleased(() => this.withRepository(() => this.runChecks(checks, null)));
+    return this.withModelReleased(() => this.withRepository(() => this.runChecks(checks)));
   }
 
   private async runCheck(args: OrchestratorRunCheckArgs): Promise<OrchestratorToolOutcome> {
@@ -869,7 +874,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     if (result === undefined) throw new Error('A check run returned no result.');
     const status = !result.executed ? 'not run' : result.timedOut ? 'timed out' : `exit ${result.exitCode ?? 'unknown'}`;
     const ok = orchestratorCheckFailure(result) === null;
-    if (ok) this.passedRunChecks.push(args.command);
+    if (ok && result.check.kind === 'command') this.passedRunChecks.push(result.check.command);
     return { ok, output: `${status}\n${renderCheckOutput(result, COMMAND_TAIL_CHARS)}` };
   }
 
