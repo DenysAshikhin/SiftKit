@@ -59,7 +59,9 @@
     "lint:fix": "eslint . --fix --cache --cache-location .eslintcache"
   },
   "devDependencies": {
+    "@anush008/tokenizers": "0.6.0",
     "@eslint/js": "^9.39.4",
+    "@huggingface/jinja": "0.5.13",
     "@testing-library/react": "^16.3.2",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^26.6.4",

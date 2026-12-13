@@ -23,16 +23,11 @@ Compare live follow-up calls, file attribution mistakes, edit failures and task 
 
 Benchmark comparable live tasks with the fixed tool set. Compare rendered and generated tokens, invalid calls, retries, total calls, elapsed time and task success. Check whether incremental planning increases round trips or misses dependencies.
 
-## 8A. Use exact incremental prompt counts
+## 8A. Validate live prompt counts and switch budgeting
 
-Use one resident, model-independent incremental counter for budgeting and reporting. Replace estimates and drift allowances only after live parity. Do not use fixed overlap or periodic recalibration.
+Compare incremental token IDs with full encoding and counts with actual generation usage for each backend configuration. Cover text, tools, preserved reasoning, edits, compaction and live image embeddings. Verify the active template, generation markers and image positions. TabbyAPI's chat-form token endpoint omits the generation prompt.
 
-1. Prepare the entire prompt exactly as generation does, including tool order, preserved reasoning, generation markers, special tokens and image positions. Compare rendered content rather than assuming appended messages leave earlier text unchanged.
-2. Discover boundaries from the active tokenizer. The prototype used independent special tokens with exact source offsets and excluded ambiguous markers, normalization-dependent matches, whitespace stripping and overlapping token definitions. Cache cumulative counts at safe offsets. Keep the original text to avoid decode and re-encode errors.
-3. Find the common prefix and reuse counts through its last verified boundary. Encode the remaining original text. If no safe boundary exists, encode the whole rendered prompt. Invalidate on changes to the model, tokenizer, template, tool definitions, rendering settings or compacted history.
-4. Require parity with actual generation before enabling this for a backend configuration. Full tokenization can resolve uncertain boundaries only when the rendered input is correct. If rendering cannot be reproduced, request an authoritative count from the backend or explicitly report that exact preflight is unavailable. Never label an estimate exact.
-
-TabbyAPI's `/props` can expose the active template, but its chat-form `/v1/token/encode` forces the generation prompt off. Verify live text, tools, images, edits and compaction against generation usage. Test live image embeddings.
+Only after parity, use one resident counter for budgeting and reporting. Remove estimates and drift allowances. If rendering cannot be reproduced, request an authoritative backend count or report that exact preflight is unavailable. Use a maintained tokenizer binding before shipping.
 
 ## 8B. Derive run and task outcomes from recorded evidence
 
