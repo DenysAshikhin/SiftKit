@@ -994,8 +994,9 @@ test('a preset without a disk cache is terminated without an unload', async () =
 
 const RAM_DISK = { RamDiskCache: true, RamDiskCacheGiB: 11, CacheAuto: false, CacheRam: 512 } as const;
 const RAM_DISK_MODEL_CONFIG = {
-  architectures: ['Qwen3NextForCausalLM'],
+  architectures: ['Qwen4ExpForConditionalGeneration'],
   text_config: {
+    indexer_head_dim: 128, indexer_compress_ratio: 4, hidden_size: 2560, ple_layer_ids: [2],
     layer_types: Array.from({ length: 12 }, () => ['linear_attention', 'linear_attention', 'linear_attention', 'full_attention']).flat(),
     num_attention_heads: 16, num_key_value_heads: 2, head_dim: 256,
     linear_num_key_heads: 16, linear_num_value_heads: 48, linear_key_head_dim: 128, linear_value_head_dim: 128,
@@ -1013,11 +1014,16 @@ test('a RAM-disk preset readies the disk before its engine launches and caches i
   await withTempEnv(async (root) => {
     writeRamDiskModelConfig(root);
     await using fixture = await createManagedTabbyFixture(root, 'managed-tabby-ram-disk');
-    const preset = { ...fixture.exl3Preset, ...RAM_DISK, id: 'next' };
+    const preset = { ...fixture.exl3Preset, ...RAM_DISK, id: 'next', NumCtx: 262_144, KvCacheQuantization: 'f16' as const };
     fixture.runtime.replaceModelPresets([preset]);
     await fixture.runtime.ensurePresetReady(preset);
     assert.deepEqual(fixture.ramDisk.calls, ['find', `create S ${String(requiredRamDiskBytes([11]))}`]);
-    assert.equal(launchEngineVariables(fixture.launcher.launches.at(-1)).TABBY_MEMORY_DISK_CACHE_DIR, 'S:\\next');
+    const environment = launchEngineVariables(fixture.launcher.launches.at(-1));
+    assert.equal(environment.TABBY_MEMORY_DISK_CACHE_DIR, 'S:\\next');
+    assert.equal(environment.TABBY_MEMORY_DISK_CACHE_SIZE, '11264');
+    assert.equal(environment.TABBY_MODEL_CACHE_SIZE, '262144');
+    assert.equal(environment.TABBY_MEMORY_SYSMEM_KV_CACHE, '14');
+    assert.equal(environment.TABBY_MEMORY_SYSMEM_RECURRENT_CACHE, '57');
   });
 });
 

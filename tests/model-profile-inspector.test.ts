@@ -164,12 +164,12 @@ test('QSA sizing and offload use the same indexed and interval layer schedules',
     { ...dimensions, full_attention_interval: 2 },
     { ...dimensions, layer_types: ['linear_attention', 'indexed_attention', 'linear_attention', 'full_attention'] },
   ]) {
-    const config = { architectures: ['Qwen4ExpForConditionalGeneration'], text_config };
+    const config = { architectures: ['Qwen4ExpForConditionalGeneration'], text_config: { ...text_config, indexer_head_dim: 128 } };
     withModelDirectory({ 'config.json': JSON.stringify(config) }, directory => {
       const profile = inspectModelDirectory(directory);
       assert.equal(profile.recurrent, true);
       assert.equal(profile.offloadableKvLayers, 2);
-      assert.deepEqual(profile.cacheGeometry, { attentionLayers: 2, kvTokenDim: 512, mtpLayers: 1, recurrentSnapshotBytes: 3_309_568 });
+      assert.deepEqual(profile.cacheGeometry, { attentionLayers: 2, kvTokenDim: 512, mtpLayers: 1, recurrentSnapshotBytes: 3_309_568, qsaBytesPerTokenPerLayer: 64 });
     });
   }
   assert.throws(() => geometryOf({ architectures: ['Qwen4ForCausalLM'], num_hidden_layers: 3, layer_types }), /layer_types/u);
@@ -218,4 +218,25 @@ test('cache geometry names why it cannot be derived', () => {
   const { linear_conv_kernel_dim: _dropped, ...noKernel } = HYBRID_TEXT_CONFIG;
   assert.equal(geometryOf({ architectures: ['Qwen3NextForCausalLM'], text_config: noKernel }),
     'config.json has no linear_conv_kernel_dim');
+});
+test('RAM-disk checkpoints include the convolution and token history of each PLE layer', () => {
+  const geometry = geometryOf({
+    architectures: ['Qwen4ExpForConditionalGeneration'],
+    text_config: { ...HYBRID_TEXT_CONFIG, indexer_head_dim: 128, hidden_size: 2560, ple_layer_ids: [2, 3] },
+  });
+  assert.ok(geometry && typeof geometry !== 'string');
+  assert.equal(geometry.pleSnapshotBytes, 2 * 184_336);
+});
+
+test('QSA pooled index keys use the model head dimension and compression ratio', () => {
+  const config = { architectures: ['Qwen4ForCausalLM'], ...HYBRID_TEXT_CONFIG };
+  const geometry = geometryOf({ ...config, indexer_head_dim: 128, indexer_compress_ratio: 8 });
+  assert.ok(geometry && typeof geometry !== 'string');
+  assert.equal(geometry.qsaBytesPerTokenPerLayer, 32);
+  const defaults = geometryOf(config);
+  assert.ok(defaults && typeof defaults !== 'string');
+  assert.equal(defaults.qsaBytesPerTokenPerLayer, 128);
+  const dense = geometryOf({ ...config, architectures: ['Qwen3NextForCausalLM'], indexer_head_dim: 128 });
+  assert.ok(dense && typeof dense !== 'string');
+  assert.equal(dense.qsaBytesPerTokenPerLayer, undefined);
 });

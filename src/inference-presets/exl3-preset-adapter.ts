@@ -8,7 +8,13 @@ import {
   type PresetRequestDefaults,
 } from './preset-compatibility.ts';
 import { readModelCapabilities, readTemplateThinking } from './model-profile-inspector.ts';
-import { MIB_PER_GIB, RAM_DISK_STAGING_CONTEXTS, resolveCacheTierSizes, type CacheTierSizes } from './cache-sizing.ts';
+import {
+  EXL3_CACHE_PAGE_TOKENS,
+  MIB_PER_GIB,
+  resolveCacheTierSizes,
+  resolveRamDiskStagingSizes,
+  type CacheTierSizes,
+} from './cache-sizing.ts';
 
 /** A profile with no ModelPath declares no loading identity, e.g. a model already served externally. */
 export class MissingModelPathError extends Error {
@@ -134,7 +140,7 @@ export class Exl3PresetAdapter {
     const request = {
       model_name: relativeModelPath.replaceAll('\\', '/'),
       max_seq_len: preset.NumCtx,
-      cache_size: Math.ceil(preset.NumCtx / 256) * 256,
+      cache_size: Math.ceil(preset.NumCtx / EXL3_CACHE_PAGE_TOKENS) * EXL3_CACHE_PAGE_TOKENS,
       cache_mode: modes.cache.mode,
       chunk_size: preset.UBatchSize,
     } satisfies Exl3LoadRequest;
@@ -228,8 +234,9 @@ export class Exl3PresetAdapter {
       throw new Error(`preset=${preset.id} KvOffloadLayers=${preset.KvOffloadLayers} exceeds the model limit of ${model.offloadableKvLayers}.`);
     }
     if (!auto) return manual;
-    const sizing = preset.RamDiskCache ? { ...preset, CacheContexts: RAM_DISK_STAGING_CONTEXTS } : preset;
-    const sizes = resolveCacheTierSizes(sizing, model.cacheGeometry);
+    const sizes = preset.RamDiskCache
+      ? resolveRamDiskStagingSizes(preset, model.cacheGeometry)
+      : resolveCacheTierSizes(preset, model.cacheGeometry);
     if (typeof sizes === 'string') throw new Error(`preset=${preset.id} backend=exl3 CacheAuto cannot size ${modelDirectory}: ${sizes}`);
     return sizes;
   }

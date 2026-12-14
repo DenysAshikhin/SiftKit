@@ -12,7 +12,7 @@ import {
   getMlaKvCacheEquivalent,
   getReasoningEffortOptions,
 } from '../../../../src/inference-presets/preset-compatibility.ts';
-import { GIB, resolveCacheTierSizes, resolveDiskCacheContextBytes, type CacheTierSizes } from '../../../../src/inference-presets/cache-sizing.ts';
+import { GIB, resolveCacheTierSizes, resolveDiskCacheContextBytes, resolveRamDiskStagingSizes, type CacheTierSizes } from '../../../../src/inference-presets/cache-sizing.ts';
 import { ModelProfileBanner } from './ModelProfileBanner.tsx';
 import type {
   DashboardConfig,
@@ -119,10 +119,14 @@ function describeRamDiskContext(preset: DashboardModelRuntimePreset, profile: Mo
   if (profile === null) return 'Profile the model to see its size per full context.';
   const bytes = resolveDiskCacheContextBytes(preset, profile.cacheGeometry);
   if (typeof bytes === 'string') return `Cannot size: ${bytes}`;
+  const staging = resolveRamDiskStagingSizes(preset, profile.cacheGeometry);
+  if (typeof staging === 'string') return `Cannot size: ${staging}`;
+  const checkpoint = staging.recurrentRamMiB === 0 ? '' : ` and ${String(staging.recurrentRamMiB)} MiB for one recurrent checkpoint`;
   const gib = (value: number) => (value / GIB).toFixed(1);
   const snapshots = bytes.snapshotBytes === 0 ? '' : ` + ${gib(bytes.snapshotBytes)} GiB of snapshots every ${String(preset.DiskCacheCheckpointInterval)} tokens`;
   return `≈ ${gib(bytes.kvBytes + bytes.snapshotBytes)} GiB per full ${(preset.NumCtx / 1000).toFixed(0)}k context: `
-    + `${gib(bytes.kvBytes)} GiB KV${snapshots}. ${RAM_DISK_SHARING_NOTE}`;
+    + `${gib(bytes.kvBytes)} GiB KV${snapshots}. ${RAM_DISK_SHARING_NOTE} `
+    + `Additional system memory for staging is ${String(staging.cacheRamMiB)} MiB for KV pages${checkpoint}.`;
 }
 
 export function ModelPresetsSection({

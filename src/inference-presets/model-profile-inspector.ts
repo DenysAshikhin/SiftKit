@@ -9,6 +9,9 @@ const OptionalDimension = z.number().nullish().transform((value) => value ?? und
 const TextConfigSchema = z.object({
   n_routed_experts: z.number().optional(), num_experts: z.number().optional(), num_local_experts: z.number().optional(),
   layer_types: z.array(z.string()).optional(),
+  ple_layer_ids: z.array(z.number().int().positive()).nullish(),
+  ple_conv_kernel_size: z.number().int().positive().nullish(), hc_count: z.number().int().positive().nullish(),
+  indexer_head_dim: z.number().int().positive().nullish(), indexer_compress_ratio: z.number().int().positive().nullish(),
   full_attention_interval: z.number().int().positive().nullish(),
   compress_ratios: z.array(z.number().int().nonnegative()).nullish(),
   compress_rate_csa: z.number().int().positive().nullish(), compress_rate_hca: z.number().int().positive().nullish(),
@@ -127,7 +130,7 @@ function linearLayerSnapshotBytes(dims: z.infer<typeof LinearDimsSchema>): numbe
   return qkvDim * dims.linear_conv_kernel_dim * 2 + dims.linear_num_value_heads * dims.linear_key_head_dim * dims.linear_value_head_dim * 2;
 }
 
-function deriveCacheGeometry(text: TextConfig, linearLayers: number): CacheGeometry | string {
+function deriveCacheGeometry(text: TextConfig, linearLayers: number, qsa: boolean): CacheGeometry | string {
   if (isPositive(text.kv_lora_rank)) return 'MLA attention (kv_lora_rank) is not modelled';
   const unknownType = text.layer_types?.find((type) => !KNOWN_LAYER_TYPES.has(type));
   if (unknownType !== undefined) return `layer type '${unknownType}' is not modelled`;
@@ -139,6 +142,14 @@ function deriveCacheGeometry(text: TextConfig, linearLayers: number): CacheGeome
   const headDim = text.head_dim ?? (text.hidden_size !== undefined && text.num_attention_heads !== undefined
     ? text.hidden_size / text.num_attention_heads : undefined);
   if (headDim === undefined) return 'config.json has no head_dim';
+  let pleSnapshotBytes = 0;
+  if (qsa && text.ple_layer_ids?.length) {
+    if (text.hidden_size === undefined) return 'config.json has no hidden_size for PLE';
+    const ngram = text.ngram_size ?? 3;
+    // PLE stores the FP16 convolution window and the preceding int64 token IDs.
+    const window = ((text.ple_conv_kernel_size ?? 4) - 1) * ngram;
+    pleSnapshotBytes = text.ple_layer_ids.length * (2 * (text.hc_count ?? 4) * text.hidden_size * window + 8 * (ngram - 1));
+  }
   let recurrentSnapshotBytes = 0;
   if (linearLayers > 0) {
     const dims = LinearDimsSchema.safeParse(text);
@@ -146,6 +157,9 @@ function deriveCacheGeometry(text: TextConfig, linearLayers: number): CacheGeome
     recurrentSnapshotBytes = linearLayers * linearLayerSnapshotBytes(dims.data);
   }
   return {
+    ...(pleSnapshotBytes > 0 ? { pleSnapshotBytes } : {}),
+    // QSA archives a pooled FP16 index alongside each attention layer's KV pages.
+    ...(qsa ? { qsaBytesPerTokenPerLayer: 2 * (text.indexer_head_dim ?? 256) / (text.indexer_compress_ratio ?? 4) } : {}),
     attentionLayers: layers - linearLayers, kvTokenDim: kvHeads * headDim,
     mtpLayers: text.mtp_num_hidden_layers ?? text.num_nextn_predict_layers ?? 0, recurrentSnapshotBytes,
   };
@@ -182,7 +196,7 @@ export function readModelCapabilities(modelDirectory: string) {
     vision: config.vision_config !== undefined,
     ngram: isPositive(text.ngram_size),
     mla: isPositive(text.kv_lora_rank),
-    cacheGeometry: deriveCacheGeometry(text, linearLayers),
+    cacheGeometry: deriveCacheGeometry(text, linearLayers, qsa),
   };
 }
 

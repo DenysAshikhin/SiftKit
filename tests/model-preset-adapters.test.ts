@@ -674,7 +674,7 @@ test('EXL3 adapter sizes the RAM tiers from the model when CacheAuto is on', () 
   assert.equal(environment.TABBY_MEMORY_SYSMEM_RECURRENT_CACHE, '8352');
 });
 
-test('a RAM-disk preset caches in its own folder on the RAM disk, with 0.2-context staging tiers and its manual fields ignored', () => {
+test('a RAM-disk preset caches in its own folder on the RAM disk, with minimum staging tiers and its manual fields ignored', () => {
   const { modelRoot, modelPath } = writeModelDirectory('flash-next', FLASH_NEXT_CONFIG);
   const preset = createModelPreset({ id: 'flash-next', ModelPath: modelPath, NumCtx: 200_000, KvCacheQuantization: 'f16',
     SpeculativeEnabled: true, RamDiskCache: true, RamDiskCacheGiB: 11, DiskCacheCheckpointInterval: 2048,
@@ -683,8 +683,12 @@ test('a RAM-disk preset caches in its own folder on the RAM disk, with 0.2-conte
   assert.equal(environment.TABBY_MEMORY_DISK_CACHE_DIR, 'T:\\flash-next');
   assert.equal(environment.TABBY_MEMORY_DISK_CACHE_SIZE, '11264');
   assert.equal(environment.TABBY_MEMORY_DISK_CACHE_CHECKPOINT_INTERVAL, '2048');
-  assert.equal(environment.TABBY_MEMORY_SYSMEM_KV_CACHE, '1016');
-  assert.equal(environment.TABBY_MEMORY_SYSMEM_RECURRENT_CACHE, '1137');
+  assert.equal(environment.TABBY_MEMORY_SYSMEM_KV_CACHE, '13');
+  assert.equal(environment.TABBY_MEMORY_SYSMEM_RECURRENT_CACHE, '57');
+
+  const autoEnvironment = new Exl3PresetAdapter(modelRoot).buildLaunchEnvironment({ ...preset, CacheAuto: true }, 'T');
+  assert.equal(autoEnvironment.TABBY_MEMORY_SYSMEM_KV_CACHE, '13');
+  assert.equal(autoEnvironment.TABBY_MEMORY_SYSMEM_RECURRENT_CACHE, '57');
 });
 
 test('EXL3 adapter refuses CacheAuto for a model whose cache geometry is unknown', () => {

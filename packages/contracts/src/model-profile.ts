@@ -3,6 +3,8 @@ import { ReasoningEffortSchema } from './config.ts';
 
 /** What one cached token and one recurrent snapshot cost, as exllamav3 lays them out. */
 export const CacheGeometrySchema = z.object({
+  pleSnapshotBytes: z.number().int().nonnegative().optional(),
+  qsaBytesPerTokenPerLayer: z.number().positive().optional(),
   attentionLayers: z.number().int().nonnegative(), kvTokenDim: z.number().positive(),
   mtpLayers: z.number().int().nonnegative(), recurrentSnapshotBytes: z.number().int().nonnegative(),
 }).strict();
