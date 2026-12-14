@@ -127,6 +127,7 @@ export type InferenceChatOptions = {
   /** Rendered after the generation prompt; the reply continues from it. */
   responsePrefix?: string;
   allowedToolNames: string[];
+  requireToolCallIds?: boolean;
   /** Maximum gap between SSE frames. Not a total duration; see totalDeadlineMs. */
   idleTimeoutSeconds?: number;
   /** Total wall-clock ceiling. Defaults to what maxTokens needs at the throughput floor. */
@@ -415,7 +416,7 @@ export class InferenceClient {
             if (!isRecord(rawToolCall)) continue;
             const index = Number.isInteger(rawToolCall.index) ? Number(rawToolCall.index) : toolChunks.size;
             const fn = isRecord(rawToolCall.function) ? rawToolCall.function : {};
-            const current = toolChunks.get(index) || { id: `call_${index}`, name: '', argumentsText: '' };
+            const current = toolChunks.get(index) || { id: options.requireToolCallIds ? '' : `call_${index}`, name: '', argumentsText: '' };
             toolChunks.set(index, {
               id: getString(rawToolCall.id) || current.id,
               name: current.name + getString(fn.name),

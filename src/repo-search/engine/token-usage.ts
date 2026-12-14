@@ -1,3 +1,4 @@
+import type { InferenceUsage } from '../../llm-protocol/types.ts';
 import type { InferenceThroughput } from '@siftkit/contracts';
 import type { SiftConfig } from '../../config/index.ts';
 import { emptyInferenceThroughput, mergeInferenceThroughput } from '../../lib/inference-throughput.ts';
@@ -47,6 +48,7 @@ export type TokenUsageSnapshot = {
 
 export class TokenUsageTracker {
   private readonly records: TurnTokenRecord[] = [];
+  private researchPromptTokens = 0;
   private promptCacheTokens = 0;
   private promptEvalTokens = 0;
   private promptEvalDurationMs = 0;
@@ -105,6 +107,23 @@ export class TokenUsageTracker {
     if (thinking.estimated && thinking.tokenCount > 0) {
       record.thinkingTokensEstimated = true;
     }
+    this.recordThroughput(response);
+    return {
+      completionTokens: completion.tokenCount,
+      thinkingTokens: thinking.tokenCount,
+      completionTokensEstimated: completion.estimated,
+      thinkingTokensEstimated: thinking.estimated,
+    };
+  }
+
+  recordResearch(usage: InferenceUsage, turn: number): void {
+    this.researchPromptTokens += usage.promptTokens ?? 0;
+    this.recordFor(turn).thinkingTokens += usage.thinkingTokens ?? 0;
+    this.addOutputTokens(usage.outputTokens ?? 0, turn);
+    this.recordThroughput(usage);
+  }
+
+  private recordThroughput(response: ModelUsageResponse): void {
     if (Number.isFinite(response.promptCacheTokens) && Number(response.promptCacheTokens) >= 0) {
       this.promptCacheTokens += Number(response.promptCacheTokens);
     }
@@ -125,12 +144,6 @@ export class TokenUsageTracker {
     }
     // Accumulated once per request, independently of content classification and retokenization.
     this.throughput = mergeInferenceThroughput([this.throughput, response.throughput]);
-    return {
-      completionTokens: completion.tokenCount,
-      thinkingTokens: thinking.tokenCount,
-      completionTokensEstimated: completion.estimated,
-      thinkingTokensEstimated: thinking.estimated,
-    };
   }
 
   addOutputTokens(tokens: number, turn: number, estimated = false): void {
@@ -154,7 +167,7 @@ export class TokenUsageTracker {
   snapshot(): TokenUsageSnapshot {
     const totals = foldTurnTokenRecords(this.records);
     return {
-      promptTokens: totals.promptTokens,
+      promptTokens: totals.promptTokens + this.researchPromptTokens,
       outputTokens: totals.outputTokens,
       toolTokens: totals.toolTokens,
       thinkingTokens: totals.thinkingTokens,

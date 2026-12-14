@@ -5,11 +5,11 @@ import {
   errorResponseSchema,
   healthResponseSchema,
   pageErrors,
-  pageResponseSchema,
+  screenedPageSchema,
   querySchema,
   rateLimited,
   scanResponseSchema,
-  searchResponseSchema,
+  screenedSearchSchema,
   unavailable,
   webFailure,
 } from './gateway-contract.ts';
@@ -26,11 +26,11 @@ export class WebGatewayClient {
   }
 
   search(query: string, signal?: AbortSignal) {
-    return this.send('/search?' + new URLSearchParams({ q: querySchema.parse(query) }), searchResponseSchema, signal);
+    return this.send('/search?' + new URLSearchParams({ q: querySchema.parse(query) }), screenedSearchSchema, signal);
   }
 
   page(source: string, signal?: AbortSignal) {
-    return this.send('/page?' + new URLSearchParams({ source: z.uuid().parse(source) }), pageResponseSchema, signal);
+    return this.send('/page?' + new URLSearchParams({ source: z.uuid().parse(source) }), screenedPageSchema, signal);
   }
 
   scan(text: string, signal?: AbortSignal) {

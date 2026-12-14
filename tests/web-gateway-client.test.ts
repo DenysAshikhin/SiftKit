@@ -27,7 +27,11 @@ test('strict gateway GET/POST, status, correlation and cancellation', async (t) 
     if (req.url === '/search?q=park') return;
     input = '';
     for await (const chunk of req) input += String(chunk);
-    res.writeHead(status, { 'content-type': 'application/json', ...(includeId ? { 'x-request-id':'test-id' } : {}), 'retry-after': '9' });
+    res.writeHead(status, {
+      'content-type': 'application/json',
+      ...(includeId ? { 'x-request-id': 'test-id' } : {}),
+      'retry-after': '9',
+    });
     res.end(body);
   });
   body = '{"ok":true,"service":"wrong"}';
@@ -65,8 +69,12 @@ test('strict gateway GET/POST, status, correlation and cancellation', async (t) 
     if (status === 429) assert.equal(error.retryAfter, 9);
   }
   status = 422;
-  for (const message of ['Page withheld: prompt-injection screening flagged it.', 'Page has no readable text.', 'Page withheld: too long to screen.']) {
-    body = JSON.stringify({error:message});
+  for (const message of [
+    'Page withheld: prompt-injection screening flagged it.',
+    'Page has no readable text.',
+    'Page withheld: too long to screen.',
+  ]) {
+    body = JSON.stringify({ error: message });
     const blocked = await client.page('10000000-0000-4000-8000-000000000001');
     assert.ok(!blocked.ok);
     assert.equal(blocked.message, message);

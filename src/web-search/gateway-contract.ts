@@ -32,3 +32,18 @@ export const pageErrors = z.enum([
   'Page has no readable text.',
   'Page withheld: too long to screen.',
 ]);
+const publicUrl = z.url({ protocol: /^https?$/u });
+
+export const screenedSearchSchema = searchResponseSchema.refine(
+  ({ results, notice, withheld }) =>
+    results.length <= 5 &&
+    new Set(results.map((item) => item.sourceId)).size === results.length &&
+    notice === (withheld > 0 ? withheldNotice : undefined) &&
+    results.every(
+      (item) => item.title.length <= 500 && item.snippet.length <= 2_000 && publicUrl.safeParse(item.url).success,
+    ),
+);
+
+export const screenedPageSchema = pageResponseSchema.refine(
+  ({ url, text }) => publicUrl.safeParse(url).success && text.trim().length > 0 && text.length <= 12_000,
+);

@@ -15,6 +15,7 @@ export type FakeChatServer = {
 export type FakeChatServerOptions = {
   /** The content delta streamed on every request. */
   content: string;
+  replies?: JsonObject[];
   /** Reasoning deltas streamed on request 1 only. Default none. */
   reasoningDeltas?: readonly string[];
 };
@@ -63,7 +64,7 @@ export function startFakeChatServer(options: FakeChatServerOptions): Promise<Fak
         if (bodies.length === 1) {
           (options.reasoningDeltas ?? []).forEach((text) => writeDelta({ reasoning_content: text }));
         }
-        writeDelta({ content: options.content });
+        writeDelta(options.replies?.[bodies.length - 1] ?? { content: options.content });
         res.write('data: [DONE]\n\n');
         res.end();
       });
