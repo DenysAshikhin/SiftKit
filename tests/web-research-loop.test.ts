@@ -62,20 +62,25 @@ test('isolated provider sees labels only and returns actual opened content, with
   assert.doesNotMatch(audit, /Verified evidence|lead only/);
 });
 
-for (const limit of [429, 10])
+for (const limit of [429, 25])
   test('closes the batch and forces a single private selection on ' + limit, async (t) => {
     const { gateway, model, loop } = await fixture(t, [
-      { tool_calls: Array.from({ length: 12 }, (_, i) => call(i, 'web_search', { query: 'q' + i })) },
+      { tool_calls: Array.from({ length: 27 }, (_, i) => call(i, 'web_search', { query: 'q' + i })) },
       { content: '<tool_call name="web_open">' },
     ]);
-    for (let i = 0; i < 12; i++)
+    for (let i = 0; i < 27; i++)
       gateway.replies.push(
         limit === 429 ? { status: 429, body: { error: 'limit' } } : { status: 200, body: { results: [], withheld: 0 } },
       );
     assert.equal(await loop.run('q', 'outer'), fallback);
-    assert.equal(gateway.paths.length, limit === 429 ? 1 : 10);
+    assert.equal(gateway.paths.length, limit === 429 ? 1 : 25);
     assert.equal(model.bodyAt(1).tool_choice, 'none');
-    assert.equal(JSON.stringify(model.bodyAt(1).messages).match(/"tool_call_id"/gu)?.length, 12);
+    const messages = JSON.stringify(model.bodyAt(1).messages);
+    assert.deepEqual(
+      Array.from(messages.matchAll(/"tool_call_id":"([^"]+)"/gu), (match) => match[1]),
+      Array.from({ length: 27 }, (_, i) => 'tool-' + i),
+    );
+    assert.equal(messages.match(/Web research limit reached/gu)?.length, limit === 429 ? 26 : 2);
     await loop.run('q', 'again');
     assert.equal(model.requestCount(), 2);
   });
@@ -86,20 +91,22 @@ test('duplicate call ids fail before execution', async (t) => {
   assert.equal(await loop.run('q', 'outer'), fallback);
   assert.deepEqual(gateway.paths, []);
 });
-test('ten calls are shared by research requests and reset only for a new turn', async (t) => {
-  const searchBatch = { tool_calls: Array.from({ length: 6 }, (_, i) => call(i, 'web_search', { query: 'q' + i })) };
+test('twenty-five calls are shared by research requests and reset only for a new turn', async (t) => {
+  const searchBatch = { tool_calls: Array.from({ length: 13 }, (_, i) => call(i, 'web_search', { query: 'q' + i })) };
   const done = { content: '{"sourceIds":[]}' };
   const { gateway, model, loop } = await fixture(t, [searchBatch, done, searchBatch, done, searchBatch, done]);
-  for (let i = 0; i < 16; i++) gateway.replies.push({ status: 200, body: { results: [], withheld: 0 } });
+  for (let i = 0; i < 38; i++) gateway.replies.push({ status: 200, body: { results: [], withheld: 0 } });
   await loop.run('one', 'first');
+  assert.equal(gateway.paths.length, 13);
+  assert.equal(model.bodyAt(1).tool_choice, 'auto');
   await loop.run('two', 'second');
   await loop.run('three', 'third');
-  assert.equal(gateway.paths.length, 10);
+  assert.equal(gateway.paths.length, 25);
   assert.equal(model.requestCount(), 4);
   assert.equal(model.bodyAt(3).tool_choice, 'none');
   loop.resetTurn();
   await loop.run('four', 'fourth');
-  assert.equal(gateway.paths.length, 16);
+  assert.equal(gateway.paths.length, 38);
   assert.equal(model.bodyAt(4).tool_choice, 'auto');
   assert.doesNotMatch(JSON.stringify(model.bodyAt(4)), /No more tools/);
 });

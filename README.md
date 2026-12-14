@@ -366,6 +366,6 @@ Web search uses the active model with a fresh conversation containing only a foc
 
 The status server needs home LAN access to `http://10.0.0.18:8889` from `10.0.0.0/24`. The browser checks availability through the dashboard server. Search, page reading and classification run on the gateway. No browser or search provider credentials are required here. Upgrading removes the old provider settings and API keys.
 
-Each user turn allows ten private search and open calls across research requests. Shared queues can delay work up to ten minutes. Stop cancels pending requests. On a rate limit or exhausted budget the researcher makes one final selection without tools. Unavailable, rejected or oversized content is withheld. A quoted prompt-injection example can trigger a false positive.
+Each user turn allows 25 calls shared across all web searches and page opens. Failed attempts count toward the limit. Shared queues can delay work up to ten minutes. Stop cancels pending requests. On a rate limit or exhausted budget the researcher makes one final selection without tools. Unavailable, rejected or oversized content is withheld. A quoted prompt-injection example can trigger a false positive.
 
 **Screen messages** also sends your prompt text to the gateway before inference. It starts off. External mail results are screened independently. These requests use plain HTTP on the trusted LAN. The daily screening audit under `logs/screening` retains metadata for 30 days. Its `gatewayRequestId` matches the server's `X-Request-ID`.

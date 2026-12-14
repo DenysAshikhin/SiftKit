@@ -17,7 +17,7 @@ import { fallback, webNarration } from './web-reply.ts';
 
 const selection = z.strictObject({ sourceIds: z.array(sourceLabel) });
 const tools = researchTools.map(({ type, function: fn }) => ({ type, function: fn }));
-const limit = 10;
+const limit = 25;
 const closed = 'Web research limit reached. Use available evidence and identify gaps.';
 const finalInstruction =
   'No more tools. Select only useful opened sources. Return {"sourceIds":["S1"]} or {"sourceIds":[]}.';
