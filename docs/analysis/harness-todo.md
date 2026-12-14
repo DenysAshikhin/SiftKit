@@ -1,5 +1,9 @@
 # Remaining harness work
 
+## Compare EXL3 generation speed with different hot cache sizes
+
+Benchmark `EXL3_QSA_HOT_TOKENS` at `0` (off), `4096` and `8192` with 12 KV layers offloaded. Keep the preset and prompts identical. Compare median generation tokens per second across repeated short and long context runs. Record peak VRAM and any load failures.
+
 ## Monitor read-only shell rejections
 
 Compare rejections per 100 attempts and affected runs with the baseline of 11 rejections across 284 attempts in 19 repo-agent runs. Track `run_check` separately. Group requests by operation, including compound commands. Check whether the next structured call succeeded, how many retries followed and which capabilities were missing or hard to discover. Watch schema size and invalid arguments.
