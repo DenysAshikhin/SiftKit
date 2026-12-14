@@ -19,7 +19,7 @@ test('status-server config-store exposes the shared typed config contract', () =
   assert.equal(defaultConfig.Version, sharedDefault.Version);
   assert.equal(defaultConfig.Server.ModelPresets.ActivePresetId, sharedDefault.Server.ModelPresets.ActivePresetId);
   assert.doesNotMatch(JSON.stringify(defaultConfig), /SelectedBackend/u);
-  assert.equal(normalizedConfig.WebSearch?.ProviderOrder[0], 'tavily');
+  assert.equal(normalizedConfig.WebSearch?.EnabledDefault, true);
 
   assert.equal(typeof readConfig, 'function');
   assert.equal(typeof writeConfig, 'function');

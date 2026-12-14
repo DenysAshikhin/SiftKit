@@ -5,7 +5,6 @@ import { buildChatHistoryMessages } from '../src/status-server/chat-history-impo
 import {
   buildChatSystemContent,
   buildContextUsage,
-  buildRetainedWebToolCalls,
   buildRepoSearchMarkdown,
   resolveChatSessionModel,
   resolveChatSessionContextWindow,
@@ -322,7 +321,7 @@ test('buildChatPromptContext exposes the repo-agent system prompt and interactiv
 
 test('buildChatPromptContext follows the session web-search toggle for repo-agent', () => {
   const config = createConfig({
-    WebSearch: { Providers: { tavily: { Enabled: true, ApiKey: 'tavily-key' } } },
+    WebSearch: { EnabledDefault: true },
   });
   const session = createSession();
   session.presetId = 'repo-agent';
@@ -523,23 +522,6 @@ test('buildChatHistoryMessages excludes stopped-stream display rows and stopped 
     { role: 'user', chatMessageId: 'u1', content: 'Inspect it.' },
     { role: 'assistant', chatMessageId: 'a1', content: 'Partial\n\n*Stopped by user.*' },
   ]);
-});
-
-test('buildRetainedWebToolCalls excludes stopped tools', () => {
-  const session = mockChatSession({ presetId: 'chat',
-    id: 's1',
-    messages: [{
-      id: 'tool-running',
-      role: 'assistant',
-      kind: 'assistant_tool_call',
-      content: 'web_fetch url="https://example.test/page"',
-      toolCallCommand: 'web_fetch url="https://example.test/page"',
-      toolCallExecutionState: 'uncertain',
-      toolCallStatus: 'stopped',
-    }],
-  });
-
-  assert.deepEqual(buildRetainedWebToolCalls(session), []);
 });
 
 test('buildChatHistoryMessages composes the removal notice from the stored count', () => {
@@ -788,58 +770,6 @@ test('buildChatHistoryMessages omits retained thinking when preserve thinking is
   ]);
 });
 
-test('buildRetainedWebToolCalls extracts command result state from undeleted web calls', () => {
-  const session = mockChatSession({ presetId: 'chat',
-    id: 'session-retained-web',
-    messages: [
-      {
-        id: 's1',
-        role: 'assistant',
-        kind: 'assistant_tool_call',
-        toolCallCommand: 'web_search query="OSRS iron bars"',
-        toolCallExitCode: 0,
-        toolCallOutput: 'URL: https://oldschool.runescape.wiki/w/Iron_bar',
-      },
-      {
-        id: 'f1',
-        role: 'assistant',
-        kind: 'assistant_tool_call',
-        toolCallCommand: 'web_fetch url="https://oldschool.runescape.wiki/w/Iron_bar"',
-        toolCallExitCode: 0,
-        toolCallOutput: 'Iron bar page text',
-      },
-    ],
-  });
-
-  assert.deepEqual(buildRetainedWebToolCalls(session), [
-    {
-      toolName: 'web_search',
-      value: 'OSRS iron bars',
-      command: 'web_search query="OSRS iron bars"',
-      exitCode: 0,
-      output: 'URL: https://oldschool.runescape.wiki/w/Iron_bar',
-    },
-    {
-      toolName: 'web_fetch',
-      value: 'https://oldschool.runescape.wiki/w/Iron_bar',
-      command: 'web_fetch url="https://oldschool.runescape.wiki/w/Iron_bar"',
-      exitCode: 0,
-      output: 'Iron bar page text',
-    },
-  ]);
-});
-
-test('buildRetainedWebToolCalls ignores deleted tool messages because they are absent from the session', () => {
-  const session = mockChatSession({ presetId: 'chat',
-    id: 'session-retained-web-deleted',
-    messages: [
-      { id: 'a1', role: 'assistant', kind: 'assistant_answer', content: 'answer' },
-    ],
-  });
-
-  assert.deepEqual(buildRetainedWebToolCalls(session), []);
-});
-
 test('buildChatSystemContent returns the default chat system prompt', () => {
   const content = buildChatSystemContent(createConfig(), mockChatSession({ presetId: 'chat', id: 's', messages: [] }));
   assert.match(content, /coder friendly assistant/);
@@ -899,13 +829,13 @@ test('every web chat launch path takes its tool surface from one resolver', () =
   if (!preset) throw new Error('Default repo-search preset is missing.');
   preset.allowedTools = ['grep'];
   assert.deepEqual(resolveChatRunAllowedTools({ operation: 'repo-agent' }), [...INTERACTIVE_REPO_TOOL_NAMES]);
-  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: true, gmailEnabled: false }), ['web_search', 'web_fetch']);
+  assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: true, gmailEnabled: false }), ['web_search']);
   assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: false, gmailEnabled: false }), []);
   assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: false, gmailEnabled: true }), [
     'gmail_search', 'gmail_read', 'gmail_labels',
   ]);
   assert.deepEqual(resolveChatRunAllowedTools({ operation: 'chat', webEnabled: true, gmailEnabled: true }), [
-    'web_search', 'web_fetch', 'gmail_search', 'gmail_read', 'gmail_labels',
+    'web_search', 'gmail_search', 'gmail_read', 'gmail_labels',
   ]);
   const repoSearch = resolveChatRunAllowedTools({ operation: 'repo-search', config, preset });
   assert.ok(repoSearch.includes('grep') && repoSearch.includes('web_search'));

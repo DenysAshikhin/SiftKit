@@ -36,7 +36,6 @@ function renderController() {
     requestDashboardDataRefresh() {},
     tab: 'settings',
     webSearchUsage: null,
-    webSearchQuota: null,
     onSwitchTab() {},
   }));
 }

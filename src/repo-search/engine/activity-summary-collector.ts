@@ -66,7 +66,6 @@ function classifyToolName(toolName: string): ActivitySummaryCategory | null {
     case 'edit':
       return 'edited_files';
     case 'web_search':
-    case 'web_fetch':
       return 'web';
     default:
       return null;
@@ -92,7 +91,7 @@ function extractLabel(toolName: string, action: AgentLoopToolAction): string {
   if (toolName === 'read' || toolName === 'edit' || toolName === 'write') {
     return reader.optionalString('path') || 'unknown';
   }
-  if (toolName === 'web_search' || toolName === 'web_fetch') {
+  if (toolName === 'web_search') {
     return reader.optionalString('query') || 'web';
   }
   if (toolName === 'git') {

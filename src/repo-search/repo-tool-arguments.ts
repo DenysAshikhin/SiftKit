@@ -1,3 +1,4 @@
+import { searchArgs } from '../web-search/research-tools.ts';
 import {
   DEFAULT_JOB_WAIT_MS,
   DEFAULT_RUN_TIMEOUT_MS,
@@ -200,14 +201,7 @@ export const GitToolArgsSchema = z.discriminatedUnion('operation', [
   }).strict(),
 ]);
 
-export const WebSearchToolArgsSchema = z.object({
-  query: RequiredTrimmedTextSchema,
-  timeFilter: z.enum(['day', 'week', 'month', 'year']).optional(),
-}).strict();
-
-export const WebFetchToolArgsSchema = z.object({
-  url: RequiredTrimmedTextSchema,
-}).strict();
+export const WebSearchToolArgsSchema = searchArgs;
 
 export const AskUserToolArgsSchema = z.object({
   question: RequiredTrimmedTextSchema,
@@ -252,7 +246,6 @@ export const REPO_TOOL_ARGUMENT_SCHEMAS = {
   job: JobToolArgsSchema,
   git: GitToolArgsSchema,
   web_search: WebSearchToolArgsSchema,
-  web_fetch: WebFetchToolArgsSchema,
   ask_user: AskUserToolArgsSchema,
   show_image: ShowImageToolArgsSchema,
   gmail_search: GmailSearchToolArgsSchema,
@@ -277,8 +270,6 @@ const REPO_EXECUTABLE_TOOL_CALLS = [
   z.object({ toolName: z.literal('edit'), args: EditToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('run'), args: RunToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('git'), args: GitToolArgsSchema }).strict(),
-  z.object({ toolName: z.literal('web_search'), args: WebSearchToolArgsSchema }).strict(),
-  z.object({ toolName: z.literal('web_fetch'), args: WebFetchToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('show_image'), args: ShowImageToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('gmail_search'), args: GmailSearchToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('gmail_read'), args: GmailReadToolArgsSchema }).strict(),
@@ -302,6 +293,7 @@ const ORCHESTRATOR_TOOL_CALL_NAMES = new Set<string>(ORCHESTRATOR_TOOL_CALLS.map
 
 export const RepoNativeToolCallSchema = z.discriminatedUnion('toolName', [
   ...REPO_EXECUTABLE_TOOL_CALLS,
+  z.strictObject({toolName:z.literal('web_search'),args:WebSearchToolArgsSchema}),
   z.object({ toolName: z.literal('ask_user'), args: AskUserToolArgsSchema }).strict(),
   z.object({ toolName: z.literal('job'), args: JobToolArgsSchema }).strict(),
   ...ORCHESTRATOR_TOOL_CALLS,
@@ -327,7 +319,6 @@ export type RunToolArgs = z.infer<typeof RunToolArgsSchema>;
 export type JobToolArgs = z.infer<typeof JobToolArgsSchema>;
 export type GitToolArgs = z.infer<typeof GitToolArgsSchema>;
 export type WebSearchToolArgs = z.infer<typeof WebSearchToolArgsSchema>;
-export type WebFetchToolArgs = z.infer<typeof WebFetchToolArgsSchema>;
 export type AskUserToolArgs = z.infer<typeof AskUserToolArgsSchema>;
 export type GmailSearchToolArgs = z.infer<typeof GmailSearchToolArgsSchema>;
 export type GmailReadToolArgs = z.infer<typeof GmailReadToolArgsSchema>;

@@ -10,6 +10,9 @@ import { ALTERNATE_MODEL_PRESET_ID, DashboardModelQueueHarness } from './helpers
 import { RecordingEngineService } from './helpers/recording-engine-service.ts';
 import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts';
 import { rasterBuffer, toDataUrl } from './helpers/image-fixtures.ts';
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
+
+test.beforeEach(mockWebGatewayForTests);
 
 async function startRoutingHarness(t: TestContext, prefix: string): Promise<{
   harness: DashboardModelQueueHarness;

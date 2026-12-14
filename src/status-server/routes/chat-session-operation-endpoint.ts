@@ -52,6 +52,7 @@ import { ChatOperationSseSubscriber, writeChatProjectionFailure } from '../chat-
 import { z } from '../../lib/zod.ts';
 import { ChatSubmissionStore, digestChatSubmission } from '../../state/chat-submissions.ts';
 import { streamRecordedChatOperation } from './chat-operation-attach.ts';
+import { ChatMessageScreeningError, requireScreenedChatMessage, resolveChatWebAvailability, screenQueuedMessages } from '../chat-admission.ts';
 
 const ChatOperationOutcomeSchema = z.strictObject({ failure: z.string().min(1).nullable() });
 export type ChatOperationOutcome = z.infer<typeof ChatOperationOutcomeSchema>;
@@ -71,6 +72,7 @@ class ChatRecoveryAdmissionError extends Error {
 }
 
 export type ResolvedChatRepoRequest = {
+  webSearchAvailable?: boolean;
   content: string;
   images: string[];
   repoRoot: string;
@@ -249,6 +251,16 @@ export abstract class ChatSessionOperationEndpoint<TParsed> implements RouteEndp
     parsedBody: JsonObject,
   ): TParsed | null;
 
+  /** Settle screening before publishing a stream or writing any user content to the journal. */
+  private async prepareRequest(session: ChatSession, value: TParsed, operationId: string, queued = false): Promise<TParsed> {
+    if (!value || typeof value !== 'object' || !('content' in value) || typeof value.content !== 'string') return value;
+    if (!queued) await requireScreenedChatMessage(session.screenMessages === true, value.content, operationId);
+    const override = 'webSearchOverride' in value ? value.webSearchOverride : undefined;
+    const requested = override === undefined ? session.webSearchEnabled === true : override === 'on';
+    const allowed = this.operationKind !== 'message' || this.clientOwnedOperation;
+    return { ...value, webSearchAvailable: await resolveChatWebAvailability(allowed && requested) };
+  }
+
   protected abstract run(
     ctx: ServerContext,
     req: IncomingMessage | null,
@@ -262,9 +274,19 @@ export abstract class ChatSessionOperationEndpoint<TParsed> implements RouteEndp
     request: Omit<AdmittedChatOperationRequest<TParsed>, 'recorder'>,
   ): Promise<void> {
     if (!this.clientOwnedOperation || !request.lease) throw new Error('This operation cannot execute detached.');
-    const session = this.admitSession(request.session, request.value);
-    const recorder = this.beginRun(ctx, request.sessionId, session, request.value, request.queuedMessages?.[0]?.id);
-    await this.runRecorded(ctx, null, null, { ...request, session, recorder });
+    const value = await this.prepareRequest(request.session, request.value, request.lease.operationId, Boolean(request.queuedMessages?.length));
+    const current = readChatSessionFromPath(request.sessionPath);
+    if (!current) throw new Error('Chat session no longer exists.');
+    if (current.screenMessages && request.queuedMessages?.length) {
+      const store = ctx.chatMessageQueue.store;
+      const ids = new Set(request.queuedMessages.map(message => message.id));
+      const pending = store.listPending(request.sessionId).filter(message => ids.has(message.id));
+      if (pending.length !== ids.size) throw new Error('Queued continuation is no longer pending.');
+      await screenQueuedMessages(store, request.sessionId, pending, request.lease.operationId);
+    }
+    const session = this.admitSession(current, value);
+    const recorder = this.beginRun(ctx, request.sessionId, session, value, request.queuedMessages?.[0]?.id);
+    await this.runRecorded(ctx, null, null, { ...request, value, session, recorder });
   }
 
   /**
@@ -463,7 +485,7 @@ export abstract class ChatSessionOperationEndpoint<TParsed> implements RouteEndp
       sendJson(res, 404, { error: 'Session not found.' });
       return;
     }
-    const value = this.parseRequest(res, session, parsedBody);
+    let value = this.parseRequest(res, session, parsedBody);
     if (value === null) {
       return;
     }
@@ -471,6 +493,16 @@ export abstract class ChatSessionOperationEndpoint<TParsed> implements RouteEndp
     if (operationId && !operationId.success) {
       sendJson(res, 400, { error: 'operationId must be a UUID.' });
       return;
+    }
+    const admissionOperationId = operationId?.data ?? randomUUID();
+    try {
+      value = await this.prepareRequest(session, value, admissionOperationId);
+    } catch (error) {
+      if (error instanceof ChatMessageScreeningError) {
+        sendJson(res, error.status, { error: error.message });
+        return;
+      }
+      throw error;
     }
     if (this.useSessionOperationLease && ChatQueueOperationKindSchema.safeParse(this.operationKind).success
       && !ctx.chatSessionOperations.getActive(sessionId)
@@ -482,7 +514,7 @@ export abstract class ChatSessionOperationEndpoint<TParsed> implements RouteEndp
       ? ctx.chatSessionOperations.acquire(
           sessionId,
           this.operationKind,
-          operationId?.data ?? randomUUID(),
+          admissionOperationId,
           Date.now(),
         )
       : null;
@@ -546,7 +578,7 @@ export abstract class ChatSessionOperationEndpoint<TParsed> implements RouteEndp
 }
 
 /** A repository operation remembers the directory it ran in, once its run is admitted. */
-export abstract class ChatRepoRootOperationEndpoint<TParsed extends { repoRoot: string }> extends ChatSessionOperationEndpoint<TParsed> {
+export abstract class ChatRepoRootOperationEndpoint<TParsed extends ResolvedChatRepoRequest> extends ChatSessionOperationEndpoint<TParsed> {
   protected override bindSessionToRun(session: ChatSession, value: TParsed): ChatSession {
     return { ...session, planRepoRoot: value.repoRoot };
   }

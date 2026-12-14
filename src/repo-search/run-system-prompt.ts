@@ -4,7 +4,7 @@ import type { PresetSystemContext } from '../preset-system-context.ts';
 import { PresetSystemPromptComposer } from '../preset-system-prompt.ts';
 import { applyGmailToolPolicy } from '../gmail/tool-policy.ts';
 import { applyWebToolPolicy, resolveWebToolPolicy } from '../web-search/tool-policy.ts';
-import type { WebSearchConfig } from '../web-search/types.ts';
+import type { WebSearchConfig } from '@siftkit/contracts';
 import { resolveRepoSearchPlannerToolDefinitions } from './planner-protocol.ts';
 import {
   buildAgentSystemPrompt,

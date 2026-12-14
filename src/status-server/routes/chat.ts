@@ -64,9 +64,12 @@ import { ChatTurnPhaseTracker } from '../chat-turn-phase-tracker.ts';
 import { auditCompletedChatSessionThroughput, countChatInputTokens, getLocalTokenConfig, getMockTokenConfig } from '../chat-turn-telemetry.ts';
 import {
 buildChatSystemContent,
-buildRetainedWebToolCalls,
 condenseChatSession,
 } from '../chat.ts';
+import {
+  ChatMessageScreeningError,
+  screenQueuedMessages,
+} from '../chat-admission.ts';
 import { readConfig } from '../config-store.ts';
 import { getConfiguredEngineNumCtx } from '../../config/getters.ts';
 import { applyHostEngineRuntimeSettings } from '../../config/host-sync.ts';
@@ -130,7 +133,6 @@ function normalizeChatGroundingStatus(value: ChatGroundingStatus | null | undefi
 function getChatGroundingStatus(scorecard: OptionalJsonValue): ChatGroundingStatus | null {
   return normalizeChatGroundingStatus(normalizeRepoSearchScorecard(scorecard).tasks[0]?.groundingStatus);
 }
-
 
 /** Admits images against the model `config` executes on: an operation's admitted snapshot, or a preview target. */
 export function admitChatImagesForConfig(
@@ -385,7 +387,6 @@ async function runChatEngineTurn(options: {
     allowedTools: resolveChatRunAllowedTools({ operation: 'chat', webEnabled, gmailEnabled: gmail.surface.gmailEnabled }),
     gmail: gmail.view,
     webToolsEnabled: webEnabled,
-    retainedWebToolCalls: webEnabled ? buildRetainedWebToolCalls(selected.session) : [],
     maxTurns: settings.maxTurns ?? undefined,
     availableModels: readRouteStringArray(reader, 'availableModels'),
     mockCommandResults: normalizeRepoSearchMockCommandResults(options.parsedBody.mockCommandResults),
@@ -509,6 +510,9 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
     if (updateRequest.webSearchEnabled !== undefined) {
       updated.webSearchEnabled = updateRequest.webSearchEnabled;
     }
+    if (updateRequest.screenMessages !== undefined) {
+      updated.screenMessages = updateRequest.screenMessages;
+    }
     if (updateRequest.reasoningEffortOverride !== undefined) {
       updated.reasoningEffortOverride = updateRequest.reasoningEffortOverride;
     }
@@ -538,6 +542,18 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
     }
     if (updateRequest.planRepoRoot) {
       updated.planRepoRoot = resolve(updateRequest.planRepoRoot);
+    }
+    if (updateRequest.screenMessages === true && !session.screenMessages) {
+      try {
+        const store = ctx.chatMessageQueue.store;
+        await screenQueuedMessages(store, sessionId, store.listPending(sessionId));
+      } catch (error) {
+        if (error instanceof ChatMessageScreeningError) {
+          sendJson(res, error.status, { error: error.message });
+          return;
+        }
+        throw error;
+      }
     }
     saveChatSessionMetadata(runtimeRoot, updated);
     sendJson(res, 200, buildChatSessionResponse(currentConfig, runtimeRoot, updated, chatGmailFor(ctx).surface));
@@ -819,23 +835,15 @@ class ChatMessageTurn {
   }
 }
 
-/**
- * Admission-time settings for a message run: the selected chat preset, the request's turn limit
- * (falling back to the preset's), and the web override applied to the session default.
- */
+/** Record the selected preset, effective turn limit and admitted web access together. */
 function describeChatMessageRun(
   ctx: ServerContext,
   session: ChatSession,
   value: ChatMessageRequest,
-  webToolsAllowed: boolean,
 ): ChatRunSubmission {
   const selected = new ChatOperationPresetSelector(readConfig(ctx.configPath).Presets).select(session, 'chat');
   const target = previewChatOperationTarget(ctx, selected.session);
-  const webSearchEnabled = webToolsAllowed && (value.webSearchOverride === 'on'
-    ? true
-    : value.webSearchOverride === 'off'
-      ? false
-      : selected.session.webSearchEnabled === true);
+  const webSearchEnabled = value.webSearchAvailable === true;
   return {
     target,
     settings: buildChatRunSettings({
@@ -857,7 +865,7 @@ class CreateChatMessageEndpoint extends ChatSessionOperationEndpoint<ChatMessage
   protected readonly operationKind = 'message' as const;
 
   protected describeRun(ctx: ServerContext, session: ChatSession, value: ChatMessageRequest): ChatRunSubmission {
-    return describeChatMessageRun(ctx, session, value, false);
+    return describeChatMessageRun(ctx, session, value);
   }
 
   protected parseRequest(
@@ -922,7 +930,7 @@ export class StreamChatMessageEndpoint extends ChatSessionOperationEndpoint<Chat
   protected readonly operationKind = 'message' as const;
 
   protected describeRun(ctx: ServerContext, session: ChatSession, value: ChatMessageRequest): ChatRunSubmission {
-    return describeChatMessageRun(ctx, session, value, true);
+    return describeChatMessageRun(ctx, session, value);
   }
   protected readonly clientOwnedOperation = true;
 
@@ -1023,7 +1031,7 @@ abstract class ChatRepoOperationEndpoint extends ChatRepoRootOperationEndpoint<R
         repoRoot: value.repoRoot,
         approval: null,
         maxTurns: value.maxTurns ?? selected.preset.maxTurns,
-        webSearchEnabled: selected.session.webSearchEnabled === true,
+        webSearchEnabled: value.webSearchAvailable === true,
       }),
       content: value.content,
       images: value.images,

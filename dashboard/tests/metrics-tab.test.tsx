@@ -41,7 +41,6 @@ test('metrics tab renders graph grid, chart cards, and a numeric tool table', ()
       }]}
       taskRunsGraphSeries={[]}
       webSearchUsage={null}
-      webSearchQuota={null}
     />,
   );
 
@@ -66,11 +65,10 @@ test('metrics tab renders the web search usage tiles', () => {
       sortedToolMetricRows={[]}
       taskRunsGraphSeries={[]}
       webSearchUsage={{ currentMonth: '2026-06', currentMonthCount: 7, allTimeCount: 42 }}
-      webSearchQuota={[{ provider: 'tavily', used: 8, limit: 100, remaining: 92 }]}
     />,
   );
 
-  assert.match(markup, /Web Search/);
+  assert.match(markup, /Web Research/);
   assert.match(markup, /class="tile"/);
   assert.match(markup, /7/);
   assert.match(markup, /42/);

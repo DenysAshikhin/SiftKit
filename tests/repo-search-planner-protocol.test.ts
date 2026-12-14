@@ -140,7 +140,7 @@ test('resolveRepoSearchPlannerToolDefinitions only emits web tool schemas when e
   );
   assert.equal(
     withWeb.some((tool) => tool.function.name === 'web_fetch'),
-    true,
+    false,
   );
   const webSearch = withWeb.find((tool) => tool.function.name === 'web_search');
   assert.deepEqual(webSearch?.function?.parameters?.required, ['query']);
@@ -202,7 +202,7 @@ test('run validation-format guidance is readable ASCII text', () => {
 
 test('repo-search tool registry exposes the pi tool surface and withholds the mutating tools', () => {
   const toolNames = getRepoSearchToolNames().sort();
-  assert.deepEqual(toolNames, ['find', 'git', 'grep', 'ls', 'read', 'web_fetch', 'web_search']);
+  assert.deepEqual(toolNames, ['find', 'git', 'grep', 'ls', 'read', 'web_search']);
   for (const withheld of ['write', 'edit', 'run']) {
     assert.equal(toolNames.includes(withheld), false);
   }
@@ -1244,7 +1244,7 @@ import { UPGRADED_PRESET_FIELDS } from './helpers/stored-preset-fields.ts';
 test('interactive tool names extend the exposed surface with write, edit, run', () => {
   assert.deepEqual(
     [...INTERACTIVE_REPO_TOOL_NAMES],
-    ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'web_fetch', 'write', 'edit', 'run'],
+    ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'write', 'edit', 'run'],
   );
 });
 

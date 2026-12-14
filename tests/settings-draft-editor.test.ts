@@ -44,14 +44,7 @@ test('settings draft editor applies general, policy, interactive, and web-search
   editor.apply({ type: 'set-interactive-integer', field: 'IdleTimeoutMs', value: 2200 });
   editor.apply({ type: 'set-interactive-integer', field: 'MaxTranscriptCharacters', value: 4400 });
   editor.apply({ type: 'set-interactive-wrapped-commands', value: ['npm test', 'npm run build'] });
-  editor.apply({ type: 'set-web-search-primary-provider', provider: 'firecrawl' });
   editor.apply({ type: 'set-web-search-enabled-default', value: false });
-  editor.apply({ type: 'set-web-search-provider-enabled', provider: 'tavily', value: false });
-  editor.apply({ type: 'set-web-search-provider-api-key', provider: 'firecrawl', value: 'fire-key' });
-  editor.apply({ type: 'set-web-search-integer', field: 'ResultCount', value: 9 });
-  editor.apply({ type: 'set-web-search-integer', field: 'TimeoutMs', value: 9000 });
-  editor.apply({ type: 'set-web-search-integer', field: 'FetchMaxPages', value: 7 });
-  editor.apply({ type: 'set-web-search-integer', field: 'FetchMaxCharacters', value: 7000 });
 
   const config = editor.getConfig();
   assert.equal(config.Version, '2');
@@ -68,14 +61,7 @@ test('settings draft editor applies general, policy, interactive, and web-search
     MaxTranscriptCharacters: 4400,
     TranscriptRetention: false,
   });
-  assert.deepEqual(config.WebSearch.ProviderOrder, ['firecrawl', 'tavily']);
-  assert.equal(config.WebSearch.EnabledDefault, false);
-  assert.equal(config.WebSearch.Providers.tavily.Enabled, false);
-  assert.equal(config.WebSearch.Providers.firecrawl.ApiKey, 'fire-key');
-  assert.equal(config.WebSearch.ResultCount, 9);
-  assert.equal(config.WebSearch.TimeoutMs, 9000);
-  assert.equal(config.WebSearch.FetchMaxPages, 7);
-  assert.equal(config.WebSearch.FetchMaxCharacters, 7000);
+  assert.deepEqual(config.WebSearch, { EnabledDefault: false });
 });
 
 test('settings draft editor applies every preset action', () => {
@@ -109,7 +95,7 @@ test('settings draft editor applies every preset action', () => {
     presetKind: 'chat',
     operationMode: 'full',
     promptPrefix: 'Be exact.',
-    allowedTools: ['grep', 'find', 'ls', 'git', 'web_search', 'web_fetch', 'write', 'edit', 'run'],
+    allowedTools: ['grep', 'find', 'ls', 'git', 'web_search', 'write', 'edit', 'run'],
     surfaces: ['web'],
     includeAgentsMd: true,
     includeRepoFileListing: true,

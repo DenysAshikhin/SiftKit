@@ -1,7 +1,7 @@
 import { JsonValueSchema, isJsonObject, type JsonValue, type OptionalJsonValue } from '../../src/lib/json-types.ts';
 import { SiftConfigSchema } from '@siftkit/contracts';
 import type { ModelRuntimePreset, SiftConfig } from '../../src/config/types.ts';
-import type { WebSearchConfig } from '../../src/web-search/types.ts';
+import type { WebSearchConfig } from '../../src/config/types.ts';
 import { getDefaultConfigObject } from '../../src/config/defaults.ts';
 import { getActiveModelPreset } from '../../src/config/getters.ts';
 import { getDefaultConfig } from '../../src/status-server/config-store.ts';
@@ -72,30 +72,14 @@ export function asRuntimeSiftConfig(value: OptionalJsonValue): SiftConfig {
   return SiftConfigSchema.parse(value);
 }
 
-// The single copies of the WebSearch fixture shapes: enabled-but-providerless by
-// default, and the tavily-usable variant web-exercising fixtures need to clear the
-// web tool policy.
+// The single WebSearch fixture shape used by status-server tests.
 export function buildWebSearchConfig(overrides: Partial<WebSearchConfig> = {}): WebSearchConfig {
   return {
     EnabledDefault: true,
-    Providers: {
-      tavily: { Enabled: false, ApiKey: '' },
-      firecrawl: { Enabled: false, ApiKey: '' },
-    },
-    ProviderOrder: ['tavily', 'firecrawl'],
-    ResultCount: 5,
-    FetchMaxPages: 3,
-    TimeoutMs: 15000,
-    FetchMaxCharacters: 12000,
     ...overrides,
   };
 }
 
 export function usableWebSearchConfig(): WebSearchConfig {
-  return buildWebSearchConfig({
-    Providers: {
-      tavily: { Enabled: true, ApiKey: 'test-key' },
-      firecrawl: { Enabled: false, ApiKey: '' },
-    },
-  });
+  return buildWebSearchConfig();
 }

@@ -9,7 +9,6 @@ import type {
   ModelNullableStringField,
   ModelStringField,
   ThresholdIntegerField,
-  WebSearchIntegerField,
 } from './settings-draft-editor.ts';
 import type {
   AssistantConfig,
@@ -20,7 +19,6 @@ import type {
   ModelKvCacheQuantization,
   ModelIdleAction,
   ReasoningEffort,
-  WebSearchProviderId,
 } from './types.ts';
 import type { ModelProfile } from '@siftkit/contracts';
 
@@ -70,11 +68,7 @@ export type InteractiveSettingsActions = {
 };
 
 export type WebSearchSettingsActions = {
-  setPrimaryProvider(provider: WebSearchProviderId): void;
   setEnabledDefault(value: boolean): void;
-  setProviderEnabled(provider: WebSearchProviderId, value: boolean): void;
-  setProviderApiKey(provider: WebSearchProviderId, value: string): void;
-  setInteger(field: WebSearchIntegerField, value: number): void;
 };
 
 export type ModelPresetSettingsActions = {

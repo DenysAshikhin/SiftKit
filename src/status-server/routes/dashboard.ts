@@ -3,11 +3,10 @@
  * idle-summary snapshots.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ManagedFilePickerTargetSchema, ModelProfileRequestSchema, type EngineEventsResponse } from '@siftkit/contracts';
+import { ManagedFilePickerTargetSchema, ModelProfileRequestSchema, type EngineEventsResponse, type WebHealthResponse } from '@siftkit/contracts';
 import type {
   MetricsResponse,
   IdleSummaryResponse,
-  WebSearchQuotaResponse,
   DashboardBenchmarkSessionsResponse,
   DashboardBenchmarkQuestionPresetsResponse,
   DashboardBenchmarkQuestionPreset,
@@ -34,9 +33,8 @@ import { queryRecentSnapshots } from '../idle-summary.ts';
 import { getIdleSummaryDatabase } from '../server-ops.ts';
 import { listEngineEvents } from '../../state/engine-events.ts';
 import { getRuntimeRoot, getMetricsPath } from '../paths.ts';
-import { DEFAULT_WEB_SEARCH_CONFIG, readConfig } from '../config-store.ts';
+import { readConfig } from '../config-store.ts';
 import { readWebSearchUsage } from '../web-search-usage.ts';
-import { WebSearchQuotaCache } from '../web-search-quota.ts';
 import {
   deleteInferenceRun,
   listInferenceRuns,
@@ -92,11 +90,9 @@ import { GMAIL_ROUTES } from './gmail.ts';
 import type { ServerContext } from '../server-types.ts';
 import type { SiftConfig } from '../../config/index.ts';
 import type { JsonObject, OptionalJsonValue } from '../../lib/json-types.ts';
-import type { WebSearchConfig } from '../../web-search/types.ts';
+import { resolveChatWebAvailability } from '../chat-admission.ts';
 import { parseDashboardRunLogDeleteRequest } from '../route-request-normalizers.ts';
 import { SseResponseWriter } from '../sse-response-writer.ts';
-
-const webSearchQuotaCache = new WebSearchQuotaCache();
 
 const BenchmarkTaskKindSchema = z.enum(['repo-search', 'summary']);
 const BenchmarkSessionStatusFilterSchema = z.enum(['', 'running', 'completed', 'failed', 'cancelled']).catch('');
@@ -263,20 +259,15 @@ class DashboardMetricsTimeseriesEndpoint implements RouteEndpoint {
   }
 }
 
-class DashboardWebSearchQuotaEndpoint implements RouteEndpoint {
+class DashboardWebHealthEndpoint implements RouteEndpoint {
   async handle(
     ctx: ServerContext,
     req: IncomingMessage,
     res: ServerResponse,
     match: RouteMatch,
   ): Promise<void> {
-    const config = readConfig(ctx.configPath);
-    const webSearchConfig: WebSearchConfig = config.WebSearch ?? {
-      ...DEFAULT_WEB_SEARCH_CONFIG,
-      ProviderOrder: [...DEFAULT_WEB_SEARCH_CONFIG.ProviderOrder],
-    };
-    const quotas = await webSearchQuotaCache.read(webSearchConfig);
-    sendJson(res, 200, { quotas } satisfies WebSearchQuotaResponse);
+    const available = await resolveChatWebAvailability(true);
+    sendJson(res, 200, { available } satisfies WebHealthResponse);
     return;
   }
 }
@@ -915,7 +906,7 @@ const DASHBOARD_ROUTES = new RouteTable([
   { method: 'GET', path: /^\/dashboard\/runs\/([^/]+)$/u, endpoint: new DashboardRunDetailEndpoint() },
   { method: 'GET', path: '/dashboard/engine-events', endpoint: new DashboardEngineEventsEndpoint() },
   { method: 'GET', path: '/dashboard/metrics/timeseries', endpoint: new DashboardMetricsTimeseriesEndpoint() },
-  { method: 'GET', path: '/dashboard/web-search-quota', endpoint: new DashboardWebSearchQuotaEndpoint() },
+  { method: 'GET', path: '/dashboard/web-health', endpoint: new DashboardWebHealthEndpoint() },
   { method: 'GET', path: '/dashboard/metrics/idle-summary', endpoint: new DashboardIdleSummaryEndpoint() },
   { method: 'GET', path: '/dashboard/benchmark/question-presets', endpoint: new BenchmarkQuestionPresetListEndpoint() },
   { method: 'POST', path: '/dashboard/benchmark/question-presets', endpoint: new BenchmarkQuestionPresetCreateEndpoint() },

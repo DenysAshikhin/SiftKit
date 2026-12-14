@@ -1,3 +1,4 @@
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -13,7 +14,6 @@ import {
   REPO_TOOL_ARGUMENT_SCHEMAS,
   RepoExecutableToolCallSchema,
   type RepoExecutableToolCall,
-  type WebFetchToolArgs,
 } from '../src/repo-search/repo-tool-arguments.ts';
 import { getToolActivity } from '../src/repo-search/tool-activity.ts';
 import { ActivitySummaryCollector } from '../src/repo-search/engine/activity-summary-collector.ts';
@@ -32,7 +32,7 @@ import type {
   GmailToolContext,
   GmailTools,
 } from '../src/gmail/tools-types.ts';
-import { WebResearchTools } from '../src/web-search/web-research-tools.ts';
+import { webGateway } from '../src/web-search/gateway-client.ts';
 import { PresetSystemContextBuilder } from '../src/preset-system-context.ts';
 import type { AgentLoopToolAction } from '../src/agent-loop/types.ts';
 import type { TaskCommand } from '../src/repo-search/prompts.ts';
@@ -132,25 +132,6 @@ class FakeGmail implements GmailTools {
   }
 }
 
-/** Web tools that record instead of fetch, so a mail call falling through to `web_fetch` is visible. */
-class RecordingWebTools extends WebResearchTools {
-  readonly fetchCalls: WebFetchToolArgs[] = [];
-
-  constructor() {
-    super({
-      EnabledDefault: false,
-      Providers: { tavily: { Enabled: false, ApiKey: '' }, firecrawl: { Enabled: false, ApiKey: '' } },
-      ProviderOrder: ['tavily', 'firecrawl'],
-      ResultCount: 5, FetchMaxPages: 3, TimeoutMs: 15000, FetchMaxCharacters: 12000,
-    });
-  }
-
-  override async fetch(args: WebFetchToolArgs): Promise<never> {
-    this.fetchCalls.push(args);
-    throw new Error('web_fetch ran for a gmail tool call');
-  }
-}
-
 function mailCall(toolName: string, args: JsonObject): RepoExecutableToolCall {
   return RepoExecutableToolCallSchema.parse({ toolName, args });
 }
@@ -158,14 +139,12 @@ function mailCall(toolName: string, args: JsonObject): RepoExecutableToolCall {
 function mailRepoContext(options: {
   gmail?: GmailTools;
   signal?: AbortSignal;
-  webTools?: WebResearchTools;
 } = {}): RepoToolContext {
   const base = makeRepoToolContext({ repoRoot, visionEnabled: false });
   return {
     ...base,
     gmail: options.gmail,
     abortSignal: options.signal,
-    webTools: options.webTools ?? base.webTools,
   };
 }
 
@@ -278,10 +257,10 @@ test('resolveGmailToolPolicy is the connected addresses, or nothing at all', () 
 });
 
 test('applyGmailToolPolicy drops exactly the three names, and only when mail is not offered', () => {
-  const surface = ['read', 'gmail_search', 'grep', 'gmail_read', 'web_fetch', 'gmail_labels', 'run'];
+  const surface = ['read', 'gmail_search', 'grep', 'gmail_read', 'web_search', 'gmail_labels', 'run'];
   const off = resolveGmailToolPolicy(new FakeGmail({ offering: false }));
-  assert.deepEqual(applyGmailToolPolicy(surface, off), ['read', 'grep', 'web_fetch', 'run']);
-  assert.deepEqual(applyGmailToolPolicy(surface, undefined), ['read', 'grep', 'web_fetch', 'run']);
+  assert.deepEqual(applyGmailToolPolicy(surface, off), ['read', 'grep', 'web_search', 'run']);
+  assert.deepEqual(applyGmailToolPolicy(surface, undefined), ['read', 'grep', 'web_search', 'run']);
   assert.deepEqual(applyGmailToolPolicy([...GMAIL_TOOL_NAMES], off), []);
   assert.deepEqual(applyGmailToolPolicy(surface, resolveGmailToolPolicy(new FakeGmail())), surface);
   assert.deepEqual(applyGmailToolPolicy(['read', 'write'], resolveGmailToolPolicy(new FakeGmail())), ['read', 'write']);
@@ -385,12 +364,11 @@ test('a Gmail failure costs one failed tool result, never a thrown run', async (
 
 test('a mail call never falls through to the web tools', async () => {
   for (const gmail of [new FakeGmail(), undefined]) {
-    const webTools = new RecordingWebTools();
     const result = await executeRepoTool(
       mailCall('gmail_read', { id: MESSAGE_ID }),
-      mailRepoContext({ gmail, webTools }),
+      mailRepoContext({ gmail }),
     );
-    assert.equal(webTools.fetchCalls.length, 0, 'gmail_read reached web_fetch');
+    assert.equal(RepoExecutableToolCallSchema.safeParse({toolName:'web_fetch',args:{url:'https://example.org'}}).success,false);
     assert.equal(result.toolType, 'gmail_read');
     if (gmail === undefined) {
       assert.equal(result.ok, false);
@@ -675,6 +653,8 @@ async function runMailRequest(options: {
   }
 }
 
+mockWebGatewayForTests();
+
 test('the GmailTools on a run request is the object the repo-tool context executes the mail call on', async () => {
   const gmail = new RunGmail();
   const controller = new AbortController();
@@ -728,6 +708,14 @@ test('the run hands the mail capability its own Gmail.RequestsPerRun budget and 
   assert.equal(refused.length, 1, JSON.stringify(task.commands));
   assert.match(refused[0] ?? '', /Gmail\.RequestsPerRun = 1/u);
   assert.equal(task.reason, 'finish');
+});
+test('flagged mail is replaced before any command output is recorded',async t=>{
+  const scan=t.mock.method(webGateway,'scan',async()=>({ok:true,status:200,gatewayRequestId:'flagged',data:{blocked:true,score:1,backend:'cpu',windowsScanned:1}}));
+  const task=await runMailRequest({gmail:new RunGmail(),requestsPerRun:1,
+    responses:[{toolCalls:[{name:'gmail_read',arguments:{id:MESSAGE_ID}}]},...repoAgentFinishResponses('done')]});
+  assert.equal(scan.mock.callCount(),1);
+  assert.match(task.commands[0].output,/withheld/);
+  assert.equal(JSON.stringify(task).includes(READ_TEXT),false);
 });
 
 test('a capability that stops offering mid-run costs one failed tool result naming Settings, not the run', async () => {

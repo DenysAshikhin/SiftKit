@@ -15,6 +15,7 @@ import type {
   RuntimeEngineConfig as ContractRuntimeEngineConfig,
   ServerModelPresetsConfig as ContractServerModelPresetsConfig,
   SiftConfig as ContractSiftConfig,
+  WebSearchConfig as ContractWebSearchConfig,
 } from '@siftkit/contracts';
 import { InferenceBackendIdSchema } from '@siftkit/contracts';
 import type { OperationModeAllowedTools, SiftPreset } from '../presets.ts';
@@ -42,11 +43,7 @@ export type DashboardConfig = ContractDashboardConfig;
 export type AssistantConfig = ContractAssistantConfig;
 export type GmailConfig = ContractGmailConfig;
 
-export type {
-  WebSearchProviderId,
-  WebSearchProviderSettings,
-  WebSearchConfig,
-} from '../web-search/types.ts';
+export type WebSearchConfig = ContractWebSearchConfig;
 
 export type DashboardModelRuntimePreset = ModelRuntimePreset;
 export type DashboardRuntimeEngineConfig = RuntimeEngineConfig;

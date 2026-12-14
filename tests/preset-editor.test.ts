@@ -45,7 +45,7 @@ function createPreset(id: string, overrides: Partial<DashboardPreset> = {}): Das
 
 const SUMMARY_TOOL_OPTIONS: DashboardPresetToolName[] = ['find_text', 'read_lines', 'json_filter', 'json_get'];
 const REPO_TOOL_OPTIONS: DashboardPresetToolName[] = ['read', 'grep', 'find', 'ls', 'git'];
-const WEB_TOOL_OPTIONS: DashboardPresetToolName[] = ['web_search', 'web_fetch'];
+const WEB_TOOL_OPTIONS: DashboardPresetToolName[] = ['web_search'];
 const AGENT_TOOL_OPTIONS: DashboardPresetToolName[] = ['write', 'edit', 'run'];
 // The mail tools are nameable by a preset yet granted by no operation-mode tier, so they join the editor
 // surface after the tiers instead of joining one of them.
@@ -63,9 +63,9 @@ test('PRESET_TOOL_OPTIONS exposes every supported tool exactly once', () => {
   ] satisfies DashboardPresetToolName[]);
 });
 
-test('PRESET_TOOL_OPTIONS includes gated web tools exactly once', () => {
+test('PRESET_TOOL_OPTIONS exposes only the executable web research tool', () => {
   assert.equal(PRESET_TOOL_OPTIONS.filter((tool) => tool === 'web_search').length, 1);
-  assert.equal(PRESET_TOOL_OPTIONS.filter((tool) => tool === 'web_fetch').length, 1);
+  assert.deepEqual(PRESET_TOOL_OPTIONS.filter((tool) => tool === 'web_search'), ['web_search']);
 });
 
 test('getFallbackPresetId keeps the selected preset when still present', () => {

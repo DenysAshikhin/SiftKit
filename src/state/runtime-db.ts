@@ -44,6 +44,7 @@ import { upgradeModelPresetToolFormat } from './schema-upgrades/model-preset-too
 import { upgradeGmailConfig } from './schema-upgrades/gmail-config.ts';
 import { upgradeModelPresetKvOffload } from './schema-upgrades/model-preset-kv-offload.ts';
 import { upgradeOrchestratorDispatch } from './schema-upgrades/orchestrator-dispatch.ts';
+import { upgradeWebResearchSchema } from './schema-upgrades/web-research.ts';
 import type { RuntimeDatabase } from './database-handle.ts';
 export type { RuntimeDatabase } from './database-handle.ts';
 
@@ -54,7 +55,7 @@ const PageCountRowSchema = z.object({ page_count: z.number().nullable() });
 const ObjectCountRowSchema = z.object({ object_count: z.number() });
 const RuntimeSchemaTableRowSchema = z.object({ type: z.literal('table') });
 
-export const CURRENT_SCHEMA_VERSION = 108;
+export const CURRENT_SCHEMA_VERSION = 109;
 const RUNTIME_DATABASE_FILE = 'runtime.sqlite';
 
 type SchemaUpgradeStep = { from: number; apply(database: RuntimeDatabase): void };
@@ -108,6 +109,7 @@ const SCHEMA_UPGRADES: readonly SchemaUpgradeStep[] = [
   { from: 105, apply: upgradeGmailConfig },
   { from: 106, apply: upgradeModelPresetKvOffload },
   { from: 107, apply: upgradeOrchestratorDispatch },
+  { from: 108, apply: upgradeWebResearchSchema },
 ];
 
 function findUpgradeChain(fromVersion: number): SchemaUpgradeStep[] | null {

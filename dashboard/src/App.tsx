@@ -56,7 +56,6 @@ export function App() {
     requestDashboardDataRefresh: refresh.requestDashboardDataRefresh,
     tab,
     webSearchUsage: metricsController.webSearchUsage,
-    webSearchQuota: metricsController.webSearchQuota,
     onSwitchTab: (nextTab) => { setTab(nextTab); },
   });
   const dashboardConfig = settings.dashboardConfig;
@@ -72,6 +71,7 @@ export function App() {
   const chat = useChatController({
     enqueueToast,
     refreshToken: refresh.refreshToken,
+    tab,
     dashboardConfig,
     requestDashboardDataRefresh: refresh.requestDashboardDataRefresh,
     refreshSelectedRunDetail: runs.refreshSelectedRunDetail,

@@ -1,3 +1,4 @@
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import assert from 'node:assert/strict';
 import { readChatStream, readChatStreamViews, readSettledChatSession } from './helpers/chat-stream-views.ts';
 import test from 'node:test';
@@ -247,6 +248,8 @@ async function startApprovalRun(
     },
   );
 }
+
+mockWebGatewayForTests();
 
 test('chat repo-agent decision endpoints reject sessions without active runs', async (t) => {
   const harness = await startHarness('siftkit-chat-repo-agent-empty-', t);

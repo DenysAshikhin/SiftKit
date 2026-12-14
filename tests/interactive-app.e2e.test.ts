@@ -1,3 +1,6 @@
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
+
+mockWebGatewayForTests();
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -16,14 +16,11 @@ import { TaskCommandSchema } from '../prompts.ts';
 import { ChatGroundingStatusSchema } from '../chat-grounding-policy.ts';
 import type {
   JsonLogger,
-  RetainedWebToolCall,
   RepoSearchAnswerSchema,
   RepoSearchMockCommandResult,
   RepoSearchProgressEvent,
 } from '../types.ts';
 import { detectRecentTokenRepetition, type TokenRepetitionDetection } from '../repetition-guard.ts';
-import { WebResearchTools } from '../../web-search/web-research-tools.ts';
-import type { WebSearchConfig } from '../../web-search/types.ts';
 import type { ProgressWriter } from '../../lib/progress-writer.ts';
 import type { ApprovalGate } from './approval-gate.ts';
 import type { RepoSearchRuntimeProfile } from './runtime-profile.ts';
@@ -117,23 +114,6 @@ export function buildToolBudgetNotice(usedTurns: number, toolCallLimit: number, 
     }
   }
   return null;
-}
-
-const DEFAULT_ENGINE_WEB_SEARCH_CONFIG: WebSearchConfig = {
-  EnabledDefault: false,
-  Providers: {
-    tavily: { Enabled: false, ApiKey: '' },
-    firecrawl: { Enabled: false, ApiKey: '' },
-  },
-  ProviderOrder: ['tavily', 'firecrawl'],
-  ResultCount: 5,
-  FetchMaxPages: 3,
-  TimeoutMs: 15000,
-  FetchMaxCharacters: 12000,
-};
-
-export function buildWebToolsForTaskLoop(config?: SiftConfig): WebResearchTools {
-  return new WebResearchTools(config?.WebSearch ?? DEFAULT_ENGINE_WEB_SEARCH_CONFIG);
 }
 
 function buildToolOutputRepetitionWarning(detection: TokenRepetitionDetection): string {
@@ -258,7 +238,6 @@ export type RunTaskLoopOptions = {
   answerSchema?: RepoSearchAnswerSchema;
   mockResponses?: MockPlannerResponseInput[];
   mockCommandResults?: Record<string, RepoSearchMockCommandResult>;
-  retainedWebToolCalls?: RetainedWebToolCall[];
   abortSignal?: AbortSignal;
   logger?: JsonLogger | null;
   progressWriter?: ProgressWriter<RepoSearchProgressEvent>;

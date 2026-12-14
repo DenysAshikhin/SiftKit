@@ -62,7 +62,6 @@ test('buildRepoToolRequestedCommand covers every tool', () => {
   );
   assert.equal(buildRepoToolRequestedCommand('run', { command: 'git status' }), 'run command="git status"');
   assert.equal(buildRepoToolRequestedCommand('web_search', { query: ' q ' }), 'web_search query="q"');
-  assert.equal(buildRepoToolRequestedCommand('web_fetch', { url: 'https://x' }), 'web_fetch url="https://x"');
   assert.throws(
     () => buildRepoToolRequestedCommand('git', { command: 'git status' }),
     /operation|invalid/iu,

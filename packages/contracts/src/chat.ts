@@ -352,7 +352,7 @@ export const ChatSessionSchema = z.object({
   defaultModelPreset: ModelRuntimePresetSchema.pick({ id: true, label: true }),
   modelPreset: ModelRuntimePresetSchema.optional(),
   model: z.string().nullable(), contextWindowTokens: z.number(),
-  thinkingEnabled: z.boolean().optional(), webSearchEnabled: z.boolean().optional(), presetId: z.string().optional(),
+  thinkingEnabled: z.boolean().optional(), webSearchEnabled: z.boolean().optional(), screenMessages: z.boolean().optional(), presetId: z.string().optional(),
   mode: ChatSessionModeSchema.optional(), planRepoRoot: z.string(),
   /** The orchestrator run this session shows on its board; null for every other session. */
   orchestratorRunId: z.string().uuid().nullable(),
@@ -363,7 +363,7 @@ export const ChatSessionSchema = z.object({
 export type ChatSession = z.infer<typeof ChatSessionSchema>;
 
 export const ChatSessionUpdateRequestSchema = ChatSessionSchema.pick({
-  title: true, thinkingEnabled: true, webSearchEnabled: true, presetId: true, planRepoRoot: true, modelPresetOverrideId: true, reasoningEffortOverride: true,
+  title: true, thinkingEnabled: true, webSearchEnabled: true, screenMessages: true, presetId: true, planRepoRoot: true, modelPresetOverrideId: true, reasoningEffortOverride: true,
 }).extend({
   title: z.string().trim().min(1), presetId: z.string().trim().min(1), planRepoRoot: z.string().trim().min(1),
 }).partial().strict();

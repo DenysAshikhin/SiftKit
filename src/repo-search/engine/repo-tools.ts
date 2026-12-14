@@ -29,7 +29,6 @@ import type {
 import { GitToolArgsSchema, resolveRunTimeoutMs } from '../repo-tool-arguments.ts';
 import { ReadOnlyGitTool, buildReadOnlyGitCommand } from './read-only-git-tool.ts';
 import { formatToolCommand } from './tool-command.ts';
-import { WebResearchTools } from '../../web-search/web-research-tools.ts';
 import { GMAIL_SETTINGS_PATH } from '../../gmail/errors.ts';
 import type { GmailRequestBudget } from '../../gmail/client.ts';
 import type { GmailToolContext, GmailTools } from '../../gmail/tools-types.ts';
@@ -104,7 +103,6 @@ export type ToolFailureKind = Extract<RejectionKind, 'safety' | 'failed'>;
 export type RepoToolContext = {
   repoRoot: string;
   ignorePolicy: IgnorePolicy;
-  webTools: WebResearchTools;
   fileReadStateByPath?: Map<string, FileReadState>;
   abortSignal?: AbortSignal;
   expandReads: boolean;
@@ -322,9 +320,6 @@ export function buildRepoToolRequestedCommand(toolName: string, args: JsonObject
   }
   if (toolName === 'web_search') {
     return formatToolCommand('web_search', [['query', readString(args.query)]]);
-  }
-  if (toolName === 'web_fetch') {
-    return formatToolCommand('web_fetch', [['url', readString(args.url)]]);
   }
   if (toolName === 'ask_user') {
     return formatToolCommand('ask_user', [['question', readString(args.question)]]);
@@ -1202,8 +1197,6 @@ async function executeRepoToolUnguarded(
     }
     return executeImageShow({ requestedCommand, absolutePath: resolvedPath.absolutePath, displayPath: resolvedPath.relativePath, context });
   }
-  // Answered explicitly because the tail of this chain is `web_fetch`: a mail name that fell past here
-  // would fetch a URL instead of reading a mailbox.
   if (call.toolName === 'gmail_search') {
     return executeGmailTool({
       toolName: 'gmail_search',
@@ -1231,28 +1224,7 @@ async function executeRepoToolUnguarded(
       read: (gmail, mail) => gmail.labels(call.args, mail),
     });
   }
-  if (call.toolName === 'web_search') {
-    const command = buildRepoToolRequestedCommand('web_search', call.args);
-    try {
-      const result = await context.webTools.search(call.args);
-      return {
-        ok: true, requestedCommand: command, command: result.command, exitCode: 0,
-        output: result.output, toolType: 'web_search', outputUnit: 'results',
-      };
-    } catch (error) {
-      return failure('web_search', command, error instanceof Error ? error.message : String(error));
-    }
-  }
-  const command = buildRepoToolRequestedCommand('web_fetch', call.args);
-  try {
-    const result = await context.webTools.fetch(call.args);
-    return {
-      ok: true, requestedCommand: command, command: result.command, exitCode: 0,
-      output: result.output, toolType: 'web_fetch', outputUnit: 'characters',
-    };
-  } catch (error) {
-    return failure('web_fetch', command, error instanceof Error ? error.message : String(error));
-  }
+  throw new Error('Unsupported repository tool');
 }
 
 /**

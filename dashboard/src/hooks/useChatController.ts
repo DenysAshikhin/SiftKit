@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getDefaultWebPresetId, getPresetById, getPresetFamily, getSurfacePresets } from '../dashboard-presets.ts';
 import { getLastTurnTelemetry, getSessionTelemetryStats } from '../../../src/lib/chat-telemetry.ts';
+import { getWebHealth } from '../api.ts';
 import { readSearchParams } from '../lib/format.ts';
 import { getErrorMessage } from '../../../src/lib/errors.ts';
 import { useChatSessions } from './useChatSessions.ts';
@@ -19,12 +20,40 @@ export type ChatController = {
 export function useChatController(deps: {
   enqueueToast: (level: ToastLevel, text: string) => void;
   refreshToken: number;
+  tab: string;
   dashboardConfig: DashboardConfig | null;
   requestDashboardDataRefresh: () => void;
   refreshSelectedRunDetail: () => Promise<void>;
 }): ChatController {
   const params = readSearchParams();
   const [showSettings, setShowSettings] = useState(false);
+  const [webHealth, setWebHealth] = useState<boolean | null>(null);
+  const [webHealthPending, setWebHealthPending] = useState(true);
+  const [webHealthError, setWebHealthError] = useState<string | null>(null);
+
+  async function refreshWebHealth(): Promise<void> {
+    setWebHealthPending(true);
+    setWebHealthError(null);
+    try {
+      const response = await getWebHealth();
+      setWebHealth(response.available);
+    } catch (error) {
+      setWebHealth(false);
+      setWebHealthError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setWebHealthPending(false);
+    }
+  }
+
+  useEffect(() => {
+    if (deps.tab !== 'chat') {
+      return;
+    }
+    void refreshWebHealth();
+    const onWindowFocus = () => { void refreshWebHealth(); };
+    window.addEventListener('focus', onWindowFocus);
+    return () => { window.removeEventListener('focus', onWindowFocus); };
+  }, [deps.tab]);
 
   const chatSessionsHook = useChatSessions({
     initialSelectedSessionId: params.get('session') || '',
@@ -107,6 +136,10 @@ export function useChatController(deps: {
     isRepoToolMode,
     isThinkingEnabledForCurrentSession,
     webSearchEnabled: selectedSession?.webSearchEnabled === true,
+    webHealth,
+    webHealthPending,
+    webHealthError,
+    screenMessagesEnabled: selectedSession?.screenMessages === true,
     showSettings,
     onSelectSession: chatSessionsHook.selectSession,
     onToggleSettings: () => setShowSettings((prev) => !prev),
@@ -130,6 +163,8 @@ export function useChatController(deps: {
     onUpdateSessionModel: modelPresetOverrideId => chatSessionsHook.updateSessionPreferences({ modelPresetOverrideId }),
     onToggleThinking: thinkingEnabled => chatSessionsHook.updateSessionPreferences({ thinkingEnabled }),
     onToggleWebSearchEnabled: webSearchEnabled => chatSessionsHook.updateSessionPreferences({ webSearchEnabled }),
+    onRetryWebHealth: refreshWebHealth,
+    onToggleScreenMessages: screenMessages => chatSessionsHook.updateSessionPreferences({ screenMessages }),
     onSavePlanRepoRoot: () => chatSessionsHook.savePlanRepoRoot(readSelectedRuntime()?.planRepoRootInput ?? '', selectedChatPreset?.id),
     onRefreshSelectedSession: () => chatSessionsHook.refreshSelectedSession(),
     onDeleteMessage: onDeleteChatMessage,

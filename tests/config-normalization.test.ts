@@ -17,22 +17,14 @@ import {
 } from './helpers/legacy-backend-fixtures.ts';
 import { UPGRADED_PRESET_FIELDS } from './helpers/stored-preset-fields.ts';
 
-test('normalizeWebSearchConfig produces provider defaults and clamps ResultCount to 20', () => {
-  const normalized = normalizeWebSearchConfig({ ResultCount: 999, Providers: { tavily: { Enabled: true, ApiKey: '  abc  ' } } });
-  assert.deepEqual(normalized.ProviderOrder, ['tavily', 'firecrawl']);
-  assert.equal(normalized.ResultCount, 20);
-  assert.deepEqual(normalized.Providers, {
-    tavily: { Enabled: true, ApiKey: 'abc' },
-    firecrawl: { Enabled: false, ApiKey: '' },
-  });
+test('normalizeWebSearchConfig keeps only the gateway enable default', () => {
+  const normalized = normalizeWebSearchConfig({ EnabledDefault: false });
+  assert.deepEqual(normalized, { EnabledDefault: false });
 });
 
-test('normalizeWebSearchConfig defaults empty provider records', () => {
+test('normalizeWebSearchConfig defaults the gateway enable switch', () => {
   const normalized = normalizeWebSearchConfig({});
-  assert.deepEqual(normalized.Providers, {
-    tavily: { Enabled: false, ApiKey: '' },
-    firecrawl: { Enabled: false, ApiKey: '' },
-  });
+  assert.deepEqual(normalized, { EnabledDefault: true });
 });
 
 function defaultConfigObject(): JsonObject {
@@ -54,15 +46,6 @@ test('normalizeConfig produces default WebSearch config', () => {
   const normalized = normalizeConfig(getDefaultConfig());
   assert.deepEqual(normalized.WebSearch, {
     EnabledDefault: true,
-    Providers: {
-      tavily: { Enabled: false, ApiKey: '' },
-      firecrawl: { Enabled: false, ApiKey: '' },
-    },
-    ProviderOrder: ['tavily', 'firecrawl'],
-    ResultCount: 5,
-    FetchMaxPages: 3,
-    TimeoutMs: 15000,
-    FetchMaxCharacters: 12000,
   });
 });
 
@@ -141,9 +124,9 @@ test('normalization rejects unknown enum-record keys before discarding them', ()
   asObject(tools.OperationModeAllowedTools).obsolete = [];
   assert.throws(() => normalizeConfig(tools), /OperationModeAllowedTools\.obsolete/u);
 
-  const providers = defaultConfigObject();
-  asObject(asObject(providers.WebSearch).Providers).obsolete = { Enabled: false, ApiKey: '' };
-  assert.throws(() => normalizeConfig(providers), /WebSearch\.Providers\.obsolete/u);
+  const webSearch = defaultConfigObject();
+  asObject(webSearch.WebSearch).obsolete = true;
+  assert.throws(() => normalizeConfig(webSearch), /WebSearch\.obsolete/u);
 });
 
 test('normalizeConfig rejects a missing or legacy preset catalog at the Presets path', () => {
@@ -196,33 +179,11 @@ test('normalizeConfig trims the EXL3 admin API key', () => {
   assert.equal(normalizeConfig(JsonValueSchema.parse(config)).Server.Engines.Exl3.AdminApiKey, 'secret');
 });
 
-test('normalizeConfig clamps WebSearch bounds, trims keys, and repairs ProviderOrder', () => {
+test('normalizeConfig keeps the gateway WebSearch switch', () => {
   const config = defaultConfigObject();
-  config.WebSearch = {
-    EnabledDefault: true,
-    Providers: {
-      tavily: { Enabled: true, ApiKey: '  t-key  ' },
-      firecrawl: { Enabled: 'yes', ApiKey: 42 },
-    },
-    ProviderOrder: ['firecrawl', 'bing', 'firecrawl'],
-    ResultCount: 99,
-    FetchMaxPages: 0,
-    TimeoutMs: 10,
-    FetchMaxCharacters: 999999,
-  };
+  config.WebSearch = { EnabledDefault: false };
   const normalized = normalizeConfig(JsonValueSchema.parse(config));
-  assert.deepEqual(normalized.WebSearch, {
-    EnabledDefault: true,
-    Providers: {
-      tavily: { Enabled: true, ApiKey: 't-key' },
-      firecrawl: { Enabled: false, ApiKey: '' },
-    },
-    ProviderOrder: ['firecrawl', 'tavily'],
-    ResultCount: 20,
-    FetchMaxPages: 1,
-    TimeoutMs: 1000,
-    FetchMaxCharacters: 50000,
-  });
+  assert.deepEqual(normalized.WebSearch, { EnabledDefault: false });
 });
 
 test('normalizeConfig keeps Server.ModelPresets as a presets-only shape', () => {

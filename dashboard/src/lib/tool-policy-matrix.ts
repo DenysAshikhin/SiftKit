@@ -9,7 +9,7 @@ import type {
 export const TOOL_POLICY_GROUPS = [
   { title: 'Text & JSON', tools: ['find_text', 'read_lines', 'json_filter', 'json_get'] },
   { title: 'Repository', tools: ['read', 'grep', 'find', 'ls', 'git'] },
-  { title: 'Web', tools: ['web_search', 'web_fetch'] },
+  { title: 'Web', tools: ['web_search'] },
   // Off in every mode until the user grants it: a mailbox is reachable only where it is allowed here and
   // named by the preset, so the mail tools never arrive as part of a capability tier.
   { title: 'Gmail', tools: GMAIL_PRESET_TOOLS },

@@ -19,6 +19,7 @@ import {
 import { z } from '../lib/zod.ts';
 import { setRuntimeMetadataValue, type RuntimeDatabase } from './runtime-db.ts';
 import { CHAT_QUEUE_METADATA_PREFIX, chatMetadataKey } from './chat-metadata-keys.ts';
+import { digestText } from '../lib/text-digest.ts';
 
 const QueueRowSchema = z.object({
   sequence: z.number().int().positive(),
@@ -40,11 +41,15 @@ const ImagesJsonSchema = z.array(ImageDataUrlSchema);
 const QueueMetadataSchema = ChatMessageQueueStateSchema.pick({ revision: true, paused: true, force: true });
 type QueueMetadata = z.infer<typeof QueueMetadataSchema>;
 
+const StoredQueueOptionsSchema = ChatQueueSendOptionsSchema.extend({
+  screenedContentDigest: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+});
+
 const ChatQueuedMessageSchema = ChatQueueEditableMessageSchema.omit({ imageCount: true }).extend({
   sequence: QueueRowSchema.shape.sequence,
   sessionId: QueueRowSchema.shape.session_id,
   images: ImagesJsonSchema,
-  options: ChatQueueSendOptionsSchema,
+  options: StoredQueueOptionsSchema,
   state: ChatQueuedMessageStateSchema,
   deliveredRequestId: QueueRowSchema.shape.delivered_request_id,
   deliveredTurn: QueueRowSchema.shape.delivered_turn,
@@ -92,7 +97,7 @@ function toMessage(row: z.infer<typeof QueueRowSchema>) {
     id: row.id,
     content: row.content,
     images: ImagesJsonSchema.parse(JSON.parse(row.images_json)),
-    options: ChatQueueSendOptionsSchema.parse(JSON.parse(row.options_json)),
+    options: StoredQueueOptionsSchema.parse(JSON.parse(row.options_json)),
     revision: row.revision,
     state: row.state,
     deliveredRequestId: row.delivered_request_id,
@@ -109,9 +114,10 @@ function previewOf(content: string): string {
 }
 
 function sameBody(message: ChatQueuedMessage, input: ChatQueueEnqueueInput): boolean {
+  const { screenedContentDigest: _digest, ...options } = message.options;
   return message.content === input.content
     && JSON.stringify(message.images) === JSON.stringify(input.images)
-    && JSON.stringify(message.options) === JSON.stringify(ChatQueueSendOptionsSchema.parse(input.options));
+    && JSON.stringify(options) === JSON.stringify(input.options);
 }
 
 /**
@@ -274,7 +280,7 @@ export class ChatMessageQueueStore {
     ).get(sessionId)).count;
   }
 
-  enqueue(sessionId: string, input: ChatQueueEnqueueInput, nowUtc = new Date().toISOString()): ChatQueueEnqueueResult {
+  enqueue(sessionId: string, input: ChatQueueEnqueueInput, nowUtc = new Date().toISOString(), screenedContentDigest?: string): ChatQueueEnqueueResult {
     input = ChatQueueEnqueueRequestSchema.parse(input);
     return this.database.transaction((): ChatQueueEnqueueResult => {
       if (!this.sessionExists(sessionId)) {
@@ -305,7 +311,7 @@ export class ChatMessageQueueStore {
         input.id,
         input.content,
         JSON.stringify(ImagesJsonSchema.parse(input.images)),
-        JSON.stringify(ChatQueueSendOptionsSchema.parse(input.options)),
+        JSON.stringify(StoredQueueOptionsSchema.parse({ ...input.options, screenedContentDigest })),
         nowUtc,
       );
       this.bump(sessionId);
@@ -339,19 +345,41 @@ export class ChatMessageQueueStore {
     return force !== null && force.phase !== 'failed' && force.messageIds.includes(id);
   }
 
-  edit(sessionId: string, id: string, content: string, revision: number): ChatQueueMutationResult {
+  edit(sessionId: string, id: string, content: string, revision: number, screenedContentDigest?: string): ChatQueueMutationResult {
     ({ content, revision } = ChatQueueEditRequestSchema.parse({ content, revision }));
     return this.database.transaction((): ChatQueueMutationResult => {
       const existing = this.readRow(sessionId, id);
       if (existing === null) return { kind: 'not_found' };
       if (existing.state !== 'pending' || this.isForceSnapshot(sessionId, id)) return { kind: 'not_pending', message: existing };
       if (existing.revision !== revision) return { kind: 'stale', message: existing };
+      const { screenedContentDigest: _previousDigest, ...options } = existing.options;
+      const nextOptions = screenedContentDigest === undefined ? options : { ...options, screenedContentDigest };
       this.database.prepare(
-        'UPDATE chat_pending_messages SET content = ?, revision = revision + 1 WHERE session_id = ? AND id = ?',
-      ).run(content, sessionId, id);
+        'UPDATE chat_pending_messages SET content = ?, options_json = ?, revision = revision + 1 WHERE session_id = ? AND id = ?',
+      ).run(content, JSON.stringify(StoredQueueOptionsSchema.parse(nextOptions)), sessionId, id);
       this.bump(sessionId);
       return { kind: 'applied', message: this.requireRow(sessionId, id) };
     }).immediate();
+  }
+
+  markScreened(sessionId: string, id: string, digest: string): void {
+    this.database.transaction(() => {
+      const existing = this.requireRow(sessionId, id);
+      if (existing.state !== 'pending') throw new Error('Queued message is no longer pending.');
+      if (digest !== digestText(existing.content)) throw new Error('Queued message changed during screening.');
+      const options = StoredQueueOptionsSchema.parse({ ...existing.options, screenedContentDigest: digest });
+      this.database.prepare(
+        'UPDATE chat_pending_messages SET options_json = ? WHERE session_id = ? AND id = ?',
+      ).run(JSON.stringify(options), sessionId, id);
+    }).immediate();
+  }
+
+  requiresPromptScreening(sessionId: string, message: Pick<ChatQueuedMessage, 'content' | 'options'>): boolean {
+    const raw = this.database.prepare('SELECT screen_messages FROM chat_sessions WHERE id = ?').get(sessionId);
+    const enabled = z.object({ screen_messages: z.number() }).parse(raw).screen_messages === 1;
+    if (!enabled || message.content.trim().length === 0) return false;
+    const digest = digestText(message.content);
+    return message.options.screenedContentDigest !== digest;
   }
 
   remove(sessionId: string, id: string): ChatQueueMutationResult {

@@ -408,6 +408,7 @@ export function initializeRuntimeSchema(database: RuntimeDatabase): void {
       reasoning_effort_override TEXT,
       thinking_enabled INTEGER NOT NULL CHECK (thinking_enabled IN (0, 1)),
       web_search_enabled INTEGER NOT NULL DEFAULT 1 CHECK (web_search_enabled IN (0, 1)),
+      screen_messages INTEGER NOT NULL DEFAULT 0 CHECK (screen_messages IN (0, 1)),
       preset_id TEXT,
       mode TEXT NOT NULL CHECK (mode IN ('chat', 'plan', 'repo-search')),
       plan_repo_root TEXT NOT NULL,

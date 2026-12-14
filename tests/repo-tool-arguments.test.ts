@@ -153,12 +153,8 @@ test('canonical schema accepts and normalizes every native repo-tool call', () =
       output: { toolName: 'run', args: { command: 'npm test', timeoutMs: 60 } },
     },
     {
-      input: { toolName: 'web_search', args: { query: '  current docs  ', timeFilter: 'month' } },
-      output: { toolName: 'web_search', args: { query: 'current docs', timeFilter: 'month' } },
-    },
-    {
-      input: { toolName: 'web_fetch', args: { url: '  https://example.com  ' } },
-      output: { toolName: 'web_fetch', args: { url: 'https://example.com' } },
+      input: { toolName: 'web_search', args: { query: '  current docs  ' } },
+      output: { toolName: 'web_search', args: { query: 'current docs' } },
     },
   ];
 
@@ -283,4 +279,12 @@ test('run planner metadata documents automatic validation formatting and timeout
   assert.match(timeoutDescription, new RegExp(`max ${MAX_RUN_TIMEOUT_MS}`, 'u'));
   const runDescription = z.string().parse(definition.function.description);
   assert.match(runDescription, /automatically formatted.*digest.*final output lines/u);
+});
+test('public research accepts only trimmed bounded queries',()=>{
+  for (const args of [{query:'x'.repeat(501)},{query:'test',timeFilter:'month'},{query:' '}]){
+    assert.equal(RepoNativeToolCallSchema.safeParse({toolName:'web_search',args}).success,false);
+  }
+  for(const toolName of ['web_open','web_fetch']){
+    assert.equal(RepoNativeToolCallSchema.safeParse({toolName,args:{url:'https://example.com'}}).success,false);
+  }
 });

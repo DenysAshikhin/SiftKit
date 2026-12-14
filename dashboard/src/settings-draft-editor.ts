@@ -33,7 +33,6 @@ import type {
   ModelIdleAction,
   ModelPresetSettings,
   ReasoningEffort,
-  WebSearchProviderId,
 } from './types.ts';
 
 export type GeneralStringField = 'Version' | 'PolicyMode' | 'PromptPrefix';
@@ -41,7 +40,6 @@ export type GeneralBooleanField = 'RawLogRetention' | 'ExpandReads';
 export type ThresholdIntegerField = 'MinCharactersForSummary' | 'MinLinesForSummary';
 export type InteractiveBooleanField = 'Enabled' | 'TranscriptRetention';
 export type InteractiveIntegerField = 'IdleTimeoutMs' | 'MaxTranscriptCharacters';
-export type WebSearchIntegerField = 'ResultCount' | 'TimeoutMs' | 'FetchMaxPages' | 'FetchMaxCharacters';
 export type PresetStringField = 'label' | 'description' | 'promptPrefix';
 export type PresetBooleanField =
   | 'includeAgentsMd' | 'includeRepoFileListing' | 'repoRootRequired' | 'assistantMemory';
@@ -107,11 +105,7 @@ export type DashboardSettingsDraftAction =
   | { type: 'set-interactive-boolean'; field: InteractiveBooleanField; value: boolean }
   | { type: 'set-interactive-integer'; field: InteractiveIntegerField; value: number }
   | { type: 'set-interactive-wrapped-commands'; value: string[] }
-  | { type: 'set-web-search-primary-provider'; provider: WebSearchProviderId }
   | { type: 'set-web-search-enabled-default'; value: boolean }
-  | { type: 'set-web-search-provider-enabled'; provider: WebSearchProviderId; value: boolean }
-  | { type: 'set-web-search-provider-api-key'; provider: WebSearchProviderId; value: string }
-  | { type: 'set-web-search-integer'; field: WebSearchIntegerField; value: number }
   | { type: 'set-preset-string'; presetId: string; field: PresetStringField; value: string }
   | { type: 'set-preset-kind'; presetId: string; value: DashboardPresetKind }
   | { type: 'set-preset-operation-mode'; presetId: string; value: DashboardPresetOperationMode }
@@ -186,22 +180,8 @@ export class DashboardSettingsDraftEditor {
       case 'set-interactive-wrapped-commands':
         this.config.Interactive.WrappedCommands = [...action.value];
         return;
-      case 'set-web-search-primary-provider':
-        this.config.WebSearch.ProviderOrder = action.provider === 'tavily'
-          ? ['tavily', 'firecrawl']
-          : ['firecrawl', 'tavily'];
-        return;
       case 'set-web-search-enabled-default':
         this.config.WebSearch.EnabledDefault = action.value;
-        return;
-      case 'set-web-search-provider-enabled':
-        this.config.WebSearch.Providers[action.provider].Enabled = action.value;
-        return;
-      case 'set-web-search-provider-api-key':
-        this.config.WebSearch.Providers[action.provider].ApiKey = action.value;
-        return;
-      case 'set-web-search-integer':
-        this.config.WebSearch[action.field] = action.value;
         return;
       case 'set-preset-string':
         this.requirePreset(action.presetId)[action.field] = action.value;

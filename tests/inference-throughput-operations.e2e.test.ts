@@ -1,3 +1,6 @@
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
+
+mockWebGatewayForTests();
 import test from 'node:test';
 import { tabbyTokenEncodeResponse } from './helpers/tabby-token-encode.ts';
 import assert from 'node:assert/strict';

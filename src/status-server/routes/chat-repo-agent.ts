@@ -90,7 +90,7 @@ export class StreamChatRepoAgentEndpoint extends ChatRepoRootOperationEndpoint<C
         repoRoot: value.repoRoot,
         approval: value.approval,
         maxTurns: value.maxTurns ?? preset.maxTurns,
-        webSearchEnabled: session.webSearchEnabled === true,
+        webSearchEnabled: value.webSearchAvailable === true,
       }),
       content: value.content,
       images: value.images,

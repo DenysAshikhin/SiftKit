@@ -26,13 +26,10 @@ import {
 import type {
   ModelRuntimePreset,
   SiftConfig,
-  WebSearchConfig,
 } from '../config/types.ts';
 import { getRuntimeDatabase, type RuntimeDatabase } from '../state/runtime-db.ts';
 import { LOCAL_OWNER_ID } from '../assistant/storage/schema.ts';
 import { readRuntimeLaunchSnapshot, type RuntimeLaunchSnapshot } from './runtime-launch-snapshot.ts';
-
-export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchConfig = getDefaultConfigObject().WebSearch;
 
 export function getDefaultConfig(): SiftConfig {
   return getDefaultConfigObject();
@@ -188,10 +185,17 @@ function rowToConfig(row: AppConfigRow): SiftConfig {
     Inference: parseJsonValueText(row.inference_json),
     OperationModeAllowedTools: parseOperationModeAllowedTools(row.operation_mode_allowed_tools_json),
     Presets: PresetCatalog.parse(parseJsonValueText(row.presets_json)).list(),
-    WebSearch: parseStoredConfigSection(row.web_search_json, normalizeWebSearchConfig),
+    WebSearch: parseStoredWebSearchConfig(row.web_search_json),
     Assistant: parseStoredConfigSection(row.assistant_json, normalizeAssistantConfig),
     Gmail: parseStoredConfigSection(row.gmail_json, normalizeGmailConfig),
   });
+}
+
+function parseStoredWebSearchConfig(text: OptionalJsonValue): ReturnType<typeof normalizeWebSearchConfig> {
+  if (typeof text !== 'string' || !text.trim()) {
+    return normalizeWebSearchConfig({});
+  }
+  return normalizeWebSearchConfig(parseJsonValueText(text));
 }
 
 /** Reads one stored config section: absent or unparseable text falls back to the section defaults. */

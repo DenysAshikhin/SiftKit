@@ -1,36 +1,12 @@
-import { strict as assert } from 'node:assert';
-import test from 'node:test';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildRepoToolRequestedCommand } from '../src/repo-search/engine/repo-tools.ts';
+import { buildReplayToolCall } from '../src/llm-protocol/tool-call-parser.ts';
 
-import {
-  formatWebFetchCommand,
-  formatWebSearchCommand,
-  parseWebToolCommand,
-} from '../src/web-search/web-tool-command.ts';
-
-test('web tool command parser round-trips JSON-escaped values', () => {
-  const searchCommand = formatWebSearchCommand('foo "bar" OSRS');
-  const fetchCommand = formatWebFetchCommand('https://example.test/a?quote=%22#section');
-
-  assert.equal(searchCommand, 'web_search query="foo \\"bar\\" OSRS"');
-  assert.deepEqual(parseWebToolCommand(searchCommand), {
-    toolName: 'web_search',
-    value: 'foo "bar" OSRS',
-    command: 'web_search query="foo \\"bar\\" OSRS"',
-    exitCode: null,
-    output: '',
-  });
-  assert.deepEqual(parseWebToolCommand(fetchCommand), {
-    toolName: 'web_fetch',
-    value: 'https://example.test/a?quote=%22#section',
-    command: 'web_fetch url="https://example.test/a?quote=%22#section"',
-    exitCode: null,
-    output: '',
-  });
-});
-
-test('web tool command parser rejects malformed commands without partial captures', () => {
-  assert.equal(parseWebToolCommand('web_search query="foo'), null);
-  assert.equal(parseWebToolCommand('web_search query="foo" extra'), null);
-  assert.equal(parseWebToolCommand('web_fetch url=https://example.test'), null);
-  assert.equal(parseWebToolCommand('grep pattern="web_search"'), null);
+test('the shared command format round-trips an escaped public query', () => {
+  const args = { query: 'foo "bar" OSRS' };
+  const command = buildRepoToolRequestedCommand('web_search', args);
+  const replay = buildReplayToolCall({ id: 'call', command });
+  assert.equal(replay.function.name, 'web_search');
+  assert.equal(replay.function.arguments, JSON.stringify(args));
 });

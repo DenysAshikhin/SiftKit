@@ -1,3 +1,5 @@
+import { parseJsonText } from '../../lib/json.ts';
+import { pagesSchema } from '../../web-search/research-tools.ts';
 import type { TemporaryTimingRecorder } from '../../lib/temporary-timing-recorder.ts';
 import type { SiftConfig } from '../../config/index.ts';
 import { estimateTokenCount } from '../../lib/token-estimate.ts';
@@ -99,6 +101,17 @@ export class ToolResultBudgeter {
     let resultTokenCountEstimated = candidateResultTokenResult.estimated;
 
     const successBudgetTokens = Math.min(options.capacity.perToolCapTokens, options.capacity.remainingTokenAllowance);
+    if (options.toolName === 'web_search' && candidateResultTokenCount > successBudgetTokens && candidateText.startsWith('{')) {
+      const { pages } = parseJsonText(candidateText, pagesSchema);
+      const kept: typeof pages = [];
+      for (const page of pages) {
+        const next = JSON.stringify({ pages: [...kept, page] });
+        if (await this.countTokenValue(next) <= successBudgetTokens) kept.push(page);
+      }
+      resultText = kept.length ? JSON.stringify({ pages: kept }) : 'No complete page fits in the remaining context.';
+      const counted = await this.countTokens(resultText);
+      return { resultText, resultTokenCount: counted.tokenCount, resultTokenCountEstimated: counted.estimated, rawResultTokenCount };
+    }
     const fullOutput = options.retainOutput === true
       || (options.commandSucceededForFitting && options.digest === null);
     const outputBudgetTokens = fullOutput ? successBudgetTokens : Math.min(OUTPUT_TAIL_CAP_TOKENS, successBudgetTokens);

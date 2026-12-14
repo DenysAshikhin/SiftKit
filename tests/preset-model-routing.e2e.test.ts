@@ -1,3 +1,4 @@
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -11,6 +12,8 @@ import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts
 import { readChatStream } from './helpers/chat-stream-views.ts';
 
 const MODEL_A = 'exl3-main';
+
+mockWebGatewayForTests();
 
 test('a model selected by a chat cannot be deleted until the chat inherits its default', async (t) => {
   const harness = new DashboardModelQueueHarness('siftkit-chat-model-delete-', {

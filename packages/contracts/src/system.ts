@@ -5,7 +5,6 @@ import {
   InferenceProcessStateSchema,
   ModelLifecycleActionSchema,
   ModelIdleActionSchema,
-  WebSearchProviderIdSchema,
 } from './config.ts';
 import { ImageTokenBudgetSchema } from './image.ts';
 import { TaskMetricKindSchema } from './metrics.ts';
@@ -73,15 +72,8 @@ export const InferenceRuntimeDashboardStatusSchema = InferenceRuntimeStatusSchem
 });
 export type InferenceRuntimeDashboardStatus = z.infer<typeof InferenceRuntimeDashboardStatusSchema>;
 
-// Provider id comes from the config contract (single source of truth); src/web-search/types.ts
-// derives WebSearchProviderId from the same schema so the contract and producer cannot drift.
-// Matches src/web-search/types.ts ProviderQuota exactly (provider is the typed id union, not a bare string).
-export const ProviderQuotaSchema = z.object({
-  provider: WebSearchProviderIdSchema, used: z.number().nullable(), limit: z.number().nullable(), remaining: z.number().nullable(),
-});
-export type ProviderQuota = z.infer<typeof ProviderQuotaSchema>;
-export const WebSearchQuotaResponseSchema = z.object({ quotas: z.array(ProviderQuotaSchema) });
-export type WebSearchQuotaResponse = z.infer<typeof WebSearchQuotaResponseSchema>;
+export const WebHealthResponseSchema = z.strictObject({ available: z.boolean() });
+export type WebHealthResponse = z.infer<typeof WebHealthResponseSchema>;
 
 export const ActiveStatusRunSchema = z.object({
   requestId: z.string().min(1),

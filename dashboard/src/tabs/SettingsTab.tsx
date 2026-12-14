@@ -16,7 +16,6 @@ import type {
   DashboardConfig,
   DashboardModelRuntimePreset,
   DashboardPreset,
-  ProviderQuota,
   WebSearchUsage,
 } from '../types.ts';
 import type {
@@ -41,7 +40,6 @@ export type SettingsTabProps = {
   selectedModelPreset: DashboardModelRuntimePreset | null;
   selectedSettingsPresetId: string | null;
   webSearchUsage: WebSearchUsage | null;
-  webSearchQuota: ProviderQuota[] | null;
   settingsLoading: boolean;
   settingsError: string | null;
   settingsDirty: boolean;
@@ -73,7 +71,6 @@ export function SettingsTab(props: SettingsTabProps) {
     selectedModelPreset,
     selectedSettingsPresetId,
     webSearchUsage,
-    webSearchQuota,
     settingsLoading,
     settingsError,
     settingsDirty,
@@ -97,8 +94,6 @@ export function SettingsTab(props: SettingsTabProps) {
     onSaveDashboardSettings,
   } = props;
 
-  const [showTavilyKey, setShowTavilyKey] = React.useState(false);
-  const [showFirecrawlKey, setShowFirecrawlKey] = React.useState(false);
   const runtimeStatus = useInferenceRuntimeStatus();
 
   const renderField = (
@@ -274,17 +269,6 @@ export function SettingsTab(props: SettingsTabProps) {
     const web = dashboardConfig.WebSearch;
     return (
       <div className="fgrid">
-        {renderField('web-search', 'Primary provider', (
-          <select
-            value={web.ProviderOrder[0]}
-            onChange={(event) => webSearchActions.setPrimaryProvider(
-              event.target.value === 'firecrawl' ? 'firecrawl' : 'tavily',
-            )}
-          >
-            <option value="tavily">tavily</option>
-            <option value="firecrawl">firecrawl</option>
-          </select>
-        ))}
         {renderField('web-search', 'Web search enabled by default', (
           <label className="settings-live-toggle-control">
             <input
@@ -295,88 +279,11 @@ export function SettingsTab(props: SettingsTabProps) {
             <span>{web.EnabledDefault ? 'Enabled' : 'Disabled'}</span>
           </label>
         ))}
-        {renderField('web-search', 'Tavily enabled', (
-          <label className="settings-live-toggle-control">
-            <input
-              type="checkbox"
-              checked={web.Providers.tavily.Enabled}
-              onChange={(event) => webSearchActions.setProviderEnabled('tavily', event.target.checked)}
-            />
-            <span>{web.Providers.tavily.Enabled ? 'Enabled' : 'Disabled'}</span>
-          </label>
-        ))}
-        {renderField('web-search', 'Tavily API key', (
-          <div className="settings-live-nav-control">
-            <input
-              type={showTavilyKey ? 'text' : 'password'}
-              value={web.Providers.tavily.ApiKey}
-              onChange={(event) => webSearchActions.setProviderApiKey('tavily', event.target.value)}
-            />
-            <button type="button" onClick={() => setShowTavilyKey((value) => !value)}>
-              {showTavilyKey ? 'Hide' : 'Show'}
-            </button>
-          </div>
-        ))}
-        {renderField('web-search', 'Firecrawl enabled', (
-          <label className="settings-live-toggle-control">
-            <input
-              type="checkbox"
-              checked={web.Providers.firecrawl.Enabled}
-              onChange={(event) => webSearchActions.setProviderEnabled('firecrawl', event.target.checked)}
-            />
-            <span>{web.Providers.firecrawl.Enabled ? 'Enabled' : 'Disabled'}</span>
-          </label>
-        ))}
-        {renderField('web-search', 'Firecrawl API key', (
-          <div className="settings-live-nav-control">
-            <input
-              type={showFirecrawlKey ? 'text' : 'password'}
-              value={web.Providers.firecrawl.ApiKey}
-              onChange={(event) => webSearchActions.setProviderApiKey('firecrawl', event.target.value)}
-            />
-            <button type="button" onClick={() => setShowFirecrawlKey((value) => !value)}>
-              {showFirecrawlKey ? 'Hide' : 'Show'}
-            </button>
-          </div>
-        ))}
-        {renderField('web-search', 'Result count', (
-          <input
-            type="number"
-            value={web.ResultCount}
-            onChange={(event) => webSearchActions.setInteger('ResultCount', parseIntegerInput(event.target.value, web.ResultCount))}
-          />
-        ))}
-        {renderField('web-search', 'Timeout ms', (
-          <input
-            type="number"
-            value={web.TimeoutMs}
-            onChange={(event) => webSearchActions.setInteger('TimeoutMs', parseIntegerInput(event.target.value, web.TimeoutMs))}
-          />
-        ))}
-        {renderField('web-search', 'Fetch max pages', (
-          <input
-            type="number"
-            value={web.FetchMaxPages}
-            onChange={(event) => webSearchActions.setInteger('FetchMaxPages', parseIntegerInput(event.target.value, web.FetchMaxPages))}
-          />
-        ))}
-        {renderField('web-search', 'Fetch max characters', (
-          <input
-            type="number"
-            value={web.FetchMaxCharacters}
-            onChange={(event) => webSearchActions.setInteger('FetchMaxCharacters', parseIntegerInput(event.target.value, web.FetchMaxCharacters))}
-          />
-        ))}
         {renderField('web-search', 'Usage', (
           <span>
             {webSearchUsage
               ? `${formatNumber(webSearchUsage.currentMonthCount)} this month (${webSearchUsage.currentMonth}) / ${formatNumber(webSearchUsage.allTimeCount)} all-time`
-              : 'No usage recorded yet.'}
-            {(webSearchQuota ?? []).map((quota) => (
-              <span key={quota.provider} style={{ display: 'block' }}>
-                {`${quota.provider}: ${quota.remaining ?? '?'} left of ${quota.limit ?? '?'} (used ${quota.used ?? '?'})`}
-              </span>
-            ))}
+              : 'No research requests recorded yet.'}
           </span>
         ))}
       </div>

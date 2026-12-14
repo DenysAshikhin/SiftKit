@@ -39,7 +39,7 @@ Get-Content .\logs\app.log -Tail 400 | siftkit summary --question "extract error
 Supports stdin, `--text`, or `--file`. Raw logs are always captured to the runtime folder so nothing is lost.
 
 ### `siftkit repo-search` — agent-style code exploration
-Instead of a blind `rg` sweep, repo-search runs a constrained planner loop with a curated tool set (`read`, `grep`, `find`, `ls`, `git`, plus `web_search` and `web_fetch`). It answers questions like "where is X defined and who calls it" without dumping the whole repo into the parent agent's context.
+Instead of a blind `rg` sweep, repo-search runs a constrained planner loop with a curated tool set (`read`, `grep`, `find`, `ls`, `git`, plus `web_search`). It answers questions like "where is X defined and who calls it" without dumping the whole repo into the parent agent's context.
 
 Agents that may execute commands (repo-agent's `run` and `run_check`, orchestrator verification checks) run them in Git Bash, found from the `git.exe` on PATH (`<git root>\bin\bash.exe`, never the WSL launcher). Each command runs inside a Windows job created by `native/agent-job/bin/siftkit-agent-job.exe`, capped by `AGENT_JOB_LIMITS` in `src/repo-search/engine/agent-command.ts`; whatever a command leaves running ends with it. Rebuild that helper with `npm run native:build-agent-job` after changing `native/agent-job/`.
 
@@ -360,3 +360,12 @@ Run-level artifacts (summaries, repo-search sessions, benchmark matrices, eval r
 - Inference uses the selected managed llama.cpp or TabbyAPI/EXL3 OpenAI-compatible endpoint.
 - The runtime is deliberately conservative: short output stays raw, error-dense output stays raw-first, only long/noisy output is compressed, and managed command execution always preserves raw logs.
 - Mock provider hooks and related environment variables are test seams, not a public extensibility surface.
+## Web research and screening
+
+Web search uses the active model with a fresh conversation containing only a focused public query. The private tool loop searches and opens screened pages, then returns the selected final URLs and plain text to the main conversation for citation. Labels such as `S1` are local to a single request. The gateway UUIDs never enter the model transcript.
+
+The status server needs home LAN access to `http://10.0.0.18:8889` from `10.0.0.0/24`. The browser checks availability through the dashboard server. Search, page reading and classification run on the gateway. No browser or search provider credentials are required here. Upgrading removes the old provider settings and API keys.
+
+Each user turn allows ten private search and open calls across research requests. Shared queues can delay work up to ten minutes. Stop cancels pending requests. On a rate limit or exhausted budget the researcher makes one final selection without tools. Unavailable, rejected or oversized content is withheld. A quoted prompt-injection example can trigger a false positive.
+
+**Screen messages** also sends your prompt text to the gateway before inference. It starts off. External mail results are screened independently. These requests use plain HTTP on the trusted LAN. The daily screening audit under `logs/screening` retains metadata for 30 days. Its `gatewayRequestId` matches the server's `X-Request-ID`.

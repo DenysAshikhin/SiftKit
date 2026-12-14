@@ -1,3 +1,5 @@
+import { webGateway } from '../src/web-search/gateway-client.ts';
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -273,6 +275,8 @@ class DeletingCaptionEngineService extends StatusEngineService {
   }
 }
 
+mockWebGatewayForTests();
+
 test('status server routes use the explicitly injected engine service', async () => {
   const tempRoot = createManagedTempDir('siftkit-caption-injected-engine-');
   const previousCwd = enterDashboardTestRepo(tempRoot);
@@ -293,6 +297,57 @@ test('status server routes use the explicitly injected engine service', async ()
     assert.equal(engineService.requestCount, 1);
   } finally {
     await closeCaptionTestServer(server, previousCwd, envBackup, tempRoot);
+  }
+});
+test('prompt preview reflects the gateway probe while retaining the saved web preference', async t => {
+  const context = await withCaptionServer({}, new SettingsCapturingEngineService());
+  try {
+    const url = context.baseUrl + '/dashboard/chat/sessions/' + context.fixture.session.id;
+    const updated = await requestJson(url, { method: 'PUT', body: JSON.stringify({webSearchEnabled:true}) });
+    assert.equal(updated.statusCode,200);
+    let available = false;
+    t.mock.method(webGateway,'health',async()=>({ok:available,status:available?200:503}));
+    for(available of [false,true]){
+      const probe=await requestJson(context.baseUrl+'/dashboard/web-health');
+      assert.deepEqual(probe.body,{available});
+      const snapshot=asObject((await requestJson(url)).body.session);
+      assert.equal(snapshot.webSearchEnabled,true);
+      const preview=asObject(snapshot.promptContext);
+      assert.equal(String(preview.content).includes('"web_search"'),available);
+    }
+  } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+test('enabling screening checks pending drafts and rejected edits never replace an approved revision', async t => {
+  const context = await withCaptionServer({}, new SettingsCapturingEngineService());
+  try {
+    const url = context.baseUrl + '/dashboard/chat/sessions/' + context.fixture.session.id;
+    const id = randomUUID();
+    const scan = t.mock.method(webGateway, 'scan', async (text: string) => ({
+      ok: true, status: 200, gatewayRequestId: 'test-scan',
+      data: { blocked: text === 'flagged', score: text === 'flagged' ? 1 : 0, backend: 'cpu', windowsScanned: 1 },
+    }));
+    const forged = await requestJson(url + '/queue', {method: 'POST', body: JSON.stringify({
+      id, content: 'draft', images: [], options: {operationKind: 'message',screenedContentDigest:'a'.repeat(64)},
+    })});
+    assert.equal(forged.statusCode,400);
+    const enqueue = await requestJson(url + '/queue', {method: 'POST', body: JSON.stringify({
+      id, content: 'draft', images: [], options: {operationKind: 'message'},
+    })});
+    assert.equal(enqueue.statusCode, 200);
+    assert.equal(scan.mock.callCount(), 0);
+    const enabled = await requestJson(url, {method:'PUT', body:JSON.stringify({screenMessages:true})});
+    assert.equal(enabled.statusCode, 200);
+    assert.equal(scan.mock.callCount(), 1);
+    const edit = await requestJson(url + '/queue/' + id, {method: 'PUT',body:JSON.stringify({content:'flagged',revision:1})});
+    assert.equal(edit.statusCode, 422);
+    assert.equal(scan.mock.callCount(), 2);
+    const read = await requestJson(url + '/queue/' + id);
+    assert.equal(asObject(read.body.message).content,'draft');
+    assert.equal(asObject(read.body.message).revision,1);
+  } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
   }
 });
 
@@ -1079,6 +1134,40 @@ test('saving session preferences never rewrites the journal-derived message rows
     assert.equal(stored?.title, 'renamed');
     assert.equal(stored?.webSearchEnabled, true);
     assert.deepEqual(stored?.messages.map((message) => message.id), [context.fixture.message.id]);
+  } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+test('message screening rejects unsafe text before a run, stream or queue entry is created', async t => {
+  const engine = new SettingsCapturingEngineService();
+  const context = await withCaptionServer({}, engine);
+  try {
+    const sessionId = context.fixture.session.id;
+    const url = context.baseUrl + '/dashboard/chat/sessions/' + sessionId;
+    const enabled = await requestJson(url, {method:'PUT',body:JSON.stringify({screenMessages:true})});
+    assert.equal(enabled.statusCode, 200);
+    assert.equal(asObject((await requestJson(url)).body.session).screenMessages,true);
+    let blocked = true;
+    const scan = t.mock.method(webGateway,'scan',async () => blocked
+      ? {ok:true,status:200,gatewayRequestId:'id',data:{blocked:true,score:1,backend:'cpu',windowsScanned:1}}
+      : {ok:false,status:503,gatewayRequestId:'failed',message:'private upstream failure'});
+    const content = 'untrusted input sentinel';
+    for (const endpoint of ['messages','messages/stream','queue','plan','repo-search','repo-agent/stream']) {
+      const payload = endpoint === 'queue' ? {content,id:randomUUID(),images:[],options:{operationKind:'message'}}
+        : {content,operationId:randomUUID(),submissionId:randomUUID(),...(endpoint.startsWith('messages') ? {} : {repoRoot:context.tempRoot}),...(endpoint==='repo-agent/stream'?{approval:'off'}:{})};
+      const result = await requestJson(url+'/'+endpoint,{method:'POST',body:JSON.stringify(payload)});
+      assert.equal(result.statusCode,422,endpoint+' '+JSON.stringify(result.body).slice(0,200));
+      assert.doesNotMatch(JSON.stringify(result.body),/untrusted input sentinel/);
+    }
+    blocked = false;
+    const result = await requestJson(url+'/messages',{method:'POST',body:JSON.stringify({content})});
+    assert.equal(result.statusCode,503);
+    assert.doesNotMatch(JSON.stringify(result.body),/private upstream failure/);
+    assert.equal(scan.mock.callCount(),7);
+    assert.equal(engine.requests.length,0);
+    const db = getRuntimeDatabase(path.join(context.fixture.runtimeRoot,'runtime.sqlite'));
+    assert.equal(db.prepare("SELECT 1 FROM chat_runs WHERE session_id=? AND record_kind='execution'").get(sessionId),undefined);
+    assert.equal(db.prepare('SELECT 1 FROM chat_pending_messages WHERE session_id=?').get(sessionId),undefined);
   } finally {
     await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
   }

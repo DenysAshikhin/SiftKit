@@ -10,7 +10,6 @@ export type JsonLogger = {
   path: string;
   write: (event: Record<string, JsonSerializable>) => void;
 };
-import type { RetainedWebToolCall } from '../web-search/web-tool-command.ts';
 import type { ApprovalGate } from './engine/approval-gate.ts';
 import type { ChatMessageQueueDelivery } from './engine/queue-delivery.ts';
 import type { ChatRunEvidenceRecorder } from './engine/chat-run-evidence.ts';
@@ -29,7 +28,6 @@ import { ChatStreamQueuedUserMessageSchema } from '@siftkit/contracts';
 
 export type { ActivitySummaryCategory, ActivitySummaryEntry, ActivitySummaryProgressEvent } from './engine/activity-summary-collector.ts';
 
-export type { RetainedWebToolCall } from '../web-search/web-tool-command.ts';
 
 /**
  * Progress events are a wire contract: they cross stdout, SSE and the dashboard before
@@ -207,6 +205,8 @@ export type RepoSearchProgressEventKind = RepoSearchProgressEvent['kind'];
 export type OperationProgressEvent = RepoSearchProgressEvent | LockWaitProgressEvent;
 
 export const RepoSearchMockCommandResultSchema = z.strictObject({
+  source: z.literal('external').optional(),
+  toolCallId: z.string().trim().min(1).optional(),
   exitCode: z.number().int().finite().optional(),
   stdout: z.string().optional(),
   stderr: z.string().optional(),
@@ -251,7 +251,6 @@ export type RepoSearchExecutionRequest = {
   availableModels?: string[];
   mockResponses?: MockPlannerResponseInput[];
   mockCommandResults?: Record<string, RepoSearchMockCommandResult>;
-  retainedWebToolCalls?: RetainedWebToolCall[];
   initialUserImages?: readonly string[];
   progressWriter?: ProgressWriter<RepoSearchProgressEvent>;
   approvalGate?: ApprovalGate;

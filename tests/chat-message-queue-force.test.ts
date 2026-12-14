@@ -16,6 +16,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { RepoSearchExecutionRequest } from '../src/repo-search/types.ts';
 import { awaitRepoSearchRunPersistence } from '../src/repo-search/execute.ts';
 import { z } from '../src/lib/zod.ts';
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
+
+test.beforeEach(mockWebGatewayForTests);
 import { readChatStreamViews } from './helpers/chat-stream-views.ts';
 
 class FailAfterExecutionService extends HoldingCaptureEngineService {

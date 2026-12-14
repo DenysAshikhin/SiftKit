@@ -44,7 +44,7 @@ test('default operation mode tool policy matches the builtin capability split', 
   assert.deepEqual(getDefaultOperationModeAllowedTools(), {
     summary: ['find_text', 'read_lines', 'json_filter', 'json_get'],
     'read-only': [...READ_ONLY_PRESET_TOOLS],
-    full: ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'web_fetch', 'write', 'edit', 'run'],
+    full: ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'write', 'edit', 'run'],
   });
 });
 

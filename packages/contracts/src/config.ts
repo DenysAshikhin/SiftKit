@@ -220,16 +220,7 @@ export const Exl3EngineConfigSchema = z.object({
 }).strict();
 export type Exl3EngineConfig = z.infer<typeof Exl3EngineConfigSchema>;
 
-export const WebSearchProviderIdSchema = z.enum(['tavily', 'firecrawl']);
-export type WebSearchProviderId = z.infer<typeof WebSearchProviderIdSchema>;
-export const WebSearchProviderSettingsSchema = z.object({ Enabled: z.boolean(), ApiKey: z.string() }).strict();
-export type WebSearchProviderSettings = z.infer<typeof WebSearchProviderSettingsSchema>;
-export const WebSearchConfigSchema = z.object({
-  EnabledDefault: z.boolean(),
-  Providers: z.record(WebSearchProviderIdSchema, WebSearchProviderSettingsSchema),
-  ProviderOrder: z.array(WebSearchProviderIdSchema), ResultCount: z.number(), FetchMaxPages: z.number(),
-  TimeoutMs: z.number(), FetchMaxCharacters: z.number(),
-}).strict();
+export const WebSearchConfigSchema = z.strictObject({ EnabledDefault: z.boolean() });
 export type WebSearchConfig = z.infer<typeof WebSearchConfigSchema>;
 
 export const AssistantJobPrioritiesSchema = z.object({
@@ -297,7 +288,7 @@ export type PresetSurface = z.infer<typeof PresetSurfaceSchema>;
 export const PresetToolNameSchema = z.enum([
   'find_text', 'read_lines', 'json_filter', 'json_get',
   'read', 'grep', 'find', 'ls', 'git',
-  'web_search', 'web_fetch',
+  'web_search',
   'write', 'edit', 'run',
   'gmail_search', 'gmail_read', 'gmail_labels',
 ]);
@@ -307,7 +298,7 @@ export type PresetToolName = z.infer<typeof PresetToolNameSchema>;
 // both the backend preset defaults (src/presets.ts) and the dashboard preset editor.
 export const SUMMARY_PRESET_TOOLS = ['find_text', 'read_lines', 'json_filter', 'json_get'] as const;
 export const READ_ONLY_PRESET_TOOLS = ['read', 'grep', 'find', 'ls', 'git'] as const;
-export const WEB_RESEARCH_PRESET_TOOLS = ['web_search', 'web_fetch'] as const;
+export const WEB_RESEARCH_PRESET_TOOLS = ['web_search'] as const;
 export const FULL_PRESET_TOOLS = [...READ_ONLY_PRESET_TOOLS, ...WEB_RESEARCH_PRESET_TOOLS, 'write', 'edit', 'run'] as const;
 /**
  * The mail tools the Gmail extension offers. They join no capability tier — reading someone's mailbox is

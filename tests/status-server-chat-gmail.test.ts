@@ -1,3 +1,4 @@
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
@@ -309,6 +310,8 @@ async function withChatGmailServer(
 }
 
 const withGmailOff = (config: SiftConfig): SiftConfig => ({ ...config, Gmail: { ...config.Gmail, Enabled: false } });
+
+mockWebGatewayForTests();
 
 test('a plain-chat turn calls gmail_search and the model reads the wrapped untrusted-mail result', async () => {
   await withChatGmailServer(async (harness) => {

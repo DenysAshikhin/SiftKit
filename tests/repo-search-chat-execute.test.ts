@@ -1,3 +1,4 @@
+import { ResearchLoop } from '../src/web-search/research-loop.ts';
 import { IsolatedRuntime } from './helpers/isolated-runtime.ts';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,7 +35,6 @@ const MOCK_CONFIG = mockSiftConfig({
   Presets: CONTEXT_FREE_PRESETS,
 });
 
-// Web-exercising fixtures must clear the web tool policy: an enabled config with a usable provider.
 const WEB_MOCK_CONFIG = mockSiftConfig({
   Server: { ModelPresets: { Presets: [{ BaseUrl: DEAD_BASE_URL, NumCtx: 32000 }] } },
   Presets: CONTEXT_FREE_PRESETS,
@@ -127,247 +127,33 @@ test('lifecycle reporting stays active without sending live text to a disabled t
   assert.deepEqual(events.filter((event) => event.kind === 'thinking' || event.kind === 'answer'), []);
 });
 
-test('executeRepoSearchRequest chat with web tools runs native web_search', async () => {
+test('web research delivers one correlated page collection without an outer URL fetch', async t => {
+  t.mock.method(ResearchLoop.prototype,'run',async()=>JSON.stringify({pages:[{url:'https://prices.runescape.wiki/iron-bar',text:'About 150 gp per bar.'}]}));
   const events: RepoSearchProgressEvent[] = [];
   const result = await executeRepoSearchRequest({
-    presetId: 'chat',
-    prompt: 'Current GE price of an iron bar?',
-    repoRoot: os.tmpdir(),
-    taskKind: 'chat',
-    systemPrompt: 'general, coder friendly assistant',
-    allowedTools: ['web_search', 'web_fetch'],
-    availableModels: ['mock'],
-    config: mockSiftConfig({
-      Server: { ModelPresets: { Presets: [{ BaseUrl: DEAD_BASE_URL, NumCtx: 32000 }] } },
-      Presets: CONTEXT_FREE_PRESETS,
-      WebSearch: usableWebSearchConfig(),
-    }),
-    mockResponses: [
-      { toolCalls: [{ name: "web_search", arguments: {"query":"iron bar GE price"} }] },
-      { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://prices.runescape.wiki/iron-bar"} }] },
-      { content: "About 150 gp per bar." },
+    presetId:'chat',prompt:'Current GE price of an iron bar?',repoRoot:os.tmpdir(),taskKind:'chat',
+    systemPrompt:'general assistant',allowedTools:['web_search'],availableModels:['mock'],
+    config:WEB_MOCK_CONFIG,
+    mockResponses:[
+      {toolCalls:[{name:'web_search',arguments:{query:'iron bar GE price'}}]},
+      {content:'About 150 gp per bar.'},
     ],
-    mockCommandResults: {
-      'web_search query="iron bar GE price"': {
-        exitCode: 0,
-        stdout: '1. GE\nURL: https://prices.runescape.wiki/iron-bar\nSnippet: iron bar ~150 gp\nSource: tavily',
-      },
-      'web_fetch url="https://prices.runescape.wiki/iron-bar"': {
-        exitCode: 0,
-        stdout: 'Fetched page says an iron bar is about 150 gp per bar.',
-      },
-    },
-    progressWriter: new CollectingProgressWriter(events),
+    progressWriter:new CollectingProgressWriter(events),
   });
-  const tasks = result.scorecard.tasks;
-  assert.equal(tasks[0].finalOutput, 'About 150 gp per bar.');
-  assert.ok(events.some((event) => event.kind === 'tool_start'), 'expected tool_start');
-  assert.ok(events.some((event) => event.kind === 'tool_result'), 'expected tool_result');
+  assert.equal(result.scorecard.tasks[0].finalOutput,'About 150 gp per bar.');
+  assert.equal(result.scorecard.tasks[0].groundingStatus,'fetched');
+  assert.equal(events.filter(event=>event.kind==='tool_start').length,1);
+  assert.equal(events.filter(event=>event.kind==='tool_result').length,1);
 });
 
-test('chat with web tools rejects snippet-only finish and requires web_fetch', async () => {
-  const result = await executeRepoSearchRequest({
-    presetId: 'chat',
-    taskKind: 'chat',
-    prompt: 'What are the major milestones for fastest F2P ironman iron ore?',
-    repoRoot: process.cwd(),
-    statusBackendUrl: 'http://127.0.0.1:1/status',
-    config: WEB_MOCK_CONFIG,
-    systemPrompt: 'general, coder friendly assistant',
-    history: [],
-    thinkingEnabled: false,
-    allowedTools: ['web_search', 'web_fetch'],
-    webToolsEnabled: true,
-    availableModels: ['mock'],
-    maxTurns: 4,
-    mockResponses: [
-      { toolCalls: [{ name: "web_search", arguments: {"query":"OSRS F2P ironman fastest iron ore milestones"} }] },
-      { content: "Use the Mining Guild at level 30 after Doric's Quest." },
-      { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://oldschool.runescape.wiki/w/Mining_Guild"} }] },
-      { content: "Fetched evidence says the Mining Guild requires 60 Mining, so level 60 is the relevant milestone." },
-    ],
-    mockCommandResults: {
-      'web_search query="OSRS F2P ironman fastest iron ore milestones"': {
-        exitCode: 0,
-        stdout: '1. Mining Guild - OSRS Wiki\nURL: https://oldschool.runescape.wiki/w/Mining_Guild\nSnippet: The Mining Guild contains iron rocks.',
-      },
-      'web_fetch url="https://oldschool.runescape.wiki/w/Mining_Guild"': {
-        exitCode: 0,
-        stdout: 'Title: Mining Guild\nURL: https://oldschool.runescape.wiki/w/Mining_Guild\n\nThe Mining Guild requires 60 Mining to enter.',
-      },
-    },
+test('having web available does not force a search for a greeting',async()=>{
+  const result=await executeRepoSearchRequest({
+    presetId:'chat',prompt:'Hello',repoRoot:os.tmpdir(),taskKind:'chat',allowedTools:['web_search'],
+    availableModels:['mock'],config:WEB_MOCK_CONFIG,
+    mockResponses:[{content:'Welcome!'}],
   });
-
-  const tasks = result.scorecard.tasks;
-  const task = tasks[0];
-
-  assert.match(String(task.finalOutput), /requires 60 Mining/);
-  assert.equal(task.groundingStatus, 'fetched');
-  assert.equal(result.scorecard.verdict, 'pass');
-});
-
-test('chat with web tools rejects finish before web_search and requires fetched evidence', async () => {
-  const result = await executeRepoSearchRequest({
-    presetId: 'chat',
-    taskKind: 'chat',
-    prompt: 'What use are iron bars in OSRS?',
-    repoRoot: process.cwd(),
-    statusBackendUrl: 'http://127.0.0.1:1/status',
-    config: WEB_MOCK_CONFIG,
-    systemPrompt: 'general, coder friendly assistant',
-    history: [],
-    thinkingEnabled: false,
-    allowedTools: ['web_search', 'web_fetch'],
-    webToolsEnabled: true,
-    availableModels: ['mock'],
-    maxTurns: 5,
-    mockResponses: [
-      { content: "Iron bars make kiteshields and random quest rewards." },
-      { toolCalls: [{ name: "web_search", arguments: {"query":"OSRS iron bar uses"} }] },
-      { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://oldschool.runescape.wiki/w/Iron_bar"} }] },
-      { content: "Fetched evidence says iron bars are used as Smithing material and in Construction items." },
-    ],
-    mockCommandResults: {
-      'web_search query="OSRS iron bar uses"': {
-        exitCode: 0,
-        stdout: '1. Iron bar - OSRS Wiki\nURL: https://oldschool.runescape.wiki/w/Iron_bar\nSnippet: Iron bars have Smithing and Construction uses.',
-      },
-      'web_fetch url="https://oldschool.runescape.wiki/w/Iron_bar"': {
-        exitCode: 0,
-        stdout: 'Title: Iron bar\nURL: https://oldschool.runescape.wiki/w/Iron_bar\n\nIron bars can be used for Smithing and Construction items.',
-      },
-    },
-  });
-
-  const tasks = result.scorecard.tasks;
-  const task = tasks[0];
-
-  assert.match(String(task.finalOutput), /Smithing material and in Construction/);
-  assert.doesNotMatch(String(task.finalOutput), /kiteshields/);
-  assert.equal(task.groundingStatus, 'fetched');
-});
-
-test('reported OSRS failure shape fetches before answering milestones', async () => {
-  const result = await executeRepoSearchRequest({
-    presetId: 'chat',
-    taskKind: 'chat',
-    prompt: 'What are the major milestones at which I can get the iron ore fastest as f2p ironman?',
-    repoRoot: process.cwd(),
-    statusBackendUrl: 'http://127.0.0.1:1/status',
-    config: WEB_MOCK_CONFIG,
-    systemPrompt: 'general, coder friendly assistant',
-    history: [],
-    thinkingEnabled: false,
-    allowedTools: ['web_search', 'web_fetch'],
-    webToolsEnabled: true,
-    availableModels: ['mock'],
-    maxTurns: 6,
-    mockResponses: [
-      { toolCalls: [{ name: "web_search", arguments: {"query":"OSRS F2P ironman fastest iron ore mining methods milestones"} }] },
-      { content: "Move to the Mining Guild at level 30 after Doric's Quest." },
-      { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://oldschool.runescape.wiki/w/Mining_Guild"} }] },
-      { content: "For F2P ironman iron ore milestones, the fetched source says Mining Guild access requires 60 Mining, so the iron ore milestone is 60 Mining rather than 30." },
-    ],
-    mockCommandResults: {
-      'web_search query="OSRS F2P ironman fastest iron ore mining methods milestones"': {
-        exitCode: 0,
-        stdout: '1. Mining Guild - OSRS Wiki\nURL: https://oldschool.runescape.wiki/w/Mining_Guild\nSnippet: The guild has iron rocks near a bank.',
-      },
-      'web_fetch url="https://oldschool.runescape.wiki/w/Mining_Guild"': {
-        exitCode: 0,
-        stdout: 'Title: Mining Guild\nURL: https://oldschool.runescape.wiki/w/Mining_Guild\n\nPlayers need level 60 Mining to enter the Mining Guild.',
-      },
-    },
-  });
-
-  const tasks = result.scorecard.tasks;
-  const output = String(tasks[0]?.finalOutput || '');
-
-  assert.match(output, /60 Mining/);
-  assert.doesNotMatch(output, /level 30/);
-  assert.equal(tasks[0]?.groundingStatus, 'fetched');
-  assert.equal(result.scorecard.verdict, 'pass');
-});
-
-test('chat with web tools does not force finish after duplicate web_search', async () => {
-  const result = await executeRepoSearchRequest({
-    presetId: 'chat',
-    taskKind: 'chat',
-    prompt: 'What does OSRS iron bar require?',
-    repoRoot: process.cwd(),
-    statusBackendUrl: 'http://127.0.0.1:1/status',
-    config: WEB_MOCK_CONFIG,
-    systemPrompt: 'general, coder friendly assistant',
-    history: [],
-    thinkingEnabled: false,
-    allowedTools: ['web_search', 'web_fetch'],
-    webToolsEnabled: true,
-    availableModels: ['mock'],
-    maxTurns: 5,
-    mockResponses: [
-      { toolCalls: [{ name: "web_search", arguments: {"query":"osrs iron bar"} }] },
-      { toolCalls: [{ name: "web_search", arguments: {"query":"osrs iron bar"} }] },
-      { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://oldschool.runescape.wiki/w/Iron_bar"} }] },
-      { content: "Fetched evidence says iron bars require 15 Smithing and iron ore." },
-    ],
-    mockCommandResults: {
-      'web_search query="osrs iron bar"': {
-        exitCode: 0,
-        stdout: '1. Iron bar - OSRS Wiki\nURL: https://oldschool.runescape.wiki/w/Iron_bar\nSnippet: An iron bar can be created with Smithing.',
-      },
-      'web_fetch url="https://oldschool.runescape.wiki/w/Iron_bar"': {
-        exitCode: 0,
-        stdout: 'Title: Iron bar\nURL: https://oldschool.runescape.wiki/w/Iron_bar\n\nIt can be created through Smithing at level 15 by using iron ore on a furnace.',
-      },
-    },
-  });
-
-  const tasks = result.scorecard.tasks;
-  const commands = tasks[0].commands.map((command) => command.output).join('\n');
-
-  assert.match(commands, /already searched/);
-  assert.doesNotMatch(commands, /Forced finish mode active/);
-  assert.match(String(tasks[0].finalOutput), /15 Smithing/);
-});
-
-test('chat with web tools rejects repeated search and fetch calls across the retained loop', async () => {
-  const result = await executeRepoSearchRequest({
-    presetId: 'chat',
-    taskKind: 'chat',
-    prompt: 'What use are iron bars in OSRS?',
-    repoRoot: process.cwd(),
-    config: WEB_MOCK_CONFIG,
-    systemPrompt: 'general, coder friendly assistant',
-    history: [],
-    thinkingEnabled: false,
-    allowedTools: ['web_search', 'web_fetch'],
-    webToolsEnabled: true,
-    availableModels: ['mock'],
-    maxTurns: 5,
-    mockResponses: [
-      { toolCalls: [{ name: "web_search", arguments: {"query":"OSRS iron bars"} }] },
-      { toolCalls: [{ name: "web_search", arguments: {"query":"osrs   IRON bars"} }] },
-      { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://oldschool.runescape.wiki/w/Iron_bar"} }] },
-      { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://oldschool.runescape.wiki/w/Iron_bar#Uses"} }] },
-      { content: "Iron bars are used for Smithing." },
-    ],
-    mockCommandResults: {
-      'web_search query="OSRS iron bars"': {
-        exitCode: 0,
-        stdout: 'URL: https://oldschool.runescape.wiki/w/Iron_bar',
-      },
-      'web_fetch url="https://oldschool.runescape.wiki/w/Iron_bar"': {
-        exitCode: 0,
-        stdout: 'Iron bar page text',
-      },
-    },
-  });
-
-  const transcript = JSON.stringify(result.scorecard);
-  assert.match(transcript, /already searched/u);
-  assert.match(transcript, /already fetched/u);
-  assert.doesNotMatch(transcript, /Forced finish mode active/u);
-  assert.match(transcript, /Iron bars are used for Smithing/u);
+  assert.equal(result.scorecard.tasks[0].finalOutput,'Welcome!');
+  assert.equal(result.scorecard.tasks[0].groundingStatus,'ungrounded');
 });
 
 test('chat executor with thinking off yields zero thinking tokens', async () => {

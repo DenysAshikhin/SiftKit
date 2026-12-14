@@ -13,9 +13,6 @@ test('getToolActivity derives kind and concise subject from validated native too
   assert.deepEqual(getToolActivity({ toolName: 'edit', args: { path: 'x.ts', edits: [{ oldText: 'a', newText: 'b' }] } }), {
     activityKind: 'edit', activitySubject: { kind: 'file', value: 'x.ts' },
   });
-  assert.deepEqual(getToolActivity({ toolName: 'web_fetch', args: { url: 'https://example.com/docs' } }), {
-    activityKind: 'web_fetch', activitySubject: { kind: 'host', value: 'example.com' },
-  });
   assert.deepEqual(getToolActivity({ toolName: 'grep', args: { pattern: 'target' } }), {
     activityKind: 'search', activitySubject: { kind: 'none' },
   });

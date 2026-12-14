@@ -58,7 +58,7 @@ import {
   CHAT_GROUNDING_FINAL_ANSWER_INSTRUCTION,
   ChatGroundingPolicy,
 } from '../chat-grounding-policy.ts';
-import { WebResearchTools } from '../../web-search/web-research-tools.ts';
+import { ResearchLoop } from '../../web-search/research-loop.ts';
 import { GmailRequestBudget } from '../../gmail/client.ts';
 import { throwIfAborted } from '../../lib/abort.ts';
 import { toError } from '../../lib/errors.ts';
@@ -73,7 +73,6 @@ import { DEFAULT_MAX_INVALID_RESPONSES } from './runtime-profile.ts';
 import {
   buildAssistantReplayMessage,
   buildToolLimitReachedSummary,
-  buildWebToolsForTaskLoop,
   DEFAULT_TIMEOUT_MS,
   describeStreamTruncation,
   findAnswerSchemaProblem,
@@ -163,7 +162,7 @@ export class TaskLoop {
   private readonly taskStartedAt: number;
   private readonly maxTurns: number;
   private readonly maxInvalidResponses: number;
-  private readonly webTools: WebResearchTools;
+  private readonly webTools: ResearchLoop;
   /** The run's single `Gmail.RequestsPerRun` budget, charged by every mail call the run makes. */
   private readonly gmailBudget: GmailRequestBudget;
   private readonly tokenUsage: TokenUsageTracker;
@@ -234,9 +233,6 @@ export class TaskLoop {
     this.taskStartedAt = Date.now();
     this.maxTurns = Math.max(1, Number(options.maxTurns || DEFAULT_MAX_TURNS));
     this.maxInvalidResponses = Math.max(1, Number(options.maxInvalidResponses || DEFAULT_MAX_INVALID_RESPONSES));
-    this.webTools = buildWebToolsForTaskLoop(options.config);
-    // Built once for the run, like the web tools above: a runaway mail loop stops at the configured
-    // `Gmail.RequestsPerRun` instead of at an arbitrary call count, and the next run starts fresh.
     this.gmailBudget = new GmailRequestBudget(options.config.Gmail.RequestsPerRun);
     this.useEstimatedTokensOnly = Array.isArray(options.mockResponses);
     this.tokenUsage = new TokenUsageTracker(options.config, this.useEstimatedTokensOnly);
@@ -248,6 +244,11 @@ export class TaskLoop {
       maxTurns: this.maxTurns,
     });
     this.plannerThinking = resolvePlannerThinkingFlags(options.config, options.thinkingEnabledOverride);
+    this.webTools = new ResearchLoop({
+      config: options.config, baseUrl: options.baseUrl, model: options.model,
+      throughputAudit: options.throughputAudit, thinking: this.plannerThinking,
+      totalContextTokens: this.budget.totalContextTokens, abortSignal: options.abortSignal, tokenUsage: this.tokenUsage,
+    });
     this.plannerMaintainPerStepThinking = this.plannerThinking.thinkingEnabled
       ? isPlannerMaintainPerStepThinkingEnabled(options.config)
       : true;
@@ -267,12 +268,8 @@ export class TaskLoop {
     const activePlannerToolNames = this.plannerToolDefinitions.map((toolDefinition) => toolDefinition.function.name);
     this.allowedPlannerToolNames = activePlannerToolNames;
     this.chatWebGroundingEnabled = this.loopKind === 'chat'
-      && this.allowedPlannerToolNames.includes('web_search')
-      && this.allowedPlannerToolNames.includes('web_fetch');
-    this.chatWebGroundingPolicy = new ChatGroundingPolicy({
-      enabled: this.chatWebGroundingEnabled,
-      retainedWebToolCalls: options.retainedWebToolCalls,
-    });
+      && this.allowedPlannerToolNames.includes('web_search');
+    this.chatWebGroundingPolicy = new ChatGroundingPolicy();
     this.ignorePolicy = buildIgnorePolicy(options.repoRoot);
 
     const baseSystemPrompt = typeof options.systemPromptOverride === 'string' && options.systemPromptOverride.trim()
@@ -358,7 +355,8 @@ export class TaskLoop {
       statusUpdates: this.statusUpdates,
       orchestratorTools: options.orchestratorTools ?? null,
       runtimeProfile: options.runtimeProfile,
-      chatWebGroundingEnabled: this.chatWebGroundingEnabled,
+      externalTools: new Set(this.plannerToolDefinitions.filter(tool => tool.resultSource === 'external').map(tool => tool.function.name)),
+      operationId: options.throughputAudit.operationId,
       chatWebGroundingPolicy: this.chatWebGroundingPolicy,
       ignorePolicy: this.ignorePolicy,
       webTools: this.webTools,
@@ -684,6 +682,10 @@ export class TaskLoop {
     throwIfAborted(this.options.abortSignal);
     if (outcome === 'continue') {
       const queuedMessages = this.options.queueDelivery?.consume(context.turnNumber, this.transcript) ?? [];
+      if (queuedMessages.length) {
+        this.webTools.resetTurn();
+        this.chatWebGroundingPolicy.reset();
+      }
       announceQueuedUserMessages(queuedMessages, context.turnNumber, this.task.id, this.options.logger || null, this.progress);
     }
     const newCommands = this.commands.slice(beforeCommandCount);
@@ -791,6 +793,7 @@ export class TaskLoop {
         abortSignal: this.options.abortSignal,
         logger: this.options.logger || null,
         stage: 'planner_action',
+        webReply: this.chatWebGroundingEnabled,
         tools: this.plannerProtocolTools,
         responseSchema: null,
       });
@@ -857,17 +860,6 @@ export class TaskLoop {
       const warning = finishEvaluation.warning || 'Need stronger repository evidence before finishing.';
       this.recordFinish(turn, action, response, warning);
       this.options.logger?.write({ kind: 'turn_finish_rejected', taskId: this.task.id, turn, toolCallTurns: this.commands.length, warning });
-      return 'continue';
-    }
-    const groundingDecision = this.chatWebGroundingPolicy.evaluateFinish();
-    if (groundingDecision.kind === 'reject') {
-      this.recordFinish(turn, action, response, groundingDecision.message);
-      this.options.logger?.write({
-        kind: 'chat_grounding_finish_rejected',
-        taskId: this.task.id,
-        turn,
-        status: this.chatWebGroundingPolicy.getStatus(),
-      });
       return 'continue';
     }
     const truncation = describeStreamTruncation(response.stop);

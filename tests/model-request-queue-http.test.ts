@@ -1,3 +1,4 @@
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,6 +14,8 @@ import type { ModelRequestQueueDiagnostics } from '../src/lib/operation-stream.t
 import { readStatusModelRequests } from './helpers/model-request-status.ts';
 import { readChatStream } from './helpers/chat-stream-views.ts';
 import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts';
+
+mockWebGatewayForTests();
 
 test('DashboardModelQueueHarness validates options before acquiring process resources', () => {
   const previousCwd = process.cwd();

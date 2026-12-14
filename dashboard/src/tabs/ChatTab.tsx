@@ -89,6 +89,10 @@ export type ChatTabProps = ChatPendingQueueActions & {
   isRepoToolMode: boolean;
   isThinkingEnabledForCurrentSession: boolean;
   webSearchEnabled: boolean;
+  webHealth: boolean | null;
+  webHealthPending: boolean;
+  webHealthError: string | null;
+  screenMessagesEnabled: boolean;
   showSettings: boolean;
   onSelectSession(sessionId: string): void;
   onToggleSettings(): void;
@@ -102,6 +106,8 @@ export type ChatTabProps = ChatPendingQueueActions & {
   onUpdateSessionModel(modelPresetId: string | null): Promise<void>;
   onToggleThinking(enabled: boolean): Promise<void>;
   onToggleWebSearchEnabled(enabled: boolean): Promise<void>;
+  onRetryWebHealth(): Promise<void>;
+  onToggleScreenMessages(enabled: boolean): Promise<void>;
   onSavePlanRepoRoot(): Promise<void>;
   onRefreshSelectedSession(): Promise<void>;
   onDeleteMessage(messageId: string): Promise<void>;
@@ -185,6 +191,10 @@ export function ChatTab({
   isRepoToolMode,
   isThinkingEnabledForCurrentSession,
   webSearchEnabled,
+  webHealth,
+  webHealthPending,
+  webHealthError,
+  screenMessagesEnabled,
   showSettings,
   onSelectSession,
   onToggleSettings,
@@ -198,6 +208,8 @@ export function ChatTab({
   onUpdateSessionModel,
   onToggleThinking,
   onToggleWebSearchEnabled,
+  onRetryWebHealth,
+  onToggleScreenMessages,
   onSavePlanRepoRoot,
   onRefreshSelectedSession,
   onDeleteMessage,
@@ -457,12 +469,36 @@ export function ChatTab({
               </> : null}
               <button
                 type="button"
-                className={webSearchEnabled ? 'hchip on' : 'hchip'}
+                className={webSearchEnabled && webHealth && !webHealthPending ? 'hchip on' : 'hchip'}
+                aria-pressed={webSearchEnabled && webHealth === true && !webHealthPending}
                 onClick={() => { void onToggleWebSearchEnabled(!webSearchEnabled); }}
-                disabled={sessionControlsBusy}
+                disabled={sessionControlsBusy || webHealthPending || webHealth !== true}
+                aria-label="web search"
+                title="Web research uses public sources through your home gateway."
               >
                 web search
               </button>
+              <button
+                type="button"
+                className={screenMessagesEnabled ? 'hchip on' : 'hchip'}
+                aria-pressed={screenMessagesEnabled}
+                onClick={() => { void onToggleScreenMessages(!screenMessagesEnabled); }}
+                disabled={sessionControlsBusy}
+                aria-label="Screen messages"
+                title="Message screening sends prompt text to your home gateway before a run."
+              >
+                screen messages
+              </button>
+              <span className="chat-privacy-note" role="status">
+                {webHealthPending ? 'Checking web gateway…' : webHealth === true ? 'Web gateway ready.' : 'Web research is unavailable. You can still use chat.'}
+                {webHealthError ? ` ${webHealthError} ` : ' '}
+                {!webHealthPending && webHealth !== true ? (
+                  <button type="button" className="link-btn" onClick={() => { void onRetryWebHealth(); }}>
+                    Retry
+                  </button>
+                ) : null}
+                {' Message screening sends prompt text to your home gateway.'}
+              </span>
               {isDirectChatMode ? (
                 <button
                   type="button"

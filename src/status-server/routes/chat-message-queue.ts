@@ -1,8 +1,8 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { CHAT_QUEUE_MAX_CONTENT_CHARS, ChatQueueEnqueueRequestSchema, ChatQueueEditRequestSchema, ChatQueuedMessageIdSchema, ChatMessageQueueResponseSchema, ChatQueueMessageResponseSchema, ChatQueueForceRequestSchema, ChatQueueForceResponseSchema } from '@siftkit/contracts';
 import { toError } from '../../lib/errors.ts';
-import { getChatSessionPath, readChatSessionFromPath } from '../../state/chat-sessions.ts';
+import { getChatSessionPath, readChatSessionFromPath, type ChatSession } from '../../state/chat-sessions.ts';
 import { getRuntimeRoot } from '../paths.ts';
 import { parseJsonBody, readBody, sendBodyReadError, sendJson } from '../http-utils.ts';
 import type { RouteEndpoint, RouteMatch } from '../route-table.ts';
@@ -12,6 +12,8 @@ import type { ChatQueueSubscriber } from '../chat-message-queue.ts';
 import { expandSkillContent } from '../chat-skill-invocation.ts';
 import { validateQueuedChatImages } from './chat.ts';
 import { z } from '../../lib/zod.ts';
+import { ChatMessageScreeningError, requireScreenedChatMessage } from '../chat-admission.ts';
+import { digestText } from '../../lib/text-digest.ts';
 
 function readQueueSessionId(match: RouteMatch, res: ServerResponse): string | null {
   try {
@@ -27,6 +29,12 @@ function renewActiveRepoAgentOwnership(ctx: ServerContext, sessionId: string): v
   const binding = ctx.chatRepoAgentRuns.get(sessionId);
   if (!binding) return;
   ctx.repoAgentSessions.get(binding.runId)?.renewOwnership();
+}
+
+async function screenQueuedContent(session: ChatSession, content: string): Promise<string | undefined> {
+  if (!session.screenMessages || !content.trim()) return undefined;
+  await requireScreenedChatMessage(true, content);
+  return digestText(content);
 }
 
 export class ChatMessageQueueEndpoint implements RouteEndpoint {
@@ -75,12 +83,30 @@ export class ChatMessageQueueEndpoint implements RouteEndpoint {
         const content = expandSkillContent(skill, request.content);
         if (typeof content !== 'string') { sendJson(res, 400, content); return; }
         if (skill !== undefined && content.length > CHAT_QUEUE_MAX_CONTENT_CHARS) { sendJson(res, 400, { error: `Message with skill /${skill} exceeds the ${CHAT_QUEUE_MAX_CONTENT_CHARS}-character queue limit.` }); return; }
-        kind = owner.store.enqueue(sessionId, { ...request, content }).kind;
+        try {
+          const screenedContentDigest = await screenQueuedContent(session, content);
+          kind = owner.store.enqueue(sessionId, { ...request, content }, undefined, screenedContentDigest).kind;
+        } catch (error) {
+          if (error instanceof ChatMessageScreeningError) {
+            sendJson(res, error.status, { error: error.message });
+            return;
+          }
+          throw error;
+        }
         afterOperationId = parsed.data.afterOperationId;
       } else {
         const parsed = ChatQueueEditRequestSchema.safeParse(body);
         if (!parsed.success || !parsedId.success) { sendJson(res, 400, { error: 'Expected content and revision.' }); return; }
-        kind = owner.store.edit(sessionId, parsedId.data, parsed.data.content, parsed.data.revision).kind;
+        try {
+          const screenedContentDigest = await screenQueuedContent(session, parsed.data.content);
+          kind = owner.store.edit(sessionId, parsedId.data, parsed.data.content, parsed.data.revision, screenedContentDigest).kind;
+        } catch (error) {
+          if (error instanceof ChatMessageScreeningError) {
+            sendJson(res, error.status, { error: error.message });
+            return;
+          }
+          throw error;
+        }
       }
     }
     const ok = ['enqueued', 'duplicate', 'already_persisted', 'applied'].includes(kind);
@@ -201,6 +227,10 @@ export class ChatMessageQueueForceEndpoint implements RouteEndpoint {
       const message = toError(error).message;
       ctx.chatMessageQueue.store.failForce(sessionId, started.force, message);
       ctx.chatMessageQueue.publish(sessionId);
+      if (error instanceof ChatMessageScreeningError) {
+        sendJson(res, error.status, { error: message, queue: ctx.chatMessageQueue.state(sessionId) });
+        return;
+      }
       sendJson(res, 500, { error: message, queue: ctx.chatMessageQueue.state(sessionId) });
       return;
     }

@@ -8,7 +8,7 @@ import {
   formatShortTime,
 } from '../lib/format.ts';
 import { describeToolType, type ToolMetricRow } from '../metrics-view.ts';
-import type { IdleSummarySnapshot, MetricDay, ProviderQuota, WebSearchUsage } from '../types.ts';
+import type { IdleSummarySnapshot, MetricDay, WebSearchUsage } from '../types.ts';
 
 export type MetricsTabProps = {
   metrics: MetricDay[];
@@ -18,7 +18,6 @@ export type MetricsTabProps = {
   sortedToolMetricRows: ToolMetricRow[];
   taskRunsGraphSeries: MetricSeries[];
   webSearchUsage: WebSearchUsage | null;
-  webSearchQuota: ProviderQuota[] | null;
 };
 
 function Tile({ label, value, small }: { label: string; value: string; small?: string }) {
@@ -75,7 +74,6 @@ export function MetricsTab({
   sortedToolMetricRows,
   taskRunsGraphSeries,
   webSearchUsage,
-  webSearchQuota,
 }: MetricsTabProps) {
   return (
     <div className="metrics">
@@ -212,22 +210,14 @@ export function MetricsTab({
       </div>
 
       <div className="graph-card">
-        <h3>Web Search</h3>
+        <h3>Web Research</h3>
         {webSearchUsage ? (
           <div className="tiles">
             <Tile label={`This month (${webSearchUsage.currentMonth})`} value={formatNumber(webSearchUsage.currentMonthCount)} />
             <Tile label="All-time" value={formatNumber(webSearchUsage.allTimeCount)} />
-            {(webSearchQuota ?? []).map((quota) => (
-              <Tile
-                key={quota.provider}
-                label={`${quota.provider} credits left`}
-                value={quota.remaining !== null ? formatNumber(quota.remaining) : '-'}
-                small={quota.limit !== null ? `of ${formatNumber(quota.limit)}` : 'limit unknown'}
-              />
-            ))}
           </div>
         ) : (
-          <p className="hint">No searches recorded yet.</p>
+          <p className="hint">No research requests recorded yet.</p>
         )}
       </div>
 

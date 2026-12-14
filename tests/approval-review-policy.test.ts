@@ -102,7 +102,7 @@ line31`;
   assert.ok(payload?.includes('line31'));
 });
 
-for (const toolName of ['read', 'grep', 'find', 'ls', 'git', 'run', 'web_search', 'web_fetch']) {
+for (const toolName of ['read', 'grep', 'find', 'ls', 'git', 'run', 'web_search']) {
   test(`${toolName} does not duplicate its arguments into an approval payload`, () => {
     assert.equal(buildApprovalReviewPayload({
       toolName,

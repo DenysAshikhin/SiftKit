@@ -1,6 +1,6 @@
 import { JsonRecordReader } from '../lib/json-record-reader.ts';
 import type { OptionalJsonValue } from '../lib/json-types.ts';
-import type { RepoSearchMockCommandResult } from '../repo-search/types.ts';
+import { RepoSearchMockCommandResultSchema, type RepoSearchMockCommandResult } from '../repo-search/types.ts';
 
 function normalizeOptionalNumber(value: OptionalJsonValue): number | undefined {
   return Number.isFinite(Number(value)) ? Number(value) : undefined;
@@ -24,6 +24,10 @@ export function normalizeRepoSearchMockCommandResults(
       continue;
     }
     const reader = new JsonRecordReader(record);
+    if (record.source !== undefined || record.toolCallId !== undefined) {
+      result[command] = RepoSearchMockCommandResultSchema.parse(record);
+      continue;
+    }
     result[command] = {
       exitCode: normalizeOptionalNumber(reader.value('exitCode')),
       stdout: normalizeOptionalString(reader.value('stdout')),

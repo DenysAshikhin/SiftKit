@@ -65,7 +65,6 @@
     "@testing-library/react": "^16.3.2",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^26.6.4",
-    "@types/turndown": "^5.0.6",
     "c8": "^12.0.0",
     "eslint": "^9.39.4",
     "memfs": "^4.79.0",
@@ -81,13 +80,11 @@
   ],
   "dependencies": {
     "@earendil-works/pi-tui": "1.7.0",
-    "@mozilla/readability": "^0.6.0",
     "@napi-rs/image": "1.14.0",
     "@siftkit/contracts": "*",
     "better-sqlite3": "^12.11.1",
     "jsdom": "^29.1.1",
     "jsonrepair": "^3.14.0",
-    "turndown": "^7.2.4",
     "undici": "^7.27.2",
     "zod": "^4.4.3"
   }

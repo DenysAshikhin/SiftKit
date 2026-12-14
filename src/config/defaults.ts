@@ -181,15 +181,6 @@ export function getDefaultConfigObject(): SiftConfig {
     Presets: PresetCatalog.createDefault().list(),
     WebSearch: {
       EnabledDefault: true,
-      Providers: {
-        tavily: { Enabled: false, ApiKey: '' },
-        firecrawl: { Enabled: false, ApiKey: '' },
-      },
-      ProviderOrder: ['tavily', 'firecrawl'],
-      ResultCount: 5,
-      FetchMaxPages: 3,
-      TimeoutMs: 15000,
-      FetchMaxCharacters: 12000,
     },
     Assistant: DEFAULT_ASSISTANT_CONFIG,
     Gmail: DEFAULT_GMAIL_CONFIG,

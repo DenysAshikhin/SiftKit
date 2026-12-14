@@ -20,6 +20,7 @@ import { currentModelTarget } from './helpers/chat-run-recorder.ts';
 import { randomUUID } from 'node:crypto';
 import type { ChatQueueClaimInput } from '../src/state/chat-message-queue.ts';
 import { readChatSessionFromPath, getChatSessionPath } from '../src/state/chat-sessions.ts';
+import { digestText } from '../src/lib/text-digest.ts';
 
 function recordedClaim(runtimeRoot: string, sessionId: string, input: ChatQueueClaimInput) {
   const databasePath = path.join(runtimeRoot, 'runtime.sqlite');
@@ -177,6 +178,27 @@ test('enqueue keeps submission order and isolates sessions', (t) => {
   ]);
   assert.deepEqual(store.listPending('s2').map((message) => message.id), [uuid(3)]);
   assert.equal(store.enqueue('missing', entry(4)).kind, 'missing_session');
+});
+
+test('screened queue delivery is tied to the exact stored content', (t) => {
+  t.after(closeAllRuntimeDatabases);
+  const { store, runtimeRoot } = openStore('siftkit-queue-screening-');
+  const saved = readChatSessionFromPath(getChatSessionPath(runtimeRoot, 's1'));
+  assert.ok(saved);
+  saveChatSession(runtimeRoot, { ...saved, screenMessages: true });
+  enqueued(store, 's1', entry(1, 'screen this prompt'));
+  const queued = store.get('s1', uuid(1));
+  assert.ok(queued);
+  assert.equal(store.requiresPromptScreening('s1', queued), true);
+  store.markScreened('s1', uuid(1), digestText(queued.content));
+  const admitted = store.get('s1', uuid(1));
+  assert.ok(admitted);
+  assert.equal(store.requiresPromptScreening('s1', admitted), false);
+  assert.equal(store.enqueue('s1', entry(1,'screen this prompt')).kind, 'duplicate');
+  assert.equal(store.edit('s1', uuid(1), 'edited prompt', 1).kind, 'applied');
+  const edited = store.get('s1', uuid(1));
+  assert.ok(edited);
+  assert.equal(store.requiresPromptScreening('s1', edited), true);
 });
 
 test('a retried enqueue is idempotent and a reused id with a different body is a conflict', (t) => {

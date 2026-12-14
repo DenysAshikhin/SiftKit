@@ -40,7 +40,6 @@ import type { ManagedFilePickerTarget } from '@siftkit/contracts';
 import type {
   DashboardConfig,
   DashboardModelRuntimePreset,
-  ProviderQuota,
   WebSearchUsage,
 } from '../types.ts';
 import type { SettingsTabProps } from '../tabs/SettingsTab.tsx';
@@ -82,7 +81,6 @@ export function useSettingsController(deps: {
   requestDashboardDataRefresh: () => void;
   tab: string;
   webSearchUsage: WebSearchUsage | null;
-  webSearchQuota: ProviderQuota[] | null;
   onSwitchTab: (tab: TabKey) => void;
 }): SettingsController {
   const [dashboardConfig, setDashboardConfig] = useState<DashboardConfig | null>(null);
@@ -313,20 +311,8 @@ export function useSettingsController(deps: {
   };
 
   const webSearchActions: WebSearchSettingsActions = {
-    setPrimaryProvider(provider) {
-      applySettingsAction({ type: 'set-web-search-primary-provider', provider });
-    },
     setEnabledDefault(value) {
       applySettingsAction({ type: 'set-web-search-enabled-default', value });
-    },
-    setProviderEnabled(provider, value) {
-      applySettingsAction({ type: 'set-web-search-provider-enabled', provider, value });
-    },
-    setProviderApiKey(provider, value) {
-      applySettingsAction({ type: 'set-web-search-provider-api-key', provider, value });
-    },
-    setInteger(field, value) {
-      applySettingsAction({ type: 'set-web-search-integer', field, value });
     },
   };
 
@@ -619,7 +605,6 @@ export function useSettingsController(deps: {
     selectedModelPreset,
     selectedSettingsPresetId,
     webSearchUsage: deps.webSearchUsage,
-    webSearchQuota: deps.webSearchQuota,
     settingsLoading,
     settingsError,
     settingsDirty,

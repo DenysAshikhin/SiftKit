@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { getIdleSummary, getMetrics, getWebSearchQuota } from '../api.ts';
+import { getIdleSummary, getMetrics } from '../api.ts';
 import { buildTaskRunsSeries, buildToolMetricRows } from '../metrics-view.ts';
 import type { MetricSeries } from '../components/MetricChart.tsx';
-import type { IdleSummarySnapshot, MetricDay, ProviderQuota, TaskMetricDay, ToolStatsByTask, WebSearchUsage } from '../types.ts';
+import type { IdleSummarySnapshot, MetricDay, TaskMetricDay, ToolStatsByTask, WebSearchUsage } from '../types.ts';
 import type { MetricsTabProps } from '../tabs/MetricsTab.tsx';
 
 export type MetricsController = {
   tabProps: MetricsTabProps;
   metricsError: string | null;
   webSearchUsage: WebSearchUsage | null;
-  webSearchQuota: ProviderQuota[] | null;
 };
 
 export function useMetricsController(deps: { refreshToken: number; tab: string }): MetricsController {
@@ -17,7 +16,6 @@ export function useMetricsController(deps: { refreshToken: number; tab: string }
   const [taskMetrics, setTaskMetrics] = useState<TaskMetricDay[]>([]);
   const [toolMetrics, setToolMetrics] = useState<ToolStatsByTask | null>(null);
   const [webSearchUsage, setWebSearchUsage] = useState<WebSearchUsage | null>(null);
-  const [webSearchQuota, setWebSearchQuota] = useState<ProviderQuota[] | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [idleSummarySnapshots, setIdleSummarySnapshots] = useState<IdleSummarySnapshot[]>([]);
 
@@ -47,26 +45,6 @@ export function useMetricsController(deps: { refreshToken: number; tab: string }
     return () => { cancelled = true; };
   }, [deps.refreshToken]);
 
-  useEffect(() => {
-    if (deps.tab !== 'metrics' && deps.tab !== 'settings') {
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await getWebSearchQuota();
-        if (!cancelled) {
-          setWebSearchQuota(response.quotas);
-        }
-      } catch {
-        if (!cancelled) {
-          setWebSearchQuota(null);
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [deps.tab]);
-
   const latestIdleSnapshot = idleSummarySnapshots[0] || null;
   const recentIdlePoints = idleSummarySnapshots.slice(0, 20).reverse();
   const sortedToolMetricRows = buildToolMetricRows(toolMetrics);
@@ -86,8 +64,7 @@ export function useMetricsController(deps: { refreshToken: number; tab: string }
     sortedToolMetricRows,
     taskRunsGraphSeries,
     webSearchUsage,
-    webSearchQuota,
   };
 
-  return { tabProps, metricsError, webSearchUsage, webSearchQuota };
+  return { tabProps, metricsError, webSearchUsage };
 }

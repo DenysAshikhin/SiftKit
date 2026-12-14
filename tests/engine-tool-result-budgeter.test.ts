@@ -281,3 +281,13 @@ test('manual job output keeps retained failed diagnostics to the normal per-tool
   assert.ok(fitted.resultText.includes('failure-detail-399'));
   assert.ok(fitted.resultTokenCount <= ROOMY.perToolCapTokens);
 });
+test('web evidence retains only complete pages when the first page exceeds the allowance',async()=>{
+  const page={url:'https://example.org/final',text:'exact "text" ✔'};
+  const resultText=JSON.stringify({pages:[{...page,text:'x'.repeat(10000)},page]});
+  const fitted=await makeBudgeter().fit({
+    taskId:'web',turn:1,toolName:'web_search',resultText,rawResultText:resultText,
+    capacity:{kind:'available',perToolCapTokens:100,remainingTokenAllowance:100},
+    commandSucceededForFitting:true,outputUnit:'results',keep:'head',digest:null,continueArgument:null,
+  });
+  assert.equal(fitted.resultText,JSON.stringify({pages:[page]}));
+});

@@ -10,7 +10,7 @@ import { fireEvent, render, screen, waitFor } from './react-test-environment.ts'
 
 function SettingsHarness() {
   const controller = useSettingsController({
-    tab: 'settings', webSearchUsage: null, webSearchQuota: null,
+    tab: 'settings', webSearchUsage: null,
     enqueueToast() {}, requestDashboardDataRefresh() {}, onSwitchTab() {},
   });
   return <SettingsTab {...controller.tabProps} />;

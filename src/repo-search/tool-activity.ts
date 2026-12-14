@@ -23,8 +23,6 @@ function deriveActivityKind(call: RepoNativeToolCall): ToolActivityKind {
       return 'edit';
     case 'web_search':
       return 'web_search';
-    case 'web_fetch':
-      return 'web_fetch';
     case 'run':
       return isValidationCommand(call.args.command) ? 'validate' : 'command';
     case 'job':
@@ -56,15 +54,6 @@ function getActivitySubject(call: RepoNativeToolCall): ToolActivitySubject {
     case 'edit':
     case 'show_image':
       return getFileSubject(call.args.path);
-    case 'web_fetch':
-      try {
-        const url = new URL(call.args.url);
-        return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname
-          ? { kind: 'host', value: url.hostname }
-          : { kind: 'none' };
-      } catch {
-        return { kind: 'none' };
-      }
     case 'gmail_search':
     case 'gmail_read':
     case 'gmail_labels':

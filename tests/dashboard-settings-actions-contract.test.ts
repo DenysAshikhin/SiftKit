@@ -9,6 +9,8 @@ const DASHBOARD_SOURCE_FILES = [
   'dashboard/src/tabs/settings/ToolPolicyMatrix.tsx',
   'dashboard/src/tabs/settings/PresetsSection.tsx',
   'dashboard/src/tabs/settings/ModelPresetsSection.tsx',
+  'dashboard/src/settings-action-groups.ts',
+  'dashboard/src/settings-draft-editor.ts',
 ];
 
 function readSource(relativePath: string): string {
@@ -49,4 +51,9 @@ test('settings component boundaries contain no domain updater functions', () => 
   assert.match(source, /interactiveActions/u);
   assert.match(source, /webSearchActions/u);
   assert.match(source, /modelPresetActions/u);
+});
+
+test('dashboard settings do not expose retired provider or quota controls', () => {
+  const source = DASHBOARD_SOURCE_FILES.map(readSource).join('\n');
+  assert.doesNotMatch(source, /ProviderOrder|Providers|FetchMaxPages|FetchMaxCharacters|setPrimaryProvider|setProviderEnabled|setProviderApiKey|webSearchQuota/u);
 });

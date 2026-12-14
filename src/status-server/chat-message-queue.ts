@@ -86,6 +86,11 @@ class SessionChatMessageQueueDelivery implements ChatMessageQueueDelivery {
     if (!this.options.forceId) return [];
     const force = this.owner.store.state(this.options.sessionId).force;
     if (!force || force.id !== this.options.forceId || force.phase === 'failed') throw new Error('Queued continuation was cancelled.');
+    const ids = new Set(force.messageIds);
+    const pending = this.owner.store.listPending(this.options.sessionId).filter(message => ids.has(message.id));
+    if (pending.some(message => this.owner.store.requiresPromptScreening(this.options.sessionId, message))) {
+      throw new Error('Queued messages changed after screening.');
+    }
     const messages = this.options.recorder.claimQueuedMessages(this.options.sessionId,
       { requestId: this.options.requestId, turn: 0, ids: force.messageIds }, force.id);
     this.owner.publish(this.options.sessionId);
@@ -96,6 +101,9 @@ class SessionChatMessageQueueDelivery implements ChatMessageQueueDelivery {
     const state = this.owner.store.state(this.options.sessionId);
     if (state.paused || state.force !== null) return [];
     const pending = this.owner.store.listPending(this.options.sessionId);
+    if (pending.some((message) => this.owner.store.requiresPromptScreening(this.options.sessionId, message))) {
+      return [];
+    }
     const conflicting = pending.find((message) => message.options.operationKind !== this.options.operationKind);
     if (conflicting) {
       throw new Error(

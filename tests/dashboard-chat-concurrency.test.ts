@@ -5,6 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { DashboardModelQueueHarness } from './helpers/dashboard-model-queue-harness.ts';
 import { asObject, asObjectArray, fireAndAbortJsonRequest, requestJson, type SseResponse } from './helpers/dashboard-http.ts';
 import { readChatStream, readSettledChatSession } from './helpers/chat-stream-views.ts';
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
+
+test.beforeEach(mockWebGatewayForTests);
 
 /** The stream's views name the session it belongs to; the settled transcript is read back over REST. */
 function readStreamSessionId(response: SseResponse, sessionId: string): string {

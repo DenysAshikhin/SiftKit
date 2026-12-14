@@ -60,9 +60,9 @@ type ParsedReplayCommand = {
 
 /**
  * Persisted tool commands replay as the tool call that produced them. Native tools persist the
- * synthetic `<tool> key=<json>` form built by buildRepoToolRequestedCommand.
+ * synthetic `<tool> key=<json>` form. Only recorded history may contain the retired web_fetch.
  */
-const REPLAY_NATIVE_TOOL_NAMES = new Set<string>([...INTERACTIVE_REPO_TOOL_NAMES, ...WEB_CHAT_TOOL_NAMES]);
+const REPLAY_NATIVE_TOOL_NAMES = new Set<string>([...INTERACTIVE_REPO_TOOL_NAMES, ...WEB_CHAT_TOOL_NAMES, 'web_fetch']);
 const QUOTED = /"(?:\\.|[^"\\])*"/u.source;
 const REPLAY_ARGUMENT_PATTERN = new RegExp(
   String.raw`\s+([A-Za-z][A-Za-z0-9_]*)=(${QUOTED}|\[${QUOTED}(?:,${QUOTED})*\]|true|false|-?\d+(?:\.\d+)?)`, 'gyu',

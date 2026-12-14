@@ -54,11 +54,7 @@ export const INTERACTIVE_ACTIONS: InteractiveSettingsActions = {
 };
 
 export const WEB_SEARCH_ACTIONS: WebSearchSettingsActions = {
-  setPrimaryProvider() {},
   setEnabledDefault() {},
-  setProviderEnabled() {},
-  setProviderApiKey() {},
-  setInteger() {},
 };
 
 export const MODEL_PRESET_ACTIONS: ModelPresetSettingsActions = {
@@ -151,8 +147,6 @@ export const DASHBOARD_CONFIG = {
   },
   WebSearch: {
     EnabledDefault: true,
-    Providers: { tavily: { Enabled: true, ApiKey: 'secret-key' }, firecrawl: { Enabled: false, ApiKey: '' } },
-    ProviderOrder: ['tavily', 'firecrawl'], ResultCount: 5, FetchMaxPages: 3, TimeoutMs: 15000, FetchMaxCharacters: 12000,
   },
   Assistant: DEFAULT_ASSISTANT_CONFIG,
   Gmail: DEFAULT_GMAIL_CONFIG,

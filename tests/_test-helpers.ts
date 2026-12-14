@@ -214,20 +214,11 @@ export function getDefaultConfig(): TestConfig {
     OperationModeAllowedTools: {
       summary: ['find_text', 'read_lines', 'json_filter', 'json_get'],
       'read-only': ['read', 'grep', 'find', 'ls', 'git'],
-      full: ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'web_fetch', 'write', 'edit', 'run'],
+      full: ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'write', 'edit', 'run'],
     },
     Presets: PresetCatalog.createDefault().list(),
     WebSearch: {
       EnabledDefault: true,
-      Providers: {
-        tavily: { Enabled: false, ApiKey: '' },
-        firecrawl: { Enabled: false, ApiKey: '' },
-      },
-      ProviderOrder: ['tavily', 'firecrawl'],
-      ResultCount: 5,
-      FetchMaxPages: 3,
-      TimeoutMs: 15000,
-      FetchMaxCharacters: 12000,
     },
   };
 }

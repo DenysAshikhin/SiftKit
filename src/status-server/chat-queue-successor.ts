@@ -1,5 +1,5 @@
-import { toError } from '../lib/errors.ts';
 import { randomUUID } from 'node:crypto';
+import { toError } from '../lib/errors.ts';
 import { resolve } from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { DEFAULT_APPROVAL_MODE, type ChatMessageQueueForceState } from '@siftkit/contracts';
@@ -14,6 +14,7 @@ import type { ChatSessionOperation } from './chat-session-operation-registry.ts'
 import { StreamChatMessageEndpoint, StreamChatRepoOperationEndpoint, validateQueuedChatImages } from './routes/chat.ts';
 import { StreamChatRepoAgentEndpoint } from './routes/chat-repo-agent.ts';
 import { awaitRepoSearchRunPersistence } from '../repo-search/execute.ts';
+import { screenQueuedMessages } from './chat-admission.ts';
 
 /** Owns continuation leases; each mode reuses its existing complete execution path. */
 export class ChatQueueSuccessorRunner {
@@ -49,7 +50,12 @@ export class ChatQueueSuccessorRunner {
     const sessionPath = getChatSessionPath(getRuntimeRoot(), sessionId);
     const session = readChatSessionFromPath(sessionPath);
     if (!session) throw new Error('Chat session not found.');
-    for (const message of queuedMessages) validateQueuedChatImages(this.ctx, session, message.options.operationKind, message.images);
+    for (const message of queuedMessages) {
+      validateQueuedChatImages(this.ctx, session, message.options.operationKind, message.images);
+    }
+    if (session.screenMessages) {
+      await screenQueuedMessages(this.ctx.chatMessageQueue.store, sessionId, queuedMessages, force.successorOperationId);
+    }
     const acquired = this.ctx.chatSessionOperations.acquire(sessionId, first.options.operationKind, force.successorOperationId, Date.now());
     if (acquired.kind !== 'acquired') throw new Error('Chat session has a competing operation.');
     const lease = acquired.lease;
@@ -69,7 +75,7 @@ export class ChatQueueSuccessorRunner {
     const first = queuedMessages[0];
     if (!session || !first) throw new Error('Queued session or first message is missing.');
     // Execution settles limits and web access at admission; the body only carries the mock/test fields it still reads.
-    const { operationKind, maxTurns, webSearchOverride, approval, repoRoot: requestedRepoRoot, ...parsedBody } = first.options;
+    const { operationKind, maxTurns, webSearchOverride, approval, repoRoot: requestedRepoRoot, screenedContentDigest: _digest, ...parsedBody } = first.options;
     const request = { sessionId, sessionPath, session, lease, parsedBody, queuedMessages, queueIntentId: force.id };
     if (operationKind === 'message') {
       await new StreamChatMessageEndpoint().executeDetached(this.ctx, { ...request, value: { content: first.content, images: first.images, assistantContent: '', maxTurns, webSearchOverride } });

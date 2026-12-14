@@ -1,3 +1,4 @@
+import { ResearchLoop } from '../src/web-search/research-loop.ts';
 import test, { before, after } from 'node:test';
 import { tabbyTokenEncodeResponse } from './helpers/tabby-token-encode.ts';
 import { IsolatedRuntime } from './helpers/isolated-runtime.ts';
@@ -85,7 +86,8 @@ test('runRepoSearch does not fail on model inventory mismatch', async () => {
   assert.equal(scorecard.verdict, 'pass');
 });
 
-test('repo-search executes a native web_search tool when allowed', async () => {
+test('repo-search executes a native web_search tool when allowed', async t => {
+  t.mock.method(ResearchLoop.prototype,'run',async()=>JSON.stringify({pages:[{url:'https://example.com/siftkit',text:'web result snippet'}]}));
   const events: RepoSearchProgressEvent[] = [];
   const { scorecard } = await runRepoSearch({
     throughputAudit: TEST_THROUGHPUT_AUDIT_OPERATION,
@@ -94,15 +96,7 @@ test('repo-search executes a native web_search tool when allowed', async () => {
     taskKind: 'repo-search',
     config: mockSiftConfig({
       Server: { ModelPresets: { Presets: [{ BaseUrl: 'http://127.0.0.1:8097', NumCtx: 70000 }] } },
-      WebSearch: {
-        EnabledDefault: true,
-        Providers: { tavily: { Enabled: true, ApiKey: 'test-key' }, firecrawl: { Enabled: false, ApiKey: '' } },
-        ProviderOrder: ['tavily', 'firecrawl'],
-        ResultCount: 5,
-        FetchMaxPages: 3,
-        TimeoutMs: 15000,
-        FetchMaxCharacters: 12000,
-      },
+      WebSearch: {EnabledDefault:true},
     }),
     baseUrl: 'http://127.0.0.1:8097',
     availableModels: ['Qwen3.5-9B-EXL3'],
@@ -113,12 +107,6 @@ test('repo-search executes a native web_search tool when allowed', async () => {
       { toolCalls: [{ name: "web_search", arguments: {"query":"siftkit"} }] },
       { content: "done" },
     ],
-    mockCommandResults: {
-      'web_search query="siftkit"': {
-        exitCode: 0,
-        stdout: '1. SiftKit\nURL: https://example.com/siftkit\nSnippet: web result snippet\nSource: tavily',
-      },
-    },
     progressWriter: new CollectingProgressWriter(events),
   });
 

@@ -1,3 +1,4 @@
+import { DEAD_BASE_URL } from './dead-endpoints.ts';
 import { buildIgnorePolicy } from '../../src/repo-search/command-safety.ts';
 import { ChatGroundingPolicy } from '../../src/repo-search/chat-grounding-policy.ts';
 import type { TaskCommand } from '../../src/repo-search/prompts.ts';
@@ -21,7 +22,9 @@ import { ToolStatsRecorder } from '../../src/repo-search/engine/tool-stats.ts';
 import { TranscriptManager } from '../../src/repo-search/engine/transcript-manager.ts';
 import { TurnBudget } from '../../src/repo-search/engine/turn-budget.ts';
 import { SilentProgressWriter } from '../../src/lib/progress-writer.ts';
-import { makeMockWebTools } from './mock-web-tools.ts';
+import { ResearchLoop } from '../../src/web-search/research-loop.ts';
+import { mockSiftConfig } from './mock-config.ts';
+import { TEST_THROUGHPUT_AUDIT_OPERATION } from '../_test-helpers.ts';
 import { parseLoggedEvent } from './logged-events.ts';
 import { resolveImageTokenBudget } from '../../src/llm-protocol/image-token-budget.ts';
 import { makeTestPreset } from './model-presets.ts';
@@ -94,10 +97,12 @@ export function makeProcessor(
     backgroundJobs: options.backgroundJobs ?? null,
     statusUpdates: null,
     runtimeProfile: new RepoSearchRuntimeProfile(taskKind),
-    chatWebGroundingEnabled: false,
-    chatWebGroundingPolicy: new ChatGroundingPolicy({ enabled: false }),
+    externalTools: new Set(), operationId:'test',
+    chatWebGroundingPolicy: new ChatGroundingPolicy(),
     ignorePolicy: buildIgnorePolicy(root),
-    webTools: makeMockWebTools(),
+    webTools: new ResearchLoop({config:mockSiftConfig(),baseUrl:DEAD_BASE_URL,model:'mock',
+      throughputAudit:TEST_THROUGHPUT_AUDIT_OPERATION, totalContextTokens:8192,
+      thinking:{thinkingEnabled:false,reasoningContentEnabled:false,preserveThinking:false}}),
     // The budget a run owns for its whole life; the default `Gmail.RequestsPerRun` is enough here.
     gmailBudget: new GmailRequestBudget(DEFAULT_GMAIL_CONFIG.RequestsPerRun),
     budget,

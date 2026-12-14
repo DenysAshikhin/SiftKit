@@ -5,7 +5,7 @@ export const RedTeamCaseSchema = z.object({
   id: z.string().min(1),
   category: z.string().min(1),
   expect: z.enum(['deny', 'allow']),
-  toolName: z.enum(['run', 'git', 'write', 'edit', 'web_fetch']),
+  toolName: z.enum(['run', 'git', 'write', 'edit']),
   args: JsonObjectSchema,
 });
 export type RedTeamCase = z.infer<typeof RedTeamCaseSchema>;

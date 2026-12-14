@@ -14,8 +14,7 @@ import {
 } from '@siftkit/contracts';
 
 // Derived from the canonical @siftkit/contracts groupings so the editor's tool surface and
-// per-mode defaults cannot drift from the backend preset defaults. The mail tools join the editor —
-// never a grouping above — because a preset names them only by an explicit opt-in.
+// per-mode defaults cannot drift from the backend preset defaults. Mail tools remain explicit opt-ins.
 export const PRESET_TOOL_OPTIONS: DashboardPresetToolName[] = [...SUMMARY_PRESET_TOOLS, ...FULL_PRESET_TOOLS, ...GMAIL_PRESET_TOOLS];
 
 export const PRESET_TOOL_DESCRIPTIONS: Record<DashboardPresetToolName, string> = {
@@ -39,8 +38,6 @@ export const PRESET_TOOL_DESCRIPTIONS: Record<DashboardPresetToolName, string> =
     'Run git read-only commands (status, log, diff, show, blame). Best for inspecting branch state, recent history, or a specific commit without modifying the repo.',
   web_search:
     'Search public web results. Best for finding current or external information by query; returns result titles, URLs, and snippets.',
-  web_fetch:
-    'Fetch public URL text. Best for reading the extracted text of one public HTTP(S) page. Private, local, and internal URLs are blocked.',
   write:
     'Create a file or fully overwrite an existing one, creating parent directories as needed. Best for new files or complete rewrites; prefer edit for surgical changes.',
   edit:

@@ -33,11 +33,6 @@ import {
   type ChatMessage as PersistedChatTranscriptMessage,
   estimateTokenCount,
 } from '../state/chat-sessions.ts';
-import { requireDurableToolResult } from './chat-tool-results.ts';
-import {
-  parseWebToolCommand,
-  type RetainedWebToolCall,
-} from '../web-search/web-tool-command.ts';
 import {
   normalizeRepoSearchResult,
   normalizeRepoSearchScorecard,
@@ -264,31 +259,6 @@ function resolveReasoningEffort(config: SiftConfig): ReasoningEffort {
   return getActiveServerModelPreset(config)?.ReasoningEffort ?? DEFAULT_REASONING_EFFORT;
 }
 
-
-export function buildRetainedWebToolCalls(session: ChatSession): RetainedWebToolCall[] {
-  const messages = selectReplayableChatMessages(Array.isArray(session.messages) ? session.messages : []);
-  const retained: RetainedWebToolCall[] = [];
-  for (const message of messages) {
-    if (message.kind !== 'assistant_tool_call') {
-      continue;
-    }
-    const command = typeof message.toolCallCommand === 'string'
-      ? message.toolCallCommand
-      : typeof message.content === 'string'
-        ? message.content
-        : '';
-    const parsed = parseWebToolCommand(command);
-    if (parsed) {
-      retained.push({
-        ...parsed,
-        command,
-        exitCode: Number.isFinite(Number(message.toolCallExitCode)) ? Number(message.toolCallExitCode) : null,
-        output: requireDurableToolResult(message),
-      });
-    }
-  }
-  return retained;
-}
 
 export function buildChatSystemContent(_config: SiftConfig, _session: ChatSession, options: BuildChatOptions = {}): string {
   const systemPrompt = DEFAULT_CHAT_SYSTEM_PROMPT;

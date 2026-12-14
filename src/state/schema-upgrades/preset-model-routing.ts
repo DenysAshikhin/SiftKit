@@ -7,6 +7,11 @@ const StoredCatalogRowsSchema = z.array(z.object({
   id: z.number().int(),
   presets_json: z.string(),
 }));
+const HistoricToolNameSchema = z.enum([
+  'find_text', 'read_lines', 'json_filter', 'json_get',
+  'read', 'grep', 'find', 'ls', 'git', 'web_search', 'web_fetch',
+  'write', 'edit', 'run', 'gmail_search', 'gmail_read', 'gmail_labels',
+]);
 
 // Pin schema-74 fields and enum values so later runtime additions cannot change this upgrade.
 // Canonical field schemas retain the existing validation without admitting future fields.
@@ -17,10 +22,7 @@ export const HistoricOperationPresetSchema = z.object({
   presetKind: SiftPresetSchema.shape.presetKind.extract(['summary', 'chat', 'plan', 'repo-search', 'repo-agent']),
   operationMode: SiftPresetSchema.shape.operationMode.extract(['summary', 'read-only', 'full']),
   promptPrefix: SiftPresetSchema.shape.promptPrefix,
-  allowedTools: z.array(SiftPresetSchema.shape.allowedTools.element.extract([
-    'find_text', 'read_lines', 'json_filter', 'json_get',
-    'read', 'grep', 'find', 'ls', 'git', 'web_search', 'web_fetch', 'write', 'edit', 'run',
-  ])),
+  allowedTools: z.array(HistoricToolNameSchema),
   surfaces: z.array(SiftPresetSchema.shape.surfaces.element.extract(['cli', 'web'])),
   useForSummary: SiftPresetSchema.shape.useForSummary,
   builtin: SiftPresetSchema.shape.builtin,

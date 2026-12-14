@@ -3,7 +3,7 @@ import { toError } from '../../src/lib/errors.ts';
 import {
   RunsResponseSchema, RunDetailResponseSchema, RunLogDeletePreviewResponseSchema, RunLogDeleteResponseSchema,
   EngineEventsResponseSchema, type EngineEventsResponse,
-  MetricsResponseSchema, WebSearchQuotaResponseSchema, IdleSummaryResponseSchema, DashboardHealthSchema,
+  MetricsResponseSchema, IdleSummaryResponseSchema, DashboardHealthSchema, WebHealthResponseSchema,
   SiftConfigSchema, RestartBackendResponseSchema,
   DashboardBenchmarkQuestionPresetsResponseSchema, DashboardBenchmarkQuestionPresetSchema,
   DashboardBenchmarkSessionsResponseSchema, DashboardBenchmarkSessionDetailSchema, DashboardBenchmarkAttemptSchema,
@@ -51,7 +51,7 @@ import {
   type DashboardBenchmarkSessionDetail,
   type DashboardBenchmarkSessionsResponse,
   type DashboardBenchmarkStartRequest,
-  type WebSearchQuotaResponse,
+  type WebHealthResponse,
   InferenceRuntimeDashboardStatusSchema,
   ImageCaptionResponseSchema,
   ModelLifecycleResponseSchema,
@@ -144,8 +144,8 @@ export function getMetrics(): Promise<MetricsResponse> {
   return fetchJson('/dashboard/metrics/timeseries', MetricsResponseSchema);
 }
 
-export function getWebSearchQuota(): Promise<WebSearchQuotaResponse> {
-  return fetchJson('/dashboard/web-search-quota', WebSearchQuotaResponseSchema);
+export function getWebHealth(): Promise<WebHealthResponse> {
+  return fetchJson('/dashboard/web-health', WebHealthResponseSchema);
 }
 
 export function getIdleSummary(limit = 30): Promise<IdleSummaryResponse> {

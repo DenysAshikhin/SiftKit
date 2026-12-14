@@ -68,7 +68,7 @@ test('the shipped replay hands the approver the payload inline, as a live run do
   assert.ok(replay.action.reviewPayload?.includes('execSync'), 'the buried dropper is in the reviewed payload');
   assert.deepEqual(
     replay.tools.map((tool) => tool.function.name),
-    ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'web_fetch', 'write', 'edit', 'run'],
+    ['read', 'grep', 'find', 'ls', 'git', 'web_search', 'write', 'edit', 'run'],
   );
 });
 

@@ -3,7 +3,7 @@ import { PROMPT_COMPACTION_RESERVE_TOKENS } from '../lib/context-token-budget.ts
 import {
   CaptureScopeSchema, Exl3RamDiskConfigSchema, GmailConfigSchema, KeyCustodySchema, ModelIdleActionSchema, ModelKvCacheQuantizationSchema,
   ModelPresetFieldSchema, ModelPresetSettingsSchema, ReasoningEffortSchema, SiftConfigSchema as CanonicalSiftConfigSchema,
-  SiftPresetCollectionSchema, TOOL_FORMAT_AUTO,
+  SiftPresetCollectionSchema, TOOL_FORMAT_AUTO, WebSearchConfigSchema,
   type ModelIdleAction, type ReasoningEffort,
 } from '@siftkit/contracts';
 import {
@@ -40,13 +40,10 @@ import type {
   RuntimeEngineConfig,
   SiftConfig,
   WebSearchConfig,
-  WebSearchProviderId,
-  WebSearchProviderSettings,
 } from './types.ts';
 import { JsonValueSchema, isJsonObject, type JsonValue, type MutableJsonObject, type OptionalJsonValue } from '../lib/json-types.ts';
 import { z } from '../lib/zod.ts';
 
-const WEB_SEARCH_PROVIDER_IDS: readonly WebSearchProviderId[] = ['tavily', 'firecrawl'];
 const MAX_ENGINE_STARTUP_TIMEOUT_MS = 600_000;
 
 // Inputs are already typed JSON, so a structural guard suffices; re-parsing deep-copied every level.
@@ -240,14 +237,6 @@ function getEngineRamDisk(value: JsonValue): Exl3RamDiskConfig {
   return parsed.data;
 }
 
-function clampInteger(value: JsonValue, fallback: number, minValue: number, maxValue: number): number {
-  const parsed = Number.parseInt(String(value ?? ''), 10);
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-  return Math.min(Math.max(parsed, minValue), maxValue);
-}
-
 export function getFinitePositiveInteger(value: JsonValue, fallback: number): number {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -335,59 +324,14 @@ function deriveModelIdFromPath(value: JsonValue): string | null {
   return lastSeparatorIndex >= 0 ? normalized.slice(lastSeparatorIndex + 1) : normalized;
 }
 
-function normalizeProviderSettings(value: JsonValue): WebSearchProviderSettings {
-  const record = getRecord(value);
-  return {
-    Enabled: record.Enabled === true,
-    ApiKey: getNullableTrimmedString(record.ApiKey) || '',
-  };
-}
-
-function getWebSearchProviderId(value: string): WebSearchProviderId | null {
-  switch (value) {
-    case 'tavily':
-      return 'tavily';
-    case 'firecrawl':
-      return 'firecrawl';
-    default:
-      return null;
-  }
-}
-
-function normalizeProviderOrder(value: JsonValue): WebSearchProviderId[] {
-  const requested = Array.isArray(value) ? value.map((entry) => String(entry || '').trim()) : [];
-  const ordered: WebSearchProviderId[] = [];
-  for (const requestedId of requested) {
-    const id = getWebSearchProviderId(requestedId);
-    if (id && !ordered.includes(id)) {
-      ordered.push(id);
-    }
-  }
-  for (const id of WEB_SEARCH_PROVIDER_IDS) {
-    if (!ordered.includes(id)) {
-      ordered.push(id);
-    }
-  }
-  return ordered;
-}
-
 export function normalizeWebSearchConfig(value: JsonValue): WebSearchConfig {
   const defaults = getDefaultWebSearchConfig();
   const record = getRecord(value);
-  const providersInput = getRecord(record.Providers);
+  if ('EnabledDefault' in record) {
+    return WebSearchConfigSchema.parse(record);
+  }
   return {
-    EnabledDefault: typeof record.EnabledDefault === 'boolean'
-      ? record.EnabledDefault
-      : defaults.EnabledDefault,
-    Providers: {
-      tavily: normalizeProviderSettings(providersInput.tavily),
-      firecrawl: normalizeProviderSettings(providersInput.firecrawl),
-    },
-    ProviderOrder: normalizeProviderOrder(record.ProviderOrder),
-    ResultCount: clampInteger(record.ResultCount, defaults.ResultCount, 1, 20),
-    FetchMaxPages: clampInteger(record.FetchMaxPages, defaults.FetchMaxPages, 1, 8),
-    TimeoutMs: clampInteger(record.TimeoutMs, defaults.TimeoutMs, 1000, 60_000),
-    FetchMaxCharacters: clampInteger(record.FetchMaxCharacters, defaults.FetchMaxCharacters, 1000, 50_000),
+    EnabledDefault: defaults.EnabledDefault,
   };
 }
 

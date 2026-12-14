@@ -7,6 +7,9 @@ import { requestJson, requestSse, asObject, asObjectArray } from './helpers/dash
 import { getRuntimeDatabase } from '../src/state/runtime-db.ts';
 import { ChatJournalStore } from '../src/state/chat-journal.ts';
 import type { ChatJournalEvent } from '../src/state/chat-journal-schema.ts';
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
+
+test.beforeEach(mockWebGatewayForTests);
 
 /** Every event the session's runs committed; the message route journals under its own operation id. */
 function readEvents(sessionId: string): ChatJournalEvent[] {

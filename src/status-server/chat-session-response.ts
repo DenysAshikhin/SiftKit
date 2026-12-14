@@ -1,3 +1,4 @@
+import { webPreviewAvailable } from './chat-admission.ts';
 import { ChatSessionSchema, ChatSessionResponseSchema, ChatSessionSummarySchema, PersistedChatTranscriptMessageSchema, type ChatRecoveryReport, type PersistedChatTranscriptMessage } from '@siftkit/contracts';
 import type { SiftConfig } from '../config/types.ts';
 import { readChatMeasuredContext, type ChatSession, type StoredChatSessionSummary } from '../state/chat-sessions.ts';
@@ -11,7 +12,8 @@ import { OrchestratorRunStore } from '../orchestrator/run-store.ts';
 import { getRuntimeRootDatabase } from '../state/runtime-db.ts';
 
 export function withPromptContext(config: SiftConfig, session: ChatSession, gmail: ChatGmailSurface): ChatSession {
-  return { ...session, promptContext: buildChatPromptContext(config, session, gmail) };
+  const preview = { ...session, webSearchEnabled: session.webSearchEnabled === true && webPreviewAvailable() };
+  return { ...session, promptContext: buildChatPromptContext(config, preview, gmail) };
 }
 
 /** A run's session has no chat turns; its rates are the run's parent phases and children. */

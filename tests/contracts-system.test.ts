@@ -1,46 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DashboardHealthSchema, WebSearchQuotaResponseSchema, WebSearchProviderIdSchema, ActiveStatusRunSchema } from '@siftkit/contracts';
-import { readWebSearchQuotas } from '../src/status-server/web-search-quota.ts';
-import { HttpClient } from '../src/lib/http-client.ts';
-import { DEFAULT_WEB_SEARCH_CONFIG } from '../src/status-server/config-store.ts';
-import type { WebSearchConfig } from '../src/web-search/types.ts';
-
-// A real HttpClient whose network call always fails, so readWebSearchQuotas takes its
-// catch-fallback path and emits genuine ProviderQuota objects with real provider ids,
-// no network access required.
-class OfflineHttpClient extends HttpClient {
-  override async fetch(): Promise<Response> {
-    throw new Error('offline');
-  }
-}
+import { ActiveStatusRunSchema, DashboardHealthSchema, WebHealthResponseSchema } from '@siftkit/contracts';
 
 test('health requires runtimeRoot', () => {
   assert.throws(() => DashboardHealthSchema.parse({ ok: true }));
 });
 
-test('readWebSearchQuotas output conforms to WebSearchQuotaResponseSchema (real producer)', async () => {
-  const config: WebSearchConfig = {
-    ...DEFAULT_WEB_SEARCH_CONFIG,
-    EnabledDefault: true,
-    Providers: {
-      tavily: { Enabled: true, ApiKey: 'test-key' },
-      firecrawl: { Enabled: true, ApiKey: 'test-key' },
-    },
-    ProviderOrder: ['tavily', 'firecrawl'],
-  };
-  const quotas = await readWebSearchQuotas(config, new OfflineHttpClient());
-  assert.doesNotThrow(() => WebSearchQuotaResponseSchema.parse({ quotas }));
-  assert.equal(quotas.length, 2);
-  for (const quota of quotas) {
-    assert.doesNotThrow(() => WebSearchProviderIdSchema.parse(quota.provider));
-  }
-});
-
-test('WebSearchQuotaResponseSchema rejects an unknown provider id', () => {
-  assert.throws(() => WebSearchQuotaResponseSchema.parse({
-    quotas: [{ provider: 'brave', used: 1, limit: 100, remaining: 99 }],
-  }));
+test('WebHealthResponseSchema exposes only gateway availability', () => {
+  assert.deepEqual(WebHealthResponseSchema.parse({ available: true }), { available: true });
+  assert.throws(() => WebHealthResponseSchema.parse({ available: true, service: 'legacy' }));
 });
 
 test('ActiveStatusRunSchema requires request identity and operational timing', () => {

@@ -6,7 +6,6 @@ export const EXPOSED_REPO_TOOL_NAMES = [
   'ls',
   'git',
   'web_search',
-  'web_fetch',
 ] as const;
 
 /** Full repository tool surface for human-approved runs. */

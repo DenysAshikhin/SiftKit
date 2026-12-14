@@ -12,6 +12,7 @@ import { MessageImages } from '../src/components/MessageImages.tsx';
 import { ChatSessionRuntimeStore, type ChatSessionRuntimeTransition } from '../src/lib/chat-session-runtime-store.ts';
 import { toRuntimeTransitions } from '../src/lib/chat-stream-transitions.ts';
 import { groupMessagesIntoTurns } from '../src/lib/chatTurns.ts';
+import { webGateway } from '../../src/web-search/gateway-client.ts';
 import { GatedChatBackend } from '../../tests/helpers/gated-chat-backend.ts';
 import { ChatMessageQueueResponseSchema, ChatMessageStreamRequestSchema, renderSkillInvocation, type ChatMessageStreamRequest } from '@siftkit/contracts';
 import { ChatTab } from '../src/tabs/ChatTab.tsx';
@@ -154,10 +155,18 @@ test('a rejected chat route fails promptly even when no provider request arrives
   await assert.rejects(Promise.all([readThrough(stream, hub, 'prompt'), backend.nextRequest()]), /404/u);
 });
 
+function stubGatewayHealth() {
+  vi.spyOn(webGateway, 'health').mockResolvedValue({
+    ok: true, status: 200, gatewayRequestId: 'fixture', retryAfter: 0,
+    data: { ok: true, service: 'llm-framework-web-access' },
+  });
+}
+
 for (const queued of [false, true]) {
   test(`gated HTTP thinking grows before completion${queued ? ' across FIFO delivery and replay' : ''} and settles to persisted totals`, { timeout: 20000 }, async ({ signal }) => {
     const backend = new GatedChatBackend();
     onTestFinished(() => backend.close());
+    stubGatewayHealth();
     const server = await DashboardTestServer.start('chat-token-e2e-', { baseUrl: await backend.start(), model: 'mock' });
     onTestFinished(() => server.close());
     const created = ChatSessionResponseSchema.parse((await requestJson(`${server.baseUrl}/dashboard/chat/sessions`, {
@@ -250,6 +259,7 @@ for (const force of [false, true]) {
   test(`a ${force ? 'forced' : 'pending'} HTTP successor starts with its own token metadata`, { timeout: 20000 }, async ({ signal }) => {
     const backend = new GatedChatBackend();
     onTestFinished(() => backend.close());
+    stubGatewayHealth();
     const server = await DashboardTestServer.start('chat-token-successor-', { baseUrl: await backend.start(), model: 'mock' });
     onTestFinished(() => server.close());
     const created = ChatSessionResponseSchema.parse((await requestJson(`${server.baseUrl}/dashboard/chat/sessions`, { method: 'POST', body: JSON.stringify({ title: 'successor' }) })).body);
@@ -1510,6 +1520,7 @@ test('repeated compaction renders one closed fold per summary, in order, then li
 });
 
 test('a real compacting stream persists and immediately renders one boundary', async () => {
+  stubGatewayHealth();
   const server = await DashboardTestServer.start('siftkit-chat-compaction-ui-e2e-');
   try {
     const config = getDefaultConfig();
@@ -2181,7 +2192,7 @@ test('status updates lead the live turn, the current one last, and fold together
 
 /** The real controller and tab, as the app mounts them. */
 function ControlledChatTab() {
-  const { tabProps } = useChatController({ enqueueToast: () => {}, refreshToken: 0, dashboardConfig: null,
+  const { tabProps } = useChatController({ enqueueToast: () => {}, refreshToken: 0, tab: 'chat', dashboardConfig: null,
     requestDashboardDataRefresh: () => {}, refreshSelectedRunDetail: async () => {} });
   return <ChatTab {...tabProps} />;
 }

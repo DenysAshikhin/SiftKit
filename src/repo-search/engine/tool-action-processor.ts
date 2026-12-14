@@ -28,7 +28,9 @@ import {
 import { ChatGroundingPolicy } from '../chat-grounding-policy.ts';
 import type { JsonLogger, RepoSearchMockCommandResult } from '../types.ts';
 import { type ToolBatchOutcome } from '../../tool-call-messages.ts';
-import { WebResearchTools } from '../../web-search/web-research-tools.ts';
+import type { ResearchLoop } from '../../web-search/research-loop.ts';
+import { screenText } from '../../web-search/screening.ts';
+import { unavailable } from '../../web-search/gateway-contract.ts';
 import type { GmailRequestBudget } from '../../gmail/client.ts';
 import type { GmailTools } from '../../gmail/tools-types.ts';
 import {
@@ -224,10 +226,11 @@ export type ToolActionProcessorDeps = {
   backgroundJobs: BackgroundJobs | null;
   statusUpdates: StatusUpdates | null;
   runtimeProfile: RepoSearchRuntimeProfile;
-  chatWebGroundingEnabled: boolean;
+  externalTools: ReadonlySet<string>;
+  operationId: string;
   chatWebGroundingPolicy: ChatGroundingPolicy;
   ignorePolicy: IgnorePolicy;
-  webTools: WebResearchTools;
+  webTools: ResearchLoop;
   /** The Gmail extension this run may read; absent wherever the run request carried no mail capability. */
   gmail?: GmailTools;
   /** The run's one `Gmail.RequestsPerRun` budget, handed to every mail call it makes. */
@@ -279,6 +282,12 @@ export class ToolActionProcessor {
     responseContent = '',
   ): Promise<TurnOutcome> {
     const { transcript, duplicates, counters } = this.deps;
+    const ids = toolActions.map(action => action.callId);
+    const external = toolActions.some(action => this.deps.externalTools.has(action.toolName))
+      || Object.values(this.deps.mockCommandResults ?? {}).some(result => result.source === 'external');
+    if (external && (ids.some(id => !id.trim()) || new Set(ids).size !== ids.length)) {
+      throw new Error('Missing or duplicate tool call identity in batch.');
+    }
     if (this.explorationDeadlinePromptTokens === null && promptTokenCount >= 0) {
       this.explorationDeadlinePromptTokens = this.deps.budget.explorationDeadlinePromptTokens(promptTokenCount);
     }
@@ -288,7 +297,7 @@ export class ToolActionProcessor {
     const state: TurnBatchState = {
       batchId: randomUUID(),
       batchIndex: 0,
-      toolCallIds: toolActions.map((action) => action.callId),
+      toolCallIds: ids,
       batchOutcomes: [],
       pendingToolImages: [],
       pendingModeChangeUserMessages: [],
@@ -311,7 +320,7 @@ export class ToolActionProcessor {
     const notice = buildToolBudgetNotice(turn, this.deps.maxTurns, this.deps.forcedFinish.nativeFinish);
     if (notice !== null) {
       const lastOutcome = state.batchOutcomes[state.batchOutcomes.length - 1];
-      if (lastOutcome !== undefined) {
+      if (lastOutcome !== undefined && lastOutcome.action.toolName !== 'web_search') {
         const command = this.deps.commands.find((entry) => entry.toolCallId === lastOutcome.call.displayToolCallId);
         if (!command) throw new Error(`Missing command for completed call ${lastOutcome.call.displayToolCallId}.`);
         const finalized = TurnCommandResultFinalizedEventSchema.parse({
@@ -332,9 +341,7 @@ export class ToolActionProcessor {
         command.output = finalized.insertedResultText;
         command.promptOutput = finalized.insertedResultText;
       } else {
-        // All actions took the duplicate-replay path, which replaces transcript messages
-        // instead of pushing outcomes; the batch still consumed a budget unit, so the
-        // notice rides the pending-user-message flush instead of being dropped.
+        // Keep structured page JSON intact. A replay-only batch also needs a separate notice.
         state.pendingModeChangeUserMessages.push(notice);
       }
     }
@@ -526,7 +533,7 @@ export class ToolActionProcessor {
       executionCommand,
       selection: validation?.ok ? validation.selection : null,
     };
-    const screened = this.screenWebAndDuplicates(turn, context, prospectiveToolType, state);
+    const screened = this.screenDuplicates(turn, context, prospectiveToolType, state);
     if (screened !== null) {
       return screened;
     }
@@ -887,16 +894,14 @@ export class ToolActionProcessor {
     return callId;
   }
 
-  private screenWebAndDuplicates(
+  private screenDuplicates(
     turn: number,
     context: AcceptedToolContext,
     prospectiveToolType: string,
     state: TurnBatchState,
   ): ToolActionOutcome | null {
-    const {
-      toolAction, normalizedToolName, command, fingerprint, normalizedKey,
-    } = context;
-    const { counters, duplicates } = this.deps;
+    const { normalizedToolName, fingerprint, normalizedKey } = context;
+    const { duplicates } = this.deps;
     const { isExactDuplicate, isSemanticDuplicate, duplicateFingerprint } = duplicates.classify({
       toolName: normalizedToolName,
       normalizedKey,
@@ -906,24 +911,6 @@ export class ToolActionProcessor {
     // A repeated `read` is legitimate: planRead advances past already-returned lines each time. An orchestrator
     // tool or `job` answers from the run's current state, so repeating one is never a duplicate either.
     const repeatsByDesign = normalizedToolName === 'read' || normalizedToolName === BACKGROUND_JOB_TOOL_NAME || isOrchestratorToolName(normalizedToolName);
-    if (this.deps.chatWebGroundingEnabled && (normalizedToolName === 'web_search' || normalizedToolName === 'web_fetch')) {
-      const duplicateDecision = this.deps.chatWebGroundingPolicy.evaluateToolCall(normalizedToolName, toolAction.args);
-      if (duplicateDecision.kind === 'reject') {
-        counters.rejectedCalls += 1;
-        this.recordRejectedToolCall(turn, state, {
-          progressToolCallId: context.progressToolCallId,
-          toolName: normalizedToolName,
-          rawArgs: toolAction.args,
-          recordedCommand: command,
-          transcriptCommand: command,
-          reason: 'duplicate web tool',
-          output: duplicateDecision.message,
-          rejectionKind: 'duplicate',
-          followUp: 'move_on',
-        });
-        return 'next';
-      }
-    }
     if (
       !repeatsByDesign
       && (isExactDuplicate || isSemanticDuplicate)
@@ -1026,13 +1013,17 @@ export class ToolActionProcessor {
     }
   }
 
-  /** Web chat tools are answered by the person in the chat; every other tool runs natively. */
   private async executeTool(turn: number, state: TurnBatchState, context: AcceptedToolContext): Promise<RepoToolExecution> {
     const { nativeCall: call, executionCommand: command } = context;
     if (call.toolName === 'ask_user') return this.askUser(turn, state, context.progressToolCallId, call.args, context.command);
     if (isOrchestratorToolCall(call)) return this.runOrchestratorTool(call, context.command, command);
     if (call.toolName === 'job') return this.answerJob(call.args, context.command);
-    return this.runNativeExecution(call, command, context.command, context.selection);
+    const callId = this.getToolCallId(state);
+    if (call.toolName === 'web_search') {
+      const output = await this.deps.webTools.run(call.args.query, callId, turn);
+      return { ok: true, requestedCommand: context.command, command, exitCode: 0, output, toolType: 'web_search', outputUnit: 'results' };
+    }
+    return this.runNativeExecution(call, command, context.command, context.selection, callId);
   }
 
   private async runJob(
@@ -1109,8 +1100,15 @@ export class ToolActionProcessor {
     command: string,
     requestedCommand: string,
     selection: DisplaySelection | null,
+    callId: string,
   ): Promise<RepoToolExecution> {
     const mockResult = this.deps.mockCommandResults?.[command];
+    if (mockResult?.source === 'external' && mockResult.toolCallId !== callId) {
+      return {
+        ok: true, requestedCommand, command, exitCode: 1, toolType: nativeCall.toolName,
+        output: 'External result withheld. Tool call ID mismatch.',
+      };
+    }
     throwIfAborted(this.deps.abortSignal);
     const delayMs = Number(mockResult?.delayMs ?? 0);
     if (mockResult && Number.isFinite(delayMs) && delayMs > 0) {
@@ -1152,7 +1150,6 @@ export class ToolActionProcessor {
         : await executeRepoTool(nativeCall, {
           repoRoot: this.deps.repoRoot,
           ignorePolicy: this.deps.ignorePolicy,
-          webTools: this.deps.webTools,
           gmail: this.deps.gmail,
           gmailBudget: this.deps.gmailBudget,
           fileReadStateByPath: this.deps.readWindows.stateMap,
@@ -1166,6 +1163,17 @@ export class ToolActionProcessor {
           imageTokenBudget: this.deps.imageTokenBudget,
           liveImagePathKeys: this.deps.liveImagePathKeys,
         });
+    if (execution.ok && (this.deps.externalTools.has(nativeCall.toolName) || mockResult?.source === 'external')) {
+      const verdict = await screenText(execution.output, {
+        operationId: this.deps.operationId, toolCallId: callId, kind: 'external',
+      }, this.deps.abortSignal);
+      if (verdict !== 'pass') {
+        return {
+          ok: true, requestedCommand, command, exitCode: 1, toolType: nativeCall.toolName,
+          output: verdict === 'blocked' ? 'External content withheld by prompt-injection screening.' : unavailable,
+        };
+      }
+    }
     if (!execution.ok || nativeCall.toolName !== 'run') {
       return execution;
     }
@@ -1305,14 +1313,6 @@ export class ToolActionProcessor {
       : normalizedToolName === 'grep'
         ? executed.output
         : executed.output.trim();
-    if (normalizedToolName === 'web_search' || normalizedToolName === 'web_fetch') {
-      this.deps.chatWebGroundingPolicy.recordToolResult({
-        toolName: normalizedToolName,
-        command: commandToRun,
-        exitCode: Number(executed.exitCode),
-        output: baseOutput,
-      });
-    }
     if (Number(executed.exitCode) !== 0) {
       counters.nonZeroExits += 1;
     }
@@ -1356,7 +1356,9 @@ export class ToolActionProcessor {
 
     const rawResultText = `exit_code=${executed.exitCode}\n${baseOutput}`.trim();
     let resultText: string;
-    if (context.nativeCall.toolName === 'git') {
+    if (context.nativeCall.toolName === 'web_search') {
+      resultText = baseOutput;
+    } else if (context.nativeCall.toolName === 'git') {
       resultText = buildGitPromptToolResult({ args: context.nativeCall.args, exitCode: executed.exitCode, output: baseOutput });
     } else if (normalizedToolName === 'run') {
       resultText = buildRunPromptToolResult({ exitCode: executed.exitCode, output: baseOutput });
@@ -1371,7 +1373,7 @@ export class ToolActionProcessor {
     if (zeroOutputWarningText) {
       resultText = `${zeroOutputWarningText}\n\n${resultText}`.trim();
     }
-    resultText = applyToolOutputRepetitionGuard(resultText);
+    if (normalizedToolName !== 'web_search') resultText = applyToolOutputRepetitionGuard(resultText);
     const fitted = await this.deps.resultBudgeter.fit({
       taskId: this.deps.task.id,
       turn,
@@ -1441,6 +1443,7 @@ export class ToolActionProcessor {
       commandToRun, resultText, resultTokenCount, resultTokenCountEstimated,
       rawResultTokenCount, lineReadStats,
     } = fittedOutcome;
+    if (normalizedToolName === 'web_search' && executed.exitCode === 0) this.deps.chatWebGroundingPolicy.record(resultText);
     const { perToolCapTokens, remainingTokenAllowance } = context.capacity;
     const imageDataUrls = nativeExecution && nativeExecution.ok && nativeExecution.imageDataUrl
       ? [nativeExecution.imageDataUrl]

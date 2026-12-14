@@ -15,6 +15,7 @@ export type ChatMessageRequest = {
   assistantContent: string | undefined;
   maxTurns: number | undefined;
   webSearchOverride: ChatWebSearchOverride | undefined;
+  webSearchAvailable?: boolean;
 };
 
 export type ChatRepoRequest = {

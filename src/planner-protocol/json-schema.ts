@@ -4,6 +4,7 @@ import type { InferenceToolDefinition } from '../llm-protocol/types.ts';
 import { z } from '../lib/zod.ts';
 
 type PlannerToolDefinitionBase = {
+  resultSource?: 'external';
   type: 'function';
   exampleArgs: JsonObject;
   function: InferenceToolDefinition['function'];

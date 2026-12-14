@@ -45,16 +45,7 @@ test('settings tooltip labels include the documented fields', () => {
       'Wrapped commands',
       'Interactive enabled',
       'Interactive transcript retention',
-      'Primary provider',
       'Web search enabled by default',
-      'Tavily enabled',
-      'Tavily API key',
-      'Firecrawl enabled',
-      'Firecrawl API key',
-      'Result count',
-      'Timeout ms',
-      'Fetch max pages',
-      'Fetch max characters',
       'Usage',
       'Model preset',
       'Preset name',
@@ -160,4 +151,13 @@ test('the extensions section carries the Gmail card and says the client JSON is 
   assert.match(help('Mailboxes'), /gmail\.readonly/u);
   assert.match(help('Token expiry'), /7 days/u);
   assert.match(help('Credential sealing'), /unsealed/u);
+});
+
+test('web search settings expose only the default and aggregate usage controls', () => {
+  const section = SETTINGS_SECTIONS['web-search'];
+  assert.deepEqual(section.fields.map((field) => field.label), [
+    'Web search enabled by default',
+    'Usage',
+  ]);
+  assert.match(section.summary, /gateway/iu);
 });

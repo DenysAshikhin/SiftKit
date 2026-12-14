@@ -1,3 +1,5 @@
+import { ResearchLoop } from '../src/web-search/research-loop.ts';
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import test from 'node:test';
 import { tabbyTokenEncodeResponse } from './helpers/tabby-token-encode.ts';
 import assert from 'node:assert/strict';
@@ -39,7 +41,7 @@ import {
 import { createManagedTempDir, removeDirectoryWithRetries } from './helpers/temp-dirs.ts';
 import { acquireChildPortLease } from './helpers/test-endpoints.ts';
 import { waitForAsyncExpectation } from './_runtime-helpers.ts';
-import { buildWebSearchConfig, getDefaultServerConfig, mockModelPreset, usableWebSearchConfig } from './helpers/mock-config.ts';
+import { getDefaultServerConfig, mockModelPreset, usableWebSearchConfig } from './helpers/mock-config.ts';
 import { DashboardModelQueueHarness } from './helpers/dashboard-model-queue-harness.ts';
 import { readStatusModelRequests } from './helpers/model-request-status.ts';
 import { DashboardRunSeeder } from './helpers/dashboard-run-seed.ts';
@@ -89,44 +91,8 @@ function assembleTextDeltas(deltas: readonly ChatStreamTextDelta[]): string {
 // the coverage-attribution harness proved is not redundant with any sibling case (residual > 0
 // for all 25 — `candidates (residual <= 0): 0`). The unit-level decisions underneath are covered
 // directly in the config-store, model-request-queue, status-server-chat, route-request-normalizers,
-// chat-route-file-listing, and web-search-quota seams; deleting any case here would drop unique
+// and chat-route-file-listing seams; deleting any case here would drop unique
 // integration branches, so they stay.
-test('GET /dashboard/web-search-quota returns a quotas array', async () => {
-  const tempRoot = createManagedTempDir('siftkit-dashboard-quota-');
-  const previousCwd = enterDashboardTestRepo(tempRoot);
-  const statusPath = path.join(tempRoot, '.siftkit', 'status', 'inference.txt');
-  const configPath = path.join(tempRoot, '.siftkit', 'config.json');
-  const envBackup = configureDashboardTestEnv(tempRoot, statusPath, configPath);
-  const config = getDefaultServerConfig();
-  config.WebSearch = buildWebSearchConfig();
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  writeConfig(getConfigPath(), config);
-  const server = startStatusServer({ disableManagedEngineStartup: true });
-  await server.startupPromise;
-  const address = getAddressInfo(server);
-  const baseUrl = `http://127.0.0.1:${address.port}`;
-  try {
-    const response = await requestJson(`${baseUrl}/dashboard/web-search-quota`);
-    assert.equal(response.statusCode, 200);
-    const body = asObject(response.body);
-    assert.ok(Array.isArray(body.quotas));
-    assert.deepEqual(body.quotas, []);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
-    for (const [key, value] of Object.entries(envBackup)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    restoreDashboardTestRepo(previousCwd);
-    await removeDirectoryWithRetries(tempRoot);
-  }
-});
-
 const SIFTKIT_REPO_ROOT = process.cwd();
 
 type HostConfigServer = {
@@ -2044,7 +2010,17 @@ test('no-web direct chat persists a single answer with scorecard output tokens',
   }
 });
 
-test('web-on direct chat streams tool events, persists tool step + answer, splits tokens', async () => {
+mockWebGatewayForTests();
+
+function stubWebResearch(t: import('node:test').TestContext) {
+  return t.mock.method(ResearchLoop.prototype, 'run', async (query: string) => {
+    const text = query === 'OSRS iron bar' ? 'Iron bars are used in Smithing and quests.' : 'Price information from the page.';
+    return JSON.stringify({ pages: [{ url: 'https://example.org/source', text }] });
+  });
+}
+
+test('web-on direct chat streams tool events, persists tool step + answer, splits tokens', async t => {
+  const research = stubWebResearch(t);
   const tempRoot = createManagedTempDir('siftkit-dashboard-web-stream-');
   const previousCwd = enterDashboardTestRepo(tempRoot);
   const statusPath = path.join(tempRoot, '.siftkit', 'status', 'inference.txt');
@@ -2077,26 +2053,9 @@ test('web-on direct chat streams tool events, persists tool step + answer, split
         webSearchOverride: 'on',
         availableModels: ['mock'],
         mockResponses: [
-          { content: "About 999 gp per bar without checking." },
           { toolCalls: [{ name: "web_search", arguments: {"query":"iron bar GE price"} }] },
-          { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://prices.runescape.wiki/iron-bar"} }] },
           { content: "About 150 gp per bar." },
         ],
-        mockCommandResults: {
-          'web_search query="iron bar GE price"': {
-            exitCode: 0,
-            stdout: [
-              '1. GE',
-              'URL: https://prices.runescape.wiki/iron-bar',
-              'Snippet: iron bar ~150 gp',
-              'Source: tavily',
-            ].join('\n'),
-          },
-          'web_fetch url="https://prices.runescape.wiki/iron-bar"': {
-            exitCode: 0,
-            stdout: 'Fetched source: iron bar current price is about 150 gp per bar.',
-          },
-        },
       }),
     });
 
@@ -2111,7 +2070,7 @@ test('web-on direct chat streams tool events, persists tool step + answer, split
     assert.equal(messages.some((message) => message.kind === 'assistant_tool_call'), true, 'persisted a tool-call step');
     const answer = asObject(messages.find((message) => message.kind === 'assistant_answer'));
     assert.equal(answer.content, 'About 150 gp per bar.');
-    assert.doesNotMatch(String(answer.content), /999/);
+    assert.equal(research.mock.callCount(),1);
     assert.equal(answer.groundingStatus, 'fetched');
     assert.equal(Number(answer.outputTokensEstimate) >= 1, true); // answer bubble carries only its own output
     const toolStep = asObject(messages.find((message) => message.kind === 'assistant_tool_call'));
@@ -2134,26 +2093,8 @@ test('web-on direct chat streams tool events, persists tool step + answer, split
         availableModels: ['mock'],
         mockResponses: [
           { toolCalls: [{ name: "web_search", arguments: {"query":"iron bar GE price"} }] },
-          { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://prices.runescape.wiki/iron-bar"} }] },
-          { toolCalls: [{ name: "web_search", arguments: {"query":"iron bar live price"} }] },
-          { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://prices.runescape.wiki/iron-bar-live"} }] },
           { content: "About 151 gp per bar." },
         ],
-        mockCommandResults: {
-          'web_search query="iron bar live price"': {
-            exitCode: 0,
-            stdout: [
-              '1. GE live',
-              'URL: https://prices.runescape.wiki/iron-bar-live',
-              'Snippet: iron bar ~151 gp',
-              'Source: tavily',
-            ].join('\n'),
-          },
-          'web_fetch url="https://prices.runescape.wiki/iron-bar-live"': {
-            exitCode: 0,
-            stdout: 'Fetched source: iron bar current price is about 151 gp per bar.',
-          },
-        },
       }),
     });
 
@@ -2161,18 +2102,11 @@ test('web-on direct chat streams tool events, persists tool step + answer, split
     assert.equal(readChatStream(repeated, sessionId).failure, null, JSON.stringify(repeated.events));
     const repeatedSession = asObject((await readSettledChatSession(baseUrl, sessionId, repeated)).session);
     const repeatedMessages = asObjectArray(repeatedSession.messages);
-    const duplicateSearchStep = repeatedMessages.find((message) =>
-      message.kind === 'assistant_tool_call'
-      && String(message.toolCallCommand || '') === 'web_search query="iron bar GE price"'
-      && /already searched/u.test(String(message.toolCallOutput || ''))
-    );
-    assert.ok(duplicateSearchStep, JSON.stringify(repeatedMessages));
-    const duplicateFetchStep = repeatedMessages.find((message) =>
-      message.kind === 'assistant_tool_call'
-      && String(message.toolCallCommand || '') === 'web_fetch url="https://prices.runescape.wiki/iron-bar"'
-      && /already fetched/u.test(String(message.toolCallOutput || ''))
-    );
-    assert.ok(duplicateFetchStep, JSON.stringify(repeatedMessages));
+    assert.equal(research.mock.callCount(),2);
+    const searches = repeatedMessages.filter(message => message.kind === 'assistant_tool_call'
+      && message.toolCallCommand === 'web_search query="iron bar GE price"');
+    assert.equal(searches.length,2);
+    assert.ok(searches.every(message => Number(message.toolCallExitCode) === 0));
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()));
@@ -2189,7 +2123,8 @@ test('web-on direct chat streams tool events, persists tool step + answer, split
   }
 });
 
-test('web-on direct chat can answer later turn from retained successful fetch evidence', async () => {
+test('web-on direct chat can answer later turn from retained successful fetch evidence', async t => {
+  const research = stubWebResearch(t);
   const tempRoot = createManagedTempDir('siftkit-dashboard-web-replay-');
   const previousCwd = enterDashboardTestRepo(tempRoot);
   const statusPath = path.join(tempRoot, '.siftkit', 'status', 'inference.txt');
@@ -2224,19 +2159,8 @@ test('web-on direct chat can answer later turn from retained successful fetch ev
         availableModels: ['mock'],
         mockResponses: [
           { toolCalls: [{ name: "web_search", arguments: {"query":"OSRS iron bar"} }] },
-          { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://oldschool.runescape.wiki/w/Iron_bar"} }] },
           { content: "Iron bars are used in Smithing and quests." },
         ],
-        mockCommandResults: {
-          'web_search query="OSRS iron bar"': {
-            exitCode: 0,
-            stdout: '1. Iron bar\nURL: https://oldschool.runescape.wiki/w/Iron_bar\nSnippet: Iron bars are used in Smithing and quests.\nSource: tavily',
-          },
-          'web_fetch url="https://oldschool.runescape.wiki/w/Iron_bar"': {
-            exitCode: 0,
-            stdout: 'Fetched page text: Iron bars are used in Smithing and quests.',
-          },
-        },
       }),
     });
 
@@ -2246,11 +2170,12 @@ test('web-on direct chat can answer later turn from retained successful fetch ev
     const firstMessages = asObjectArray(firstSession.messages);
     const fetchStep = firstMessages.find((message) =>
       message.kind === 'assistant_tool_call'
-      && String(message.toolCallCommand || '') === 'web_fetch url="https://oldschool.runescape.wiki/w/Iron_bar"'
+      && String(message.toolCallCommand || '') === 'web_search query="OSRS iron bar"'
     );
     assert.ok(fetchStep, JSON.stringify(firstMessages));
     assert.match(String(fetchStep.toolCallOutput || ''), /Iron bars are used in Smithing and quests/u);
     assert.equal(fetchStep.toolCallExitCode, 0);
+    assert.equal(research.mock.callCount(),1);
 
     const second = await requestSse(`${baseUrl}/dashboard/chat/sessions/${sessionId}/messages/stream`, {
       method: 'POST',
@@ -2291,7 +2216,8 @@ test('web-on direct chat can answer later turn from retained successful fetch ev
   }
 });
 
-test('deleting retained web tool step allows the same web call in a later chat turn', async () => {
+test('deleting retained web tool step allows the same web call in a later chat turn', async t => {
+  const research = stubWebResearch(t);
   const tempRoot = createManagedTempDir('siftkit-dashboard-web-delete-dedupe-');
   const previousCwd = enterDashboardTestRepo(tempRoot);
   const statusPath = path.join(tempRoot, '.siftkit', 'status', 'inference.txt');
@@ -2325,19 +2251,8 @@ test('deleting retained web tool step allows the same web call in a later chat t
         availableModels: ['mock'],
         mockResponses: [
           { toolCalls: [{ name: "web_search", arguments: {"query":"iron bar GE price"} }] },
-          { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://prices.runescape.wiki/iron-bar"} }] },
           { content: "About 150 gp per bar." },
         ],
-        mockCommandResults: {
-          'web_search query="iron bar GE price"': {
-            exitCode: 0,
-            stdout: '1. GE\nURL: https://prices.runescape.wiki/iron-bar\nSnippet: iron bar price\nSource: tavily',
-          },
-          'web_fetch url="https://prices.runescape.wiki/iron-bar"': {
-            exitCode: 0,
-            stdout: 'Fetched source: iron bar current price is about 150 gp per bar.',
-          },
-        },
       }),
     });
     assert.equal(first.statusCode, 200);
@@ -2365,15 +2280,8 @@ test('deleting retained web tool step allows the same web call in a later chat t
         availableModels: ['mock'],
         mockResponses: [
           { toolCalls: [{ name: "web_search", arguments: {"query":"iron bar GE price"} }] },
-          { toolCalls: [{ name: "web_fetch", arguments: {"url":"https://prices.runescape.wiki/iron-bar-live"} }] },
           { content: "About 151 gp per bar." },
         ],
-        mockCommandResults: {
-          'web_fetch url="https://prices.runescape.wiki/iron-bar-live"': {
-            exitCode: 0,
-            stdout: 'Fetched source: iron bar current price is about 151 gp per bar.',
-          },
-        },
       }),
     });
     assert.equal(second.statusCode, 200);
@@ -2386,6 +2294,7 @@ test('deleting retained web tool step allows the same web call in a later chat t
       && String(message.toolCallCommand || '') === 'web_search query="iron bar GE price"'
     );
     assert.equal(Number(repeatedSearchStep?.toolCallExitCode), 0);
+    assert.equal(research.mock.callCount(),2);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()));

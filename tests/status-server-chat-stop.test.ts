@@ -20,6 +20,10 @@ import { getRuntimeDatabasePath } from '../src/state/runtime-db.ts';
 import { ChatOperationProjection, ChatProjectionFrameSchema, type ChatOperationSnapshot } from '@siftkit/contracts';
 import { SseFrameParser } from '../src/lib/sse-frame-parser.ts';
 import { readChatStream, readSettledChatSession } from './helpers/chat-stream-views.ts';
+import { ResearchLoop } from '../src/web-search/research-loop.ts';
+import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
+
+mockWebGatewayForTests();
 
 test('HTTP stop retains completed thinking usage and partial answer usage with a separate terminal outcome', async (t) => {
   const engineService = new StoppedChatEngineService({
@@ -525,11 +529,10 @@ test('stopping an empty answer preserves its content and records the outcome sep
 });
 
 const READ_SENTINEL = 'sentinel-after-character-200';
+const STOP_ROUTE_SETTLE_DELAY_MS = 50;
 const DOC_FILLER = Array.from({ length: 24 }, (_, index) => `filler line ${index + 1} of the document`).join('\n');
 const DOC_TEXT = `${DOC_FILLER}\n${READ_SENTINEL}\ntrailing line\n`;
 const GREP_HOLD_COMMAND = buildRepoToolRequestedCommand('grep', { pattern: 'hold-until-stopped' });
-const FETCH_DOC_COMMAND = buildRepoToolRequestedCommand('web_fetch', { url: 'https://example.test/doc' });
-const FETCH_HOLD_COMMAND = buildRepoToolRequestedCommand('web_fetch', { url: 'https://example.test/hold' });
 
 type SharedStopCase = {
   operationKind: 'message' | 'plan' | 'repo-search';
@@ -558,29 +561,7 @@ function fileToolBody(content: string, operationId: string, continuation: boolea
   };
 }
 
-function webToolBody(content: string, operationId: string, continuation: boolean): JsonObject {
-  return {
-    content,
-    operationId,
-    submissionId: continuation ? SUBMISSION_B : SUBMISSION_A,
-    webSearchOverride: 'on',
-    maxTurns: 3,
-    mockResponses: continuation
-      ? [{ content: 'continued' }]
-      : [
-        { toolCalls: [{ name: 'web_fetch', arguments: { url: 'https://example.test/doc' } }] },
-        { toolCalls: [{ name: 'web_fetch', arguments: { url: 'https://example.test/hold' } }] },
-        { content: 'unreachable' },
-      ],
-    mockCommandResults: {
-      [FETCH_DOC_COMMAND]: { exitCode: 0, stdout: DOC_TEXT, stderr: '' },
-      [FETCH_HOLD_COMMAND]: { exitCode: 0, stdout: 'never observed', stderr: '', delayMs: 30_000 },
-    },
-  };
-}
-
 const SHARED_STOP_CASES: readonly SharedStopCase[] = [
-  { operationKind: 'message', segment: 'messages', holdCommand: FETCH_HOLD_COMMAND, body: webToolBody },
   { operationKind: 'plan', segment: 'plan', holdCommand: GREP_HOLD_COMMAND, body: fileToolBody },
   { operationKind: 'repo-search', segment: 'repo-search', holdCommand: GREP_HOLD_COMMAND, body: fileToolBody },
 ];
@@ -588,6 +569,89 @@ const SHARED_STOP_CASES: readonly SharedStopCase[] = [
 async function readToolRows(baseUrl: string, sessionId: string, response: SseResponse): Promise<Dict[]> {
   return (await readDoneMessages(baseUrl, sessionId, response)).filter((message) => message.kind === 'assistant_tool_call');
 }
+
+test('a stopped web_search turn saves its completed page collection and replays it after a restart', async (t) => {
+  let runCount = 0;
+  const queries: string[] = [];
+  const secondRunSignal = { notify: () => {} };
+  const releaseSignal = { notify: () => {} };
+  const secondRun = new Promise<void>((resolve) => { secondRunSignal.notify = () => { resolve(); }; });
+  const release = new Promise<void>((resolve) => { releaseSignal.notify = () => { resolve(); }; });
+  const research = t.mock.method(ResearchLoop.prototype, 'run', async (query: string) => {
+    runCount += 1;
+    queries.push(query);
+    if (runCount === 1) {
+      return JSON.stringify({ pages: [{ url: 'https://example.test/doc', text: DOC_TEXT }] });
+    }
+    secondRunSignal.notify();
+    await release;
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  });
+  const engineService = new HoldingCaptureEngineService('never-held');
+  const harness = await startHarness('siftkit-chat-stop-web-', t, { engineService });
+  const sessionId = await createSession(harness, 'Full evidence web_search');
+  const stopped = requestSse(`${harness.baseUrl}/dashboard/chat/sessions/${sessionId}/messages/stream`, {
+    method: 'POST', timeoutMs: 20_000,
+    body: JSON.stringify({
+      content: 'read the document then hold',
+      operationId: OPERATION_A,
+      submissionId: SUBMISSION_A,
+      webSearchOverride: 'on',
+      availableModels: ['mock'],
+      mockResponses: [
+        { toolCalls: [{ name: 'web_search', arguments: { query: 'read the document' } }] },
+        { toolCalls: [{ name: 'web_search', arguments: { query: 'hold until stopped' } }] },
+        { content: 'unreachable' },
+      ],
+    }),
+  });
+  await secondRun;
+  const stopRequest = requestJson(`${harness.baseUrl}/dashboard/chat/sessions/${sessionId}/stop`, {
+    method: 'POST', body: JSON.stringify({ operationId: OPERATION_A }),
+  });
+  assert.equal(await remainsPending(stopRequest), true);
+  await delay(STOP_ROUTE_SETTLE_DELAY_MS);
+  releaseSignal.notify();
+  const stopResponse = await stopRequest;
+  assert.equal(stopResponse.statusCode, 200);
+
+  const stoppedResponse = await stopped;
+  assert.equal(readDoneOutcome(stoppedResponse, sessionId), 'user_stop');
+  const toolRows = await readToolRows(harness.baseUrl, sessionId, stoppedResponse);
+  assert.deepEqual(toolRows.map((row) => row.toolCallStatus), ['done', 'stopped']);
+  const savedCompletedTool = toolRows[0];
+  assert.ok(savedCompletedTool);
+  const fullOutput = savedCompletedTool.toolCallOutput;
+  assert.equal(typeof fullOutput, 'string');
+  assert.equal(String(fullOutput).includes(READ_SENTINEL), true);
+  assert.equal(String(fullOutput).length > 203, true);
+  assert.equal(String(savedCompletedTool.toolCallOutputSnippet).length <= 203, true);
+  assert.notEqual(savedCompletedTool.toolCallOutputSnippet, fullOutput);
+  assert.equal(research.mock.callCount(), 2);
+  assert.deepEqual(queries, ['read the document', 'hold until stopped']);
+
+  await harness.restart();
+  const continued = await requestSse(`${harness.baseUrl}/dashboard/chat/sessions/${sessionId}/messages/stream`, {
+    method: 'POST', timeoutMs: 20_000,
+    body: JSON.stringify({
+      content: 'continue after the restart',
+      operationId: OPERATION_B,
+      submissionId: SUBMISSION_B,
+      webSearchOverride: 'on',
+      availableModels: ['mock'],
+      mockResponses: [{ content: 'continued' }],
+    }),
+  });
+  assert.equal(continued.statusCode, 200);
+  assert.equal(readChatStream(continued, sessionId).failure, null, JSON.stringify(continued.events));
+  const nextRequestToolMessages = (engineService.requireRequest('continue after the restart').history ?? [])
+    .filter((message) => message.role === 'tool');
+  assert.equal(nextRequestToolMessages.length, 2);
+  assert.equal(nextRequestToolMessages[0]?.content, fullOutput);
+  assert.equal(String(nextRequestToolMessages[0]?.content).includes(READ_SENTINEL), true);
+  assert.match(String(nextRequestToolMessages[1]?.content), /interrupted|Outcome uncertain/iu);
+  assert.equal(String(nextRequestToolMessages[1]?.content).includes('never observed'), false);
+});
 
 for (const stopCase of SHARED_STOP_CASES) {
   test(`a stopped ${stopCase.operationKind} turn saves its completed tool result in full and replays it after a restart`, async (t) => {

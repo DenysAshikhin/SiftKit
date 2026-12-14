@@ -26,7 +26,6 @@ function render(overrides: Partial<SettingsTabProps> = {}): string {
     selectedModelPreset: overrides.selectedModelPreset ?? MANAGED_PRESET,
     selectedSettingsPresetId: overrides.selectedSettingsPresetId ?? PRESET.id,
     webSearchUsage: overrides.webSearchUsage ?? { currentMonth: '2026-07', currentMonthCount: 3, allTimeCount: 20 },
-    webSearchQuota: overrides.webSearchQuota ?? [{ provider: 'tavily', used: 8, limit: 100, remaining: 92 }],
     settingsLoading: false,
     settingsError: null,
     settingsDirty: overrides.settingsDirty ?? false,
@@ -82,10 +81,9 @@ test('dirty state shows an unsaved pill', () => {
   assert.match(dirty, /[Uu]nsaved/);
 });
 
-test('web search section masks provider keys with a show toggle and shows usage', () => {
+test('web search section shows the default toggle and aggregate usage', () => {
   const markup = render({ activeSettingsSection: 'web-search' });
-  assert.match(markup, /type="password"/);
-  assert.match(markup, /Show/);
+  assert.doesNotMatch(markup, /Tavily|Firecrawl|API key|Provider/u);
   assert.match(markup, /this month/);
 });
 

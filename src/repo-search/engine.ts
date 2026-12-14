@@ -34,7 +34,6 @@ import type { PlannerToolDefinition } from '../planner-protocol/json-schema.ts';
 import type { MockPlannerResponseInput } from '../planner-protocol/mock-response.ts';
 import type {
   JsonLogger,
-  RetainedWebToolCall,
   RepoSearchAnswerSchema,
   RepoSearchMockCommandResult,
   RepoSearchProgressEvent,
@@ -165,7 +164,6 @@ export async function runRepoSearch(options: {
   availableModels?: string[];
   mockResponses?: MockPlannerResponseInput[];
   mockCommandResults?: Record<string, RepoSearchMockCommandResult>;
-  retainedWebToolCalls?: RetainedWebToolCall[];
   abortSignal?: AbortSignal;
   initialUserImages?: readonly string[];
   logger?: JsonLogger | null;
@@ -256,7 +254,6 @@ export async function runRepoSearch(options: {
       answerSchema: options.answerSchema,
       mockResponses: options.mockResponses,
       mockCommandResults: options.mockCommandResults,
-      retainedWebToolCalls: options.retainedWebToolCalls,
       initialUserImages: options.initialUserImages,
       abortSignal: options.abortSignal,
       logger: options.logger || null,

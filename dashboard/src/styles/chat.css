@@ -12,6 +12,8 @@
 
 .hchip { font: inherit; font-size: 0.66rem; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; color: var(--dim); background: none; cursor: pointer; }
 .hchip.on { border-color: var(--acc); color: var(--acc); }
+.hchip:disabled { opacity: 0.6; cursor: default; }
+.chat-privacy-note { order: 1; width: 100%; font-size: 0.7rem; line-height: 1.4; }
 
 /* A size container, so an orchestrator run can fit itself to the room between its top and bottom padding. */
 .message-pane { flex: 1; min-height: 0; position: relative; container-type: size; --msgs-top: 14px; --msgs-bottom: 52px; }

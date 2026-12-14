@@ -5,8 +5,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 // jsdom and its peers cost ~0.5s to load, so every process that merely imports the service must not pay it.
-test('loading WebFetchService defers the HTML toolchain until a page is converted', () => {
-  const modulePath = pathToFileURL(path.resolve('src', 'web-search', 'web-fetch-service.ts')).href;
+test('loading the gateway client never loads an HTML extraction toolchain', () => {
+  const modulePath = pathToFileURL(path.resolve('src', 'web-search', 'gateway-client.ts')).href;
   // A resolve hook sees ESM and CJS loads alike; require.cache misses packages that ESM imports.
   const probe = [
     "const { registerHooks } = await import('node:module');",
