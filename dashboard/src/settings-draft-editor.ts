@@ -70,6 +70,7 @@ export type ModelIntegerField =
   | 'VisionImageRetention'
   | 'VisionMaxImagePixels';
 export type ModelFloatField =
+  | 'ProjectionStrength'
   | 'CacheContexts'
   | 'Temperature'
   | 'TopP'

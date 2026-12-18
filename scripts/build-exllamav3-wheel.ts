@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { EXL3_SOURCE } from '../src/config/constants.ts';
 import { z } from 'zod';
 
 export const AbsolutePathSchema = z.string().min(1).refine(path.isAbsolute, 'Expected an absolute path');
@@ -237,7 +238,7 @@ export function buildExllamav3Wheel(options: z.infer<typeof WheelOptionsSchema>)
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: {
-    repo: { type: 'string' }, python: { type: 'string' }, cuda: { type: 'string' }, vcvars: { type: 'string' },
+    repo: { type: 'string', default: EXL3_SOURCE }, python: { type: 'string' }, cuda: { type: 'string' }, vcvars: { type: 'string' },
     scratch: { type: 'string' }, packages: { type: 'string' }, jobs: { type: 'string' },
   } });
   console.log(JSON.stringify(buildExllamav3Wheel(WheelOptionsSchema.parse(values)), null, 2));

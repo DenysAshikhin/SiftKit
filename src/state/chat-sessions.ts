@@ -50,6 +50,7 @@ export class ChatMessageImageNotFoundError extends Error {
 export type ChatMessage = PersistedChatTranscriptMessage;
 
 export const StoredChatSessionSchema = ChatSessionSchema.pick({
+  projectionEnabled: true,
   id: true, title: true, modelPresetId: true, modelPresetOverrideId: true, reasoningEffortOverride: true, thinkingEnabled: true, webSearchEnabled: true, screenMessages: true,
   presetId: true, mode: true, planRepoRoot: true, orchestratorRunId: true, promptContext: true,
   createdAtUtc: true, updatedAtUtc: true, messages: true,
@@ -74,6 +75,7 @@ const SessionRowSchema = z.object({
   model_preset_override_id: StoredChatSessionSchema.shape.modelPresetOverrideId,
   reasoning_effort_override: StoredChatSessionSchema.shape.reasoningEffortOverride,
   thinking_enabled: z.number(),
+  projection_enabled: z.union([z.literal(0), z.literal(1)]),
   web_search_enabled: z.number(),
   screen_messages: z.number(),
   preset_id: z.string().nullable(),
@@ -87,7 +89,7 @@ const SessionRowSchema = z.object({
 const SessionSummaryRowSchema = SessionRowSchema.extend({ last_tool_call_exit_code: z.number().int().nullable() });
 
 const SESSION_SELECT_COLUMNS = `id, title, model_preset_id, model_preset_json, model_preset_override_id, reasoning_effort_override, thinking_enabled,
-      web_search_enabled, screen_messages, preset_id, mode, plan_repo_root, orchestrator_run_id, created_at_utc, updated_at_utc`;
+      projection_enabled, web_search_enabled, screen_messages, preset_id, mode, plan_repo_root, orchestrator_run_id, created_at_utc, updated_at_utc`;
 
 const MessageRowSchema = z.object({
   id: z.string(),
@@ -437,6 +439,7 @@ function mapSessionRow(session: z.infer<typeof SessionRowSchema>): Omit<ChatSess
     reasoningEffortOverride: session.reasoning_effort_override,
     modelPreset: parseModelPresetSnapshot(session.id, session.model_preset_id, session.model_preset_json),
     thinkingEnabled: session.thinking_enabled === 1,
+    projectionEnabled: session.projection_enabled === 1,
     webSearchEnabled: session.web_search_enabled === 1,
     screenMessages: session.screen_messages === 1,
     presetId: requirePresetId(session.preset_id),
@@ -704,6 +707,7 @@ export function saveChatSessionMetadata(runtimeRoot: string, session: ChatSessio
         model_preset_override_id,
         reasoning_effort_override,
         thinking_enabled,
+        projection_enabled,
         web_search_enabled,
         screen_messages,
         preset_id,
@@ -711,7 +715,7 @@ export function saveChatSessionMetadata(runtimeRoot: string, session: ChatSessio
         plan_repo_root,
         created_at_utc,
         updated_at_utc
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
         model_preset_id = excluded.model_preset_id,
@@ -719,6 +723,7 @@ export function saveChatSessionMetadata(runtimeRoot: string, session: ChatSessio
         model_preset_override_id = excluded.model_preset_override_id,
         reasoning_effort_override = excluded.reasoning_effort_override,
         thinking_enabled = excluded.thinking_enabled,
+        projection_enabled = excluded.projection_enabled,
         web_search_enabled = excluded.web_search_enabled,
         screen_messages = excluded.screen_messages,
         preset_id = excluded.preset_id,
@@ -733,6 +738,7 @@ export function saveChatSessionMetadata(runtimeRoot: string, session: ChatSessio
       StoredChatSessionSchema.shape.modelPresetOverrideId.parse(session.modelPresetOverrideId),
       StoredChatSessionSchema.shape.reasoningEffortOverride.parse(session.reasoningEffortOverride),
       session.thinkingEnabled === false ? 0 : 1,
+      session.projectionEnabled === true ? 1 : 0,
       session.webSearchEnabled === true ? 1 : 0,
       session.screenMessages === true ? 1 : 0,
       presetId,

@@ -8,8 +8,9 @@ import { ChatTab } from '../src/tabs/ChatTab.tsx';
 import { ChatRuntimeHub } from '../src/lib/chat-runtime-hub.ts';
 import { ChatMessageQueueStateSchema } from '@siftkit/contracts';
 import { buildProps, buildDefaultStore, SESSION_A, orchestratorProps } from './chat-tab-fixture.ts';
+import { MANAGED_PRESET } from './fixtures.ts';
 
-const modelPresets = [{ id: 'model-a', label: 'GLM Flash' }, { id: 'model-b', label: 'Qwen Coder' }];
+const modelPresets = [{ ...MANAGED_PRESET, id: 'model-a', label: 'GLM Flash' }, { ...MANAGED_PRESET, id: 'model-b', label: 'Qwen Coder' }];
 
 test('orchestrator mode keeps worker model assignment in its operation presets', () => {
   const container = document.createElement('div');

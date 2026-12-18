@@ -46,6 +46,11 @@
 .settings-live-toggle-control input { width: auto; }
 .settings-live-nav-control { display: flex; gap: 8px; align-items: center; }
 .settings-live-nav-control input { flex: 1; }
+.projection-controls .settings-live-nav-control { flex-wrap: wrap; font-size: .78rem; }
+.projection-controls [role="status"] { margin-right: auto; overflow-wrap: anywhere; }
+.projection-controls [role="alert"] { margin-top: 6px; font-size: .75rem; overflow-wrap: anywhere; }
+.projection-controls .projection-strength { display: inline-flex; gap: 8px; align-items: center; margin-top: 6px; font-size: .76rem; }
+.projection-controls .projection-strength input { width: 6rem; }
 .settings-live-nav-control input[readonly] { color: var(--ink); opacity: 0.95; }
 .settings-live-help { position: relative; display: inline-block; margin-left: 6px; }
 .settings-live-help-trigger { border: 1px solid var(--line); background: var(--panel2); color: var(--dim); border-radius: 999px; width: 16px; height: 16px; padding: 0; font-size: 0.62rem; cursor: help; }

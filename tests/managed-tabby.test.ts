@@ -250,6 +250,7 @@ test('managed Tabby launches with the complete preset environment', async () => 
     // reaches the process is a failure here rather than something only a live run would catch.
     assert.deepEqual(launchEngineVariables(launch), {
         TABBY_MODEL_MODEL_DIR: root,
+        TABBY_MODEL_PROJECTION_DIRECTORY: path.join(process.cwd(), '.siftkit', 'projection-maps'),
         TABBY_MODEL_MODEL_NAME: 'model-a',
         TABBY_MODEL_MAX_SEQ_LEN: '30000',
         TABBY_MODEL_CACHE_SIZE: '30208',

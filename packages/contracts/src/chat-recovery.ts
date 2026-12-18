@@ -52,6 +52,7 @@ export const ChatRunEffectiveSettingsSchema = z.strictObject({
   approval: ApprovalModeSchema.nullable(),
   maxTurns: z.number().int().positive().nullable(),
   thinkingEnabled: z.boolean(),
+  projectionEnabled: ChatSessionSchema.shape.projectionEnabled,
   webSearchEnabled: z.boolean(),
   contextWindowTokens: z.number().int().nonnegative(),
 });

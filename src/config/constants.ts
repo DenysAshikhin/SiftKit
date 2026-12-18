@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { findNearestSiftKitRepoRoot, moduleDirname } from '../lib/paths.ts';
 import { z } from '../lib/zod.ts';
 
-const PackageJsonSchema = z.object({ version: z.string() });
+const PackageJsonSchema = z.object({ version: z.string(), config: z.object({ exl3Source: z.string().min(1) }) });
 
 // The compiled copies of this module sit at different depths under the output
 // root: the flattened runtime copy and the transient source-staging copy used
@@ -24,6 +24,7 @@ const packageJson = PackageJsonSchema.parse(JSON.parse(
 ));
 
 export const SIFTKIT_VERSION = packageJson.version;
+export const EXL3_SOURCE = process.env.SIFTKIT_EXL3_SOURCE ?? packageJson.config.exl3Source;
 export const SIFT_DEFAULT_NUM_CTX = 128_000;
 export const SIFT_DEFAULT_STATUS_PORT = 4765;
 /** Port the managed TabbyAPI listens on; the test runner guards it against live-instance access. */

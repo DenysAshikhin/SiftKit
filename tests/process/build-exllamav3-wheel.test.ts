@@ -12,10 +12,11 @@ import {
 
 test('production wheel command targets the current source and build environment', () => {
   const packagePath = path.resolve('package.json');
-  const packageSchema = z.object({ scripts: z.object({ 'exl3:build-wheel': z.string() }) });
+  const packageSchema = z.object({ config: z.object({ exl3Source: z.string() }), scripts: z.object({ 'exl3:build-wheel': z.string() }) });
   const manifest = packageSchema.parse(JSON.parse(readFileSync(packagePath, 'utf8')));
   const command = manifest.scripts['exl3:build-wheel'];
-  assert.ok(command.includes('--repo C:\\AI\\exl3\\dev-20261011\\src'));
+  assert.equal(manifest.config.exl3Source, 'C:\\AI\\exl3\\dev-20261011\\src');
+  assert.ok(!command.includes('--repo'));
   assert.ok(command.includes('--python C:\\AI\\exl3\\prod-20260924\\venv\\Scripts\\python.exe'));
 });
 

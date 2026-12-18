@@ -6,6 +6,7 @@ import type { InferenceRunFlushQueue } from './inference-run-flush-queue.ts';
 import type { StatusEngineService } from './engine-service.ts';
 import type { ApprovalGate } from '../repo-search/engine/approval-gate.ts';
 import type { PresetRuntimeCoordinator } from './preset-runtime-coordinator.ts';
+import type { ProjectionMaps } from './projection-maps.ts';
 import type { AppliedModelPresetState } from './applied-model-preset-state.ts';
 import type { ManagedInferenceRuntime } from './managed-inference-runtime.ts';
 import type { ModelRequestContext } from './model-request-context.ts';
@@ -200,6 +201,7 @@ export type ServerContext = {
   chatRunOwnerEpoch: string;
   chatRuntimeOwner: import('../state/chat-runtime-owner.ts').ChatRuntimeOwner;
   presetRuntimeCoordinator?: PresetRuntimeCoordinator;
+  projectionMaps?: ProjectionMaps;
   modelIdleController?: ModelIdleController;
   appliedModelPresetState: AppliedModelPresetState;
   /** Canonical runtime identity source for residency keys; never re-derived per request. */

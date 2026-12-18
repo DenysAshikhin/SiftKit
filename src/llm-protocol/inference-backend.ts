@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from '@siftkit/contracts';
+import type { ProjectionBinding, ReasoningEffort } from '@siftkit/contracts';
 import type { InferenceBackendId } from '../config/types.ts';
 import type { PresetRequestDefaults } from '../inference-presets/preset-compatibility.ts';
 import type {
@@ -20,6 +20,7 @@ export type InferenceThinkingPolicy = {
 export type InferenceReasoningBudget = { tokens: number; message: string };
 
 export type InferenceRequestInput = {
+  projection?: ProjectionBinding;
   backend: InferenceBackendId;
   model: string;
   messages: InferenceChatMessage[];

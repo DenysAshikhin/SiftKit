@@ -279,6 +279,7 @@ export class InferenceClient {
     return {
       ...inferenceRequestBuilder.build({
         backend: activePreset.Backend,
+        projection: options.config.Runtime.Projection,
         model: options.model,
         messages: options.messages,
         tools: options.tools,

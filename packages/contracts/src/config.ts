@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { KeyCustodySchema } from './assistant-desktop.ts';
 import { GmailConfigSchema } from './gmail.ts';
+import { ProjectionBindingSchema } from './projection.ts';
 
 /** KV cache quantizations the EXL3 engine can express as TabbyAPI cache modes. */
 export const ModelKvCacheQuantizationSchema = z.enum([
@@ -85,6 +86,7 @@ const ModelPresetSettingsShape = {
   KvCacheQuantization: ModelKvCacheQuantizationSchema,
   Temperature: z.number(), TopP: z.number(), TopK: z.number(), MinP: z.number(),
   PresencePenalty: z.number(), RepetitionPenalty: z.number(),
+  ProjectionStrength: z.number().min(0).max(1),
   Reasoning: ReasoningSchema, ReasoningEffort: ReasoningEffortSchema, ReasoningContent: z.boolean(),
   PreserveThinking: z.boolean(), MaintainPerStepThinking: z.boolean(),
   SpeculativeEnabled: z.boolean(), SpeculativeDraftMax: z.number(), SpeculativeDynamic: z.boolean(),
@@ -106,7 +108,7 @@ const ModelPresetSettingsShape = {
 export const ModelPresetFieldSchema = z.enum([
   'Model', 'ExternalServerEnabled', 'BaseUrl', 'ModelPath', 'NumCtx', 'CompactionReserveTokens', 'NcpuMoe', 'KvOffloadLayers', 'ParallelSlots', 'ReviewerSlot', 'UBatchSize', 'CacheRam',
   'CacheRecurrentRam', 'CacheAuto', 'CacheContexts', 'DiskCacheDir', 'DiskCacheSizeMiB', 'DiskCacheCheckpointInterval', 'RamDiskCache', 'RamDiskCacheGiB', 'NgramRam', 'ToolFormat', 'KvCacheQuantization', 'Temperature', 'TopP', 'TopK', 'MinP', 'PresencePenalty',
-  'RepetitionPenalty', 'Reasoning', 'ReasoningEffort', 'ReasoningContent', 'PreserveThinking',
+  'RepetitionPenalty', 'ProjectionStrength', 'Reasoning', 'ReasoningEffort', 'ReasoningContent', 'PreserveThinking',
   'MaintainPerStepThinking',
   'SpeculativeEnabled', 'SpeculativeDraftMax', 'SpeculativeDynamic', 'HybridDraftTokens', 'SparseDraftHead', 'DraftMaxRows', 'ReasoningBudget',
   'ReasoningBudgetMessage', 'StartupTimeoutMs', 'HealthcheckTimeoutMs', 'HealthcheckIntervalMs',
@@ -378,7 +380,7 @@ export const SiftConfigSchema = z.object({
   ExpandReads: z.boolean(),
   PromptPrefix: z.string().nullable().optional(),
   Inference: InferenceConfigSchema,
-  Runtime: z.object({ Engine: RuntimeEngineConfigSchema }).strict(),
+  Runtime: z.object({ Engine: RuntimeEngineConfigSchema, Projection: ProjectionBindingSchema.optional() }).strict(),
   Thresholds: z.object({ MinCharactersForSummary: z.number(), MinLinesForSummary: z.number() }).strict(),
   Interactive: z.object({
     Enabled: z.boolean(), WrappedCommands: z.array(z.string()), IdleTimeoutMs: z.number(),

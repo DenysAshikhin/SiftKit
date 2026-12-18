@@ -77,3 +77,29 @@ test('POST /dashboard/model-profile rejects a missing path and reports an unread
     assert.match(String(asObject(unreadable.body).error), /has no config\.json/u);
   });
 });
+
+test('projection actions only accept a saved preset and reject client-selected worker paths', async () => {
+  await withStatusServer(async (baseUrl, root) => {
+    const endpoint = baseUrl + '/dashboard/projection-map';
+    const request = { action: 'status', presetId: 'absent', modelPath: root };
+    const crossSite = await requestJson(endpoint, {
+      method: 'POST', headers: { 'sec-fetch-site': 'cross-site' }, body: JSON.stringify(request),
+    });
+    assert.equal(crossSite.statusCode, 403);
+    const invalid = await requestJson(endpoint, { method: 'POST', body: JSON.stringify({ ...request, worker: root }) });
+    assert.equal(invalid.statusCode, 400);
+    const absent = await requestJson(endpoint, { method: 'POST', body: JSON.stringify(request) });
+    assert.equal(absent.statusCode, 422);
+    assert.match(String(asObject(absent.body).error), /Save/);
+    const config = getDefaultServerConfig();
+    const preset = config.Server.ModelPresets.Presets[0];
+    assert.ok(preset);
+    preset.ModelPath = root;
+    config.Server.Engines.Exl3.ModelRoot = path.dirname(root);
+    writeConfig(getConfigPath(), config);
+    fs.writeFileSync(path.join(root, 'config.json'), '{}');
+    const unsupported = await requestJson(endpoint, { method: 'POST', body: JSON.stringify({ ...request, presetId: preset.id }) });
+    assert.equal(unsupported.statusCode, 200);
+    assert.equal(asObject(unsupported.body).state, 'unsupported');
+  });
+});

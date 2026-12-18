@@ -111,6 +111,7 @@ export function getDefaultConfigObject(): SiftConfig {
     MinP: 0.0,
     PresencePenalty: 1.5,
     RepetitionPenalty: 1.0,
+    ProjectionStrength: 0.05,
     Reasoning: 'off' as const,
     ReasoningEffort: DEFAULT_REASONING_EFFORT,
     ReasoningContent: false,

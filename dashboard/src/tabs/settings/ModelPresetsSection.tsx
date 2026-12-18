@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { parseFloatInput, parseIntegerInput } from '../../lib/format.ts';
 import { summarizeModelPresetGroup, type ModelPresetGroupId } from './model-preset-groups.ts';
 import { SettingsSectionField } from '../../settings/SettingsFields.tsx';
+import { ProjectionMapControls } from './ProjectionMapControls.tsx';
 import { VisionPresetControls, ModelPresetControl } from './VisionPresetControls.tsx';
 import { CACHE_AUTO_LABEL, CACHE_CONTEXTS_LABEL, DRAFT_MAX_ROWS_LABEL, HYBRID_DRAFT_TOKENS_LABEL, KV_OFFLOAD_LABEL, NGRAM_RAM_LABEL, RAM_DISK_CACHE_LABEL, RAM_DISK_SHARING_NOTE, RAM_DISK_SIZE_LABEL, SPARSE_DRAFT_HEAD_LABEL, TOOL_FORMAT_LABEL } from '../../settings-sections.ts';
 import { getModelPresetAssignments } from '../../model-runtime-presets.ts';
@@ -225,6 +226,10 @@ export function ModelPresetsSection({
               </div>
             </SettingsSectionField>
           ) : null}
+          {!preset.ExternalServerEnabled && preset.ModelPath && (
+            <ProjectionMapControls key={JSON.stringify([preset.id, preset.ModelPath])} presetId={preset.id}
+              modelPath={preset.ModelPath} strength={preset.ProjectionStrength} actions={modelPresetActions} disabled={settingsActionBusy} />
+          )}
           <SettingsSectionField sectionId="model-presets" label="External inference server">
             <label className="settings-live-toggle-control">
               <input type="checkbox" checked={preset.ExternalServerEnabled} onChange={(event) => modelPresetActions.setBoolean('ExternalServerEnabled', event.target.checked)} />

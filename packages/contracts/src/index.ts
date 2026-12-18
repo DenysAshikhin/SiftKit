@@ -17,6 +17,7 @@ export * from './bench.ts';
 export * from './system.ts';
 export * from './config.ts';
 export * from './model-profile.ts';
+export * from './projection.ts';
 export * from './orchestrator.ts';
 export * from './orchestrator-outcomes.ts';
 export * from './image.ts';

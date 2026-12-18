@@ -51,6 +51,7 @@ function imageMetadata(width = 1, height = 1, caption: string | null = null) {
 }
 
 function seedCaptionSession(options: {
+  modelPath?: string;
   visionEnabled?: boolean;
   visionImageRetention?: number;
   routedPreset?: boolean;
@@ -59,6 +60,10 @@ function seedCaptionSession(options: {
   const runtimeRoot = path.dirname(getConfigPath());
   const config = getDefaultServerConfig();
   const configuredPreset = getActiveModelPreset(config);
+  if (options.modelPath) {
+    configuredPreset.ModelPath = options.modelPath;
+    config.Server.Engines.Exl3.ModelRoot = path.dirname(options.modelPath);
+  }
   configuredPreset.Backend = 'exl3';
   // Unmocked turns tokenize their input against the preset engine; a dead one keeps that offline.
   configuredPreset.BaseUrl = DEAD_BASE_URL;
@@ -1168,6 +1173,61 @@ test('message screening rejects unsafe text before a run, stream or queue entry 
     const db = getRuntimeDatabase(path.join(context.fixture.runtimeRoot,'runtime.sqlite'));
     assert.equal(db.prepare("SELECT 1 FROM chat_runs WHERE session_id=? AND record_kind='execution'").get(sessionId),undefined);
     assert.equal(db.prepare('SELECT 1 FROM chat_pending_messages WHERE session_id=?').get(sessionId),undefined);
+  } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+
+test('chat projection is off by default and an unavailable map cannot be enabled', async () => {
+  const context = await withCaptionServer({}, new SettingsCapturingEngineService());
+  try {
+    const url = context.baseUrl + '/dashboard/chat/sessions/' + context.fixture.session.id;
+    assert.equal(asObject((await requestJson(url)).body.session).projectionEnabled, false);
+    const response = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: true }) });
+    assert.equal(response.statusCode, 422);
+    assert.equal(asObject((await requestJson(url)).body.session).projectionEnabled, false);
+    const stored = readChatSessionFromPath(getChatSessionPath(context.fixture.runtimeRoot, context.fixture.session.id));
+    assert.ok(stored);
+    saveChatSessionMetadata(context.fixture.runtimeRoot, { ...stored, projectionEnabled: true });
+    assert.equal(asObject((await requestJson(url)).body.session).projectionEnabled, true);
+    const off = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: false }) });
+    assert.equal(asObject(off.body.session).projectionEnabled, false);
+  } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+
+test('live chat binds the selected 27B map for one turn and clears it on the next stock turn', {
+  skip: !process.env.SIFTKIT_TEST_PROJECTION_MODEL, timeout: 180_000,
+}, async () => {
+  const modelPath = process.env.SIFTKIT_TEST_PROJECTION_MODEL;
+  assert.ok(modelPath);
+  const engine = new SettingsCapturingEngineService();
+  const context = await withCaptionServer({ modelPath }, engine);
+  try {
+    const preset = getActiveModelPreset(readConfig(getConfigPath()));
+    const map = await requestJson(context.baseUrl + '/dashboard/projection-map', {
+      method: 'POST', timeoutMs: 120_000, body: JSON.stringify({ action: 'status', modelPath, presetId: preset.id }),
+    });
+    assert.equal(map.body.state, 'ready', JSON.stringify(map.body));
+    const url = context.baseUrl + '/dashboard/chat/sessions/' + context.fixture.session.id;
+    for (const projectionEnabled of [true, false]) {
+      const changed = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled }) });
+      assert.equal(changed.statusCode, 200, JSON.stringify(changed.body.error));
+      assert.equal(asObject(changed.body.session).projectionEnabled, projectionEnabled);
+      const answer = await requestSse(url + '/messages/stream', { method: 'POST', body: JSON.stringify({
+        content: 'reply with OK', operationId: randomUUID(), submissionId: randomUUID(),
+      }) });
+      assert.equal(answer.events.some(event => event.event === 'error'), false, JSON.stringify(answer.events));
+      assert.equal(engine.requests.length, projectionEnabled ? 1 : 2, JSON.stringify(answer.events).slice(-1000));
+      const projection = engine.requests.at(-1)?.config?.Runtime.Projection;
+      if (projectionEnabled) {
+        assert.equal(projection?.strength, 0.05);
+        assert.match(projection.digest, /^[a-f0-9]{64}$/u);
+      } else assert.equal(projection, undefined);
+      assert.equal(readConfig(getConfigPath()).Runtime.Projection, undefined);
+    }
+    assert.equal(engine.requests.length, 2);
   } finally {
     await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
   }

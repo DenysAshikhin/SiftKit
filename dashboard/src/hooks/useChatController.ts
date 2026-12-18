@@ -162,6 +162,7 @@ export function useChatController(deps: {
     onUpdateSessionPreset: presetId => chatSessionsHook.updateSessionPreferences({ presetId }),
     onUpdateSessionModel: modelPresetOverrideId => chatSessionsHook.updateSessionPreferences({ modelPresetOverrideId }),
     onToggleThinking: thinkingEnabled => chatSessionsHook.updateSessionPreferences({ thinkingEnabled }),
+    onToggleProjection: projectionEnabled => chatSessionsHook.updateSessionPreferences({ projectionEnabled }),
     onToggleWebSearchEnabled: webSearchEnabled => chatSessionsHook.updateSessionPreferences({ webSearchEnabled }),
     onRetryWebHealth: refreshWebHealth,
     onToggleScreenMessages: screenMessages => chatSessionsHook.updateSessionPreferences({ screenMessages }),

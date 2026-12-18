@@ -30,6 +30,7 @@ import { MessageImages } from '../components/MessageImages.tsx';
 import { ChatStatsBar, type ChatSessionStats } from '../components/ChatStatsBar.tsx';
 import { RepoAgentApprovalCard, RepoAgentApprovalRow } from '../components/RepoAgentApprovalCard.tsx';
 import type { RepoAgentDecision } from '../api.ts';
+import { useProjectionStatus } from '../hooks/useProjectionStatus.ts';
 import {
   DEFAULT_ORCHESTRATOR_BUDGET, OrchestratorBudgetSchema, REPO_AGENT_DEFAULT_MAX_TURNS, countMemoryNotes, isOrchestratorTerminalPhase, splitSkillInvocation, type ApprovalMode, type ChatQuestionReply, type OrchestratorParentActivity,
 } from '@siftkit/contracts';
@@ -83,7 +84,7 @@ export type ChatTabProps = ChatPendingQueueActions & {
   lastTurnTelemetry: LastTurnTelemetry;
   webPresets: DashboardPreset[];
   selectedChatPreset: DashboardPreset | null;
-  modelPresets: Pick<DashboardModelRuntimePreset, 'id' | 'label'>[];
+  modelPresets: DashboardModelRuntimePreset[];
   chatMode: DashboardPresetExecutionFamily | null;
   isDirectChatMode: boolean;
   isRepoToolMode: boolean;
@@ -105,6 +106,7 @@ export type ChatTabProps = ChatPendingQueueActions & {
   onUpdateSessionPreset(presetId: string): Promise<void>;
   onUpdateSessionModel(modelPresetId: string | null): Promise<void>;
   onToggleThinking(enabled: boolean): Promise<void>;
+  onToggleProjection(enabled: boolean): Promise<void>;
   onToggleWebSearchEnabled(enabled: boolean): Promise<void>;
   onRetryWebHealth(): Promise<void>;
   onToggleScreenMessages(enabled: boolean): Promise<void>;
@@ -174,6 +176,26 @@ export async function readImageFiles(files: File[], maxPixels: number): Promise<
 const NO_IDS: ReadonlySet<string> = new Set();
 const NO_TOKEN_DISPLAYS: ReadonlyMap<string, TokenDisplay> = new Map();
 
+function ProjectionSwitch({ preset, enabled, busy, toggle }: {
+  preset: DashboardModelRuntimePreset | undefined;
+  enabled: boolean;
+  busy: boolean;
+  toggle: ChatTabProps['onToggleProjection'];
+}) {
+  const unavailable = !preset?.ModelPath || preset.ExternalServerEnabled || !preset.ProjectionStrength;
+  const { status, error } = useProjectionStatus(preset?.id, preset?.ModelPath, unavailable, false, Number(enabled));
+  let reason = error || 'Checking projection map…';
+  if (unavailable) reason = 'Select a local EXL3 preset with a positive projection strength.';
+  else if (status?.state === 'ready') reason = '';
+  else if (status?.state === 'busy') reason = status.phase;
+  else if (status?.state === 'missing') reason = 'Generate a map under Model presets.';
+  else if (status) reason = status.reason;
+  return <button type="button" className={enabled ? 'hchip on' : 'hchip'}
+    aria-pressed={enabled} disabled={busy || (!enabled && Boolean(reason))}
+    title={enabled ? 'Turn off projection for this chat' : reason || 'Enable projection at ' + preset?.ProjectionStrength + '. The first switch may require prefill.'}
+    onClick={() => { void toggle(!enabled); }}>Projection</button>;
+}
+
 export function ChatTab({
   sessions,
   selectedSessionId,
@@ -207,6 +229,7 @@ export function ChatTab({
   onUpdateSessionPreset,
   onUpdateSessionModel,
   onToggleThinking,
+  onToggleProjection,
   onToggleWebSearchEnabled,
   onRetryWebHealth,
   onToggleScreenMessages,
@@ -499,6 +522,11 @@ export function ChatTab({
                 ) : null}
                 {' Message screening sends prompt text to your home gateway.'}
               </span>
+              {isDirectChatMode && (
+                <ProjectionSwitch key={selectedSession.id + ':' + (selectedSession.modelPresetOverrideId ?? selectedSession.defaultModelPreset.id)}
+                  preset={modelPresets.find(p => p.id === (selectedSession.modelPresetOverrideId ?? selectedSession.defaultModelPreset.id))}
+                  enabled={selectedSession.projectionEnabled === true} busy={sessionControlsBusy} toggle={onToggleProjection} />
+              )}
               {isDirectChatMode ? (
                 <button
                   type="button"

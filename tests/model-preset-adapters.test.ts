@@ -504,6 +504,7 @@ const PRESET_FIELD_EXPECTATIONS = {
   MinP: ALWAYS,
   PresencePenalty: ALWAYS,
   RepetitionPenalty: ALWAYS,
+  ProjectionStrength: MANAGED_ONLY,
   Reasoning: ALWAYS,
   ReasoningEffort: ALWAYS,
   ReasoningContent: ALWAYS,

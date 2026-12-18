@@ -125,6 +125,7 @@ const PRESET_FIELD_SUPPORT = {
   MinP: 'always',
   PresencePenalty: 'always',
   RepetitionPenalty: 'always',
+  ProjectionStrength: 'managed-only',
   Reasoning: 'always',
   ReasoningEffort: 'always',
   ReasoningContent: 'always',

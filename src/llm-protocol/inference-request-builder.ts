@@ -34,6 +34,7 @@ export class InferenceRequestBuilder {
   build(input: InferenceRequestInput): InferenceChatRequest {
     return {
       ...this.buildCommonRequest(input),
+      ...(input.projection ? { projection: input.projection } : {}),
       [INFERENCE_REQUEST_COMPATIBILITY.repetitionPenaltyKey]: input.defaults.repetitionPenalty,
       chat_template_kwargs: buildChatTemplateKwargs(input.thinking),
     };

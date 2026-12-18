@@ -12,6 +12,7 @@ import type { ModelRequestContext } from '../src/status-server/model-request-con
 import { RecordingInferenceRuntime as RecordingRuntime } from './helpers/recording-inference-runtime.ts';
 import { createManagedTempDir } from './helpers/temp-dirs.ts';
 import { AppliedModelPresetState } from '../src/status-server/applied-model-preset-state.ts';
+import { ProjectionMaps } from '../src/status-server/projection-maps.ts';
 import { getActiveModelPreset } from '../src/config/getters.ts';
 import type { ModelRuntimePreset } from '../src/config/types.ts';
 
@@ -852,6 +853,78 @@ test('a transient request for the applied preset clears the error a rolled-back 
     assert.equal(coordinator.getStatus().errorPhase, null);
     assert.equal(appliedState.isTransient(), false);
     assert.deepEqual(events, [], 'a transient request for the applied preset performs no extra load');
+  } finally {
+    await disposeCoordinator(fixture);
+  }
+});
+
+test('calibration drains active work, excludes new admissions and restores the same resident preset', async () => {
+  const fixture = createCoordinator();
+  const { coordinator, events } = fixture;
+  try {
+    await coordinator.initialize();
+    events.length = 0;
+    setActiveModelRequests(fixture, 1);
+    const pending = coordinator.acquireCalibration();
+    assert.equal(coordinator.canGrantModelRequest(), false);
+    await assert.rejects(coordinator.acquireCalibration(), /busy/i);
+    assert.deepEqual(events, []);
+    setActiveModelRequests(fixture, 0);
+    await coordinator.onModelRequestReleased();
+    const lease = await pending;
+    await coordinator.ensureActivePresetReady();
+    assert.deepEqual(events, ['unload:exl3']);
+    await lease[Symbol.asyncDispose]();
+    assert.deepEqual(events, ['unload:exl3', 'load:exl3-main']);
+    assert.equal(coordinator.canGrantModelRequest(), true);
+    await coordinator.unloadActivePresetNow();
+    events.length = 0;
+    const idle = await coordinator.acquireCalibration();
+    await idle[Symbol.asyncDispose]();
+    await coordinator.ensureActivePresetReady();
+    assert.deepEqual(events, []);
+  } finally {
+    await disposeCoordinator(fixture);
+  }
+});
+
+test('live 27B projection map import, regeneration, shared preset and delete', {
+  skip: !process.env.SIFTKIT_TEST_PROJECTION_MODEL,
+}, async () => {
+  const modelPath = process.env.SIFTKIT_TEST_PROJECTION_MODEL;
+  assert.ok(modelPath);
+  const fixture = createCoordinator();
+  const { coordinator, events, configPath } = fixture;
+  try {
+    const config = readConfig(configPath);
+    config.Server.Engines.Exl3.ModelRoot = path.dirname(modelPath);
+    for (const preset of config.Server.ModelPresets.Presets) preset.ModelPath = modelPath;
+    writeConfig(configPath, config);
+    const maps = new ProjectionMaps(configPath);
+    const request = { presetId: 'exl3-main', modelPath, action: 'status' } as const;
+    const [initial, shared] = await Promise.all([maps.request(request, coordinator), maps.request(request, coordinator)]);
+    assert.deepEqual(shared, initial);
+    assert.equal(initial.state, 'ready');
+    await coordinator.initialize();
+    events.length = 0;
+    const generated = await maps.request({ ...request, action: 'regenerate', expectedMap: initial.digest }, coordinator);
+    assert.equal(generated.state, 'ready');
+    assert.equal(generated.layers, 22);
+    assert.equal(generated.rank, 3);
+    assert.deepEqual(events, ['unload:exl3', 'load:exl3-main']);
+    assert.deepEqual(await maps.request({ ...request, presetId: 'exl3-alt' }, coordinator), generated);
+    const python = config.Server.Engines.Exl3.PythonPath;
+    config.Server.Engines.Exl3.PythonPath = process.execPath;
+    writeConfig(configPath, config);
+    await assert.rejects(maps.request({ ...request, action: 'regenerate', expectedMap: generated.digest }, coordinator), /Calibration failed/);
+    config.Server.Engines.Exl3.PythonPath = python;
+    writeConfig(configPath, config);
+    assert.deepEqual(await maps.request(request, coordinator), generated);
+    assert.equal(coordinator.canGrantModelRequest(), true);
+    assert.equal(coordinator.getStatus().modelState, 'ready');
+    await assert.rejects(maps.request({ ...request, action: 'delete', expectedMap: '0'.repeat(64) }, coordinator), /changed/);
+    assert.deepEqual(await maps.request({ ...request, action: 'delete', expectedMap: generated.digest }, coordinator), { state: 'missing' });
+    assert.deepEqual(await new ProjectionMaps(configPath).request(request, coordinator), { state: 'missing' });
   } finally {
     await disposeCoordinator(fixture);
   }

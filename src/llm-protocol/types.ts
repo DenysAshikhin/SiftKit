@@ -65,6 +65,7 @@ export type InferenceChatTemplateKwargs = {
 };
 
 export type InferenceChatRequest = {
+  projection?: import('@siftkit/contracts').ProjectionBinding;
   model: string;
   messages: InferenceChatMessage[];
   temperature?: number;

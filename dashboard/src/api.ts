@@ -8,6 +8,7 @@ import {
   DashboardBenchmarkQuestionPresetsResponseSchema, DashboardBenchmarkQuestionPresetSchema,
   DashboardBenchmarkSessionsResponseSchema, DashboardBenchmarkSessionDetailSchema, DashboardBenchmarkAttemptSchema,
   ManagedFilePickerResponseSchema, ModelProfileResponseSchema, EngineConnectionTestResponseSchema, ChatSessionResponseSchema,
+  ProjectionStatusSchema, type ProjectionRequest,
   ChatSessionsResponseSchema,
   ChatMessageQueueResponseSchema,
   ChatQueueMessageResponseSchema,
@@ -315,6 +316,14 @@ export function pickManagedFile(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ target, initialPath }),
   });
+}
+
+export async function requestProjectionMap(request: ProjectionRequest) {
+  const response = await fetch('/dashboard/projection-map', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+  });
+  if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(await response.json()).error);
+  return ProjectionStatusSchema.parse(await response.json());
 }
 
 export function getModelProfile(modelPath: string): Promise<ModelProfileResponse> {

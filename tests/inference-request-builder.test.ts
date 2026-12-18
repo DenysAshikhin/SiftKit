@@ -265,3 +265,16 @@ test('non-thinking requests omit reasoning effort because the template ignores i
 
   assert.deepEqual(request.chat_template_kwargs, { enable_thinking: false });
 });
+
+test('projection is request metadata and does not alter xhigh prompt rendering or propagate to stock', () => {
+  const builder = new InferenceRequestBuilder();
+  const input = {
+    backend: 'exl3', model: 'qwen', messages, tools, defaults, maxTokens: 16384,
+    thinking: { enabled: true, preserve: true, reasoningContent: true, effort: 'xhigh' },
+  } as const;
+  const stock = builder.build(input);
+  const projection = { strength: 0.05, digest: 'a'.repeat(64) };
+  assert.deepEqual(builder.build({ ...input, projection }), { ...stock, projection });
+  assert.deepEqual(builder.build(input), stock);
+  assert.ok(!('projection' in stock));
+});

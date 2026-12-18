@@ -65,7 +65,9 @@ import { auditCompletedChatSessionThroughput, countChatInputTokens, getLocalToke
 import {
 buildChatSystemContent,
 condenseChatSession,
+resolveChatPreviewConfig,
 } from '../chat.ts';
+import { ProjectionMaps } from '../projection-maps.ts';
 import {
   ChatMessageScreeningError,
   screenQueuedMessages,
@@ -352,7 +354,11 @@ async function runChatEngineTurn(options: {
   phaseTracker?: ChatTurnPhaseTracker;
   startedAtMs: number;
 }): Promise<{ updatedSession: ChatSession; failure: string | null }> {
-  const config = options.config;
+  const config = options.recorder.settings.projectionEnabled ? structuredClone(options.config) : options.config;
+  if (options.recorder.settings.projectionEnabled) {
+    options.ctx.projectionMaps ??= new ProjectionMaps(options.ctx.configPath);
+    config.Runtime.Projection = await options.ctx.projectionMaps.binding(getActiveModelPreset(config));
+  }
   const abortSignal = options.abortSignal ? AbortSignal.any([options.abortSignal, options.recorder.abortSignal]) : options.recorder.abortSignal;
   throwIfAborted(abortSignal);
   const selected = new ChatOperationPresetSelector(config.Presets).select(options.session, 'chat');
@@ -517,6 +523,7 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
       updated.reasoningEffortOverride = updateRequest.reasoningEffortOverride;
     }
     const currentConfig = readConfig(ctx.configPath);
+    if (updateRequest.projectionEnabled !== undefined) updated.projectionEnabled = updateRequest.projectionEnabled;
     if (updateRequest.modelPresetOverrideId !== undefined) {
       if (ctx.chatSessionOperations.getActive(sessionId) !== undefined) {
         sendJson(res, 409, { error: 'Stop the active operation before changing the model.' });
@@ -528,6 +535,7 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
         return;
       }
       updated.modelPresetOverrideId = selectedId;
+      if (selectedId !== session.modelPresetOverrideId) updated.projectionEnabled = false;
     }
     const presets = PresetCatalog.fromPresets(currentConfig.Presets);
     if (updateRequest.presetId) {
@@ -535,6 +543,7 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
         const preset = presets.requireById(updateRequest.presetId);
         updated.presetId = preset.id;
         updated.mode = presets.deriveChatSessionMode(preset.id);
+        if (preset.id !== session.presetId) updated.projectionEnabled = false;
       } catch (error) {
         sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
         return;
@@ -542,6 +551,15 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
     }
     if (updateRequest.planRepoRoot) {
       updated.planRepoRoot = resolve(updateRequest.planRepoRoot);
+    }
+    if (updateRequest.projectionEnabled && updated.projectionEnabled) {
+      try {
+        ctx.projectionMaps ??= new ProjectionMaps(ctx.configPath);
+        await ctx.projectionMaps.binding(getActiveModelPreset(resolveChatPreviewConfig(currentConfig, updated)));
+      } catch (error) {
+        sendJson(res, 422, { error: toError(error).message });
+        return;
+      }
     }
     if (updateRequest.screenMessages === true && !session.screenMessages) {
       try {

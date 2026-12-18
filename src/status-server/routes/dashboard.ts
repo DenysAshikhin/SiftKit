@@ -3,7 +3,7 @@
  * idle-summary snapshots.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ManagedFilePickerTargetSchema, ModelProfileRequestSchema, type EngineEventsResponse, type WebHealthResponse } from '@siftkit/contracts';
+import { ManagedFilePickerTargetSchema, ModelProfileRequestSchema, ProjectionRequestSchema, type EngineEventsResponse, type WebHealthResponse } from '@siftkit/contracts';
 import type {
   MetricsResponse,
   IdleSummaryResponse,
@@ -34,6 +34,7 @@ import { getIdleSummaryDatabase } from '../server-ops.ts';
 import { listEngineEvents } from '../../state/engine-events.ts';
 import { getRuntimeRoot, getMetricsPath } from '../paths.ts';
 import { readConfig } from '../config-store.ts';
+import { ProjectionMaps } from '../projection-maps.ts';
 import { readWebSearchUsage } from '../web-search-usage.ts';
 import {
   deleteInferenceRun,
@@ -873,6 +874,33 @@ class SystemPickFileEndpoint implements RouteEndpoint {
     return;
   }
 }
+class ProjectionMapEndpoint implements RouteEndpoint {
+  async handle(ctx: ServerContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      sendJson(res, 403, { error: 'Projection operations require a local dashboard request.' });
+      return;
+    }
+    let body: ReturnType<typeof parseJsonBody>;
+    try {
+      body = parseJsonBody(await readBody(req));
+    } catch (error) {
+      sendBodyReadError(res, toError(error), { error: 'Expected a JSON object.' });
+      return;
+    }
+    const request = ProjectionRequestSchema.safeParse(body);
+    if (!request.success) {
+      sendJson(res, 400, { error: 'Invalid projection map request.' });
+      return;
+    }
+    try {
+      ctx.projectionMaps ??= new ProjectionMaps(ctx.configPath);
+      sendJson(res, 200, await ctx.projectionMaps.request(request.data, ctx.presetRuntimeCoordinator));
+    } catch (error) {
+      sendJson(res, 422, { error: toError(error).message });
+    }
+  }
+}
+
 class ModelProfileEndpoint implements RouteEndpoint {
   async handle(
     ctx: ServerContext,
@@ -937,6 +965,7 @@ const DASHBOARD_ROUTES = new RouteTable([
   { method: 'DELETE', path: /^\/dashboard\/admin\/runtime-artifacts\/([^/]+)$/u, endpoint: new RuntimeArtifactDeleteEndpoint() },
   { method: 'POST', path: '/dashboard/system/pick-file', endpoint: new SystemPickFileEndpoint() },
   { method: 'POST', path: '/dashboard/model-profile', endpoint: new ModelProfileEndpoint() },
+  { method: 'POST', path: '/dashboard/projection-map', endpoint: new ProjectionMapEndpoint() },
   ...SKILL_ROUTES,
   ...GMAIL_ROUTES,
 ]);

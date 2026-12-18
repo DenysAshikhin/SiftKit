@@ -1,4 +1,7 @@
 import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { EXL3_SOURCE } from '../config/constants.ts';
+import { getRuntimeRoot } from './paths.ts';
 
 import type { Exl3EngineConfig, ModelRuntimePreset } from '../config/types.ts';
 import { toError } from '../lib/errors.ts';
@@ -475,6 +478,8 @@ export class ManagedTabbyRuntime extends ManagedInferenceRuntime {
     const environment = {
       ...withoutCpuThreadOverrides(this.engine.Environment),
       ...launchEnvironment,
+      TABBY_MODEL_PROJECTION_DIRECTORY: join(getRuntimeRoot(), 'projection-maps'),
+      PYTHONPATH: [EXL3_SOURCE, this.engine.Environment.PYTHONPATH ?? process.env.PYTHONPATH].filter(Boolean).join(delimiter),
       ...(cpuThreads === undefined ? {} : { EXL3_MOE_CPU_THREADS: cpuThreads, TABBY_MODEL_CPU_MOE_THREADS: cpuThreads }),
     };
     return {

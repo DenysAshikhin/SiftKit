@@ -488,6 +488,8 @@ function resolveModelPresetSettings(input: MutableJsonObject): ModelPresetSettin
     MinP: getFiniteNumber(input.MinP, Number(defaults.MinP ?? 0.0)),
     PresencePenalty: getFiniteNumber(input.PresencePenalty, Number(defaults.PresencePenalty ?? 1.5)),
     RepetitionPenalty: getFiniteNumber(input.RepetitionPenalty, Number(defaults.RepetitionPenalty ?? 1.0)),
+    ProjectionStrength: getUpgradedPresetField(ModelPresetSettingsSchema.shape.ProjectionStrength, 'ProjectionStrength',
+      input.ProjectionStrength, 'a number between 0 and 1'),
     Reasoning: reasoning === 'on' || reasoning === 'off'
       ? reasoning
       : defaults.Reasoning || 'off',

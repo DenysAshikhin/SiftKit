@@ -40,6 +40,7 @@ export class PresetRuntimeCoordinator {
   private rollback: string | null = null;
   private idleDeadlineUtc: string | null = null;
   private residencyActionInProgress = false;
+  private calibrationDrain: (() => void) | null = null;
   /** Set by a manual unload; only a manual load, a restart or an interactive request reloads the model. */
   private manuallyUnloaded = false;
   private admissionBlockerCount = 0;
@@ -158,6 +159,7 @@ export class PresetRuntimeCoordinator {
 
   /** Readies the configured preset for a config read; a manual unload is left alone. */
   async ensureActivePresetReady(): Promise<void> {
+    if (this.residencyActionInProgress) return;
     if (this.manuallyUnloaded) return;
     // A benchmark's transient preset is not the saved selection; a config read must not revert it.
     if (this.appliedModelPresetState.isTransient()) return;
@@ -283,7 +285,41 @@ export class PresetRuntimeCoordinator {
   }
 
   async onModelRequestReleased(): Promise<void> {
+    if (!this.hasActiveModelRequests()) this.calibrationDrain?.();
     if (!this.hasActiveModelRequests() && this.pendingSwitch !== null) await this.startPendingSwitch();
+  }
+
+  async acquireCalibration(): Promise<AsyncDisposable> {
+    if (!this.canGrantModelRequest()) throw new Error('Model lifecycle is busy.');
+    const preset = this.appliedModelPresetState.getPreset();
+    if (preset.ExternalServerEnabled || !readConfig(this.configPath).Server.Engines.Exl3.Managed) {
+      throw new Error('Calibration requires a managed local runtime.');
+    }
+    this.beginResidencyAction();
+    try {
+      if (this.hasActiveModelRequests()) {
+        await new Promise<void>(resolve => { this.calibrationDrain = resolve; });
+        this.calibrationDrain = null;
+      }
+      const state = this.runtime.getModelState();
+      if (state !== 'ready' && state !== 'unloaded') throw new Error('Cannot calibrate while model is ' + state);
+      if (state === 'ready') await this.runtime.unloadPreset();
+      return {
+        [Symbol.asyncDispose]: async () => {
+          try {
+            if (state === 'ready') await this.readyRuntime(preset);
+          } catch (error) {
+            this.fail('model-load', String(error));
+            throw new Error('Could not restore the resident model. ' + String(error));
+          } finally {
+            this.endResidencyAction();
+          }
+        },
+      };
+    } catch (error) {
+      this.endResidencyAction();
+      throw error;
+    }
   }
 
   getStatus(): InferenceRuntimeStatus {

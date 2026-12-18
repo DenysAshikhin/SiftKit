@@ -225,3 +225,23 @@ test('PUT /config persists CPU threads, rejects invalid counts, and supports aut
     await server.close();
   }
 });
+
+test('projection strength is stored per preset and rejects out-of-range values', async () => {
+  const { server, close } = await startServerWithRuntime('projection-config-');
+  try {
+    const config = await readConfigBody(server.baseUrl);
+    const preset = asObjectArray(asObject(asObject(config.Server).ModelPresets).Presets)[0];
+    assert.ok(preset);
+    assert.equal(preset.ProjectionStrength, 0.05);
+    preset.ProjectionStrength = 0.1;
+    const saved = await requestJson(`${server.baseUrl}/config`, { method: 'PUT', body: JSON.stringify(config) });
+    assert.equal(saved.statusCode, 200);
+    preset.ProjectionStrength = 1.01;
+    const rejected = await requestJson(`${server.baseUrl}/config`, { method: 'PUT', body: JSON.stringify(config) });
+    assert.equal(rejected.statusCode, 400);
+    const persisted = await readConfigBody(server.baseUrl);
+    assert.equal(asObjectArray(asObject(asObject(persisted.Server).ModelPresets).Presets)[0]?.ProjectionStrength, 0.1);
+  } finally {
+    await close();
+  }
+});

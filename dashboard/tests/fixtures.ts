@@ -125,6 +125,7 @@ export const MANAGED_PRESET = {
   NumCtx: 4096, CompactionReserveTokens: 1024, NcpuMoe: 0, KvOffloadLayers: 0, VisionEnabled: false, VisionOffload: false, VisionImageRetention: 8, VisionMaxImagePixels: 0, ParallelSlots: 1, ReviewerSlot: false, UBatchSize: 512, CacheRam: 2048, CacheRecurrentRam: 4096,
   DiskCacheDir: null, DiskCacheSizeMiB: 51200, DiskCacheCheckpointInterval: 2048, RamDiskCache: false, RamDiskCacheGiB: 10, NgramRam: false, ToolFormat: 'auto',
   KvCacheQuantization: 'f16', Temperature: 0.7, TopP: 0.9, TopK: 40, MinP: 0.05, PresencePenalty: 0, RepetitionPenalty: 1.1,
+  ProjectionStrength: 0.05,
   Reasoning: 'off', ReasoningEffort: 'xhigh', ReasoningContent: false, PreserveThinking: false, MaintainPerStepThinking: false,
   SpeculativeEnabled: false,
   SpeculativeDraftMax: 16, SpeculativeDynamic: true, HybridDraftTokens: 5, SparseDraftHead: 0, DraftMaxRows: 0, CacheAuto: false, CacheContexts: 1.1, ReasoningBudget: 128, ReasoningBudgetMessage: '',
