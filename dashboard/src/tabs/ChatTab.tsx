@@ -292,6 +292,8 @@ export function ChatTab({
   const runtimes = useChatRuntimeSelector(runtimeHub, (store) => store.runtimes);
   const selectedSessionBusy = isSessionBusy(runtime);
   const sessionControlsBusy = selectedSessionBusy || sessionPreferencesSaving;
+  const modelId = selectedSession?.modelPresetOverrideId ?? selectedSession?.defaultModelPreset.id;
+  const selectedModel = modelPresets.find(p => p.id === modelId);
   const queueMode = selectedSessionBusy || Boolean(runtime?.queue?.messages.some((message) => message.state === 'pending'));
   const ownsActiveOperation = runtime?.activity.kind === 'local';
   const invalidRepoAgentTurns = chatMode === 'repo-agent'
@@ -523,8 +525,8 @@ export function ChatTab({
                 {' Message screening sends prompt text to your home gateway.'}
               </span>
               {isDirectChatMode && (
-                <ProjectionSwitch key={selectedSession.id + ':' + (selectedSession.modelPresetOverrideId ?? selectedSession.defaultModelPreset.id)}
-                  preset={modelPresets.find(p => p.id === (selectedSession.modelPresetOverrideId ?? selectedSession.defaultModelPreset.id))}
+                <ProjectionSwitch key={JSON.stringify([selectedSession.id, modelId, selectedModel?.ModelPath])}
+                  preset={selectedModel}
                   enabled={selectedSession.projectionEnabled === true} busy={sessionControlsBusy} toggle={onToggleProjection} />
               )}
               {isDirectChatMode ? (

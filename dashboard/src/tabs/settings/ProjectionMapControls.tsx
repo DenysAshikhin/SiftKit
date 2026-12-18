@@ -28,8 +28,12 @@ export function ProjectionMapControls({ presetId, modelPath, strength, actions, 
     setOperationError('');
     setStatus({ state: 'busy', phase: action === 'delete' ? 'Deleting map' : 'Preparing calibration' });
     try {
-      const expectedMap = 'digest' in status ? status.digest : undefined;
-      setStatus(await requestProjectionMap({ presetId, modelPath, action, expectedMap }));
+      if (action === 'generate') {
+        setStatus(await requestProjectionMap({ presetId, modelPath, action }));
+      } else {
+        if (!('digest' in status)) throw new Error('Refresh the map before changing it.');
+        setStatus(await requestProjectionMap({ presetId, modelPath, action, expectedMap: status.digest }));
+      }
     } catch (cause) {
       setOperationError(cause instanceof Error ? cause.message : String(cause));
     } finally {

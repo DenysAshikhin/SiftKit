@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { ProjectionBindingSchema, type ModelRuntimePreset, type ProjectionRequest, type ProjectionStatus } from '@siftkit/contracts';
+import { ProjectionBindingSchema, type Exl3EngineConfig, type ModelRuntimePreset, type ProjectionRequest, type ProjectionStatus } from '@siftkit/contracts';
 import { readConfig } from './config-store.ts';
 import type { PresetRuntimeCoordinator } from './preset-runtime-coordinator.ts';
 import { ProjectionStore, sha256 } from './projection-store.ts';
@@ -26,18 +26,30 @@ async function calibrationSource(root: string) {
   return file;
 }
 
+export function calibrationCommand(engine: Exl3EngineConfig, preset: ModelRuntimePreset, model: string, data: string, output: string) {
+  const script = join(EXL3_SOURCE, 'projection_freeweights.py');
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, ...engine.Environment, PYTHONUTF8: '1', PYTHONPATH: EXL3_SOURCE,
+    OMP_NUM_THREADS: '2', EXL3_MOE_CPU_PROMOTE_BUDGET: '0',
+  };
+  return {
+    python: engine.PythonPath, script, env,
+    args: ['-u', script, model, data, '--out', output, '--cpu-experts', String(preset.NcpuMoe)],
+  };
+}
+
 export class ProjectionMaps {
   private readonly configPath: string;
-  private readonly store: ProjectionStore;
+  private store?: ProjectionStore;
   private phase: string | null = null;
 
   constructor(configPath: string) {
     this.configPath = configPath;
-    this.store = new ProjectionStore(join(dirname(configPath), 'projection-maps'), readConfig(configPath).Server.Engines.Exl3.PythonPath);
   }
 
   async request(request: ProjectionRequest, coordinator?: PresetRuntimeCoordinator): Promise<ProjectionStatus> {
-    const { presetId, modelPath, action, expectedMap } = request;
+    const { presetId, modelPath, action } = request;
+    const expectedMap = 'expectedMap' in request ? request.expectedMap : undefined;
     const { Server } = readConfig(this.configPath);
     const preset = Server.ModelPresets.Presets.find(item => item.id === presetId);
     const engine = Server.Engines.Exl3;
@@ -48,33 +60,37 @@ export class ProjectionMaps {
     const model = await realpath(modelPath);
     const local = relative(await realpath(engine.ModelRoot), model);
     if (!local || local === '..' || local.startsWith('..' + sep) || isAbsolute(local)) throw new Error('Model must be inside ModelRoot.');
-    const target = await this.store.identify(model);
-    if (!target) return { state: 'unsupported', reason: 'Requires the dense Qwen 27B EXL3 decoder.' };
+    if (this.store?.python !== engine.PythonPath) {
+      this.store = new ProjectionStore(join(dirname(this.configPath), 'projection-maps'), engine.PythonPath);
+    }
+    const store = this.store;
+    const target = await store.identify(model);
+    if (!target) return { state: 'unsupported', reason: 'No projection profile for this EXL3 decoder.' };
     if (this.phase) {
       if (action === 'status') return { state: 'busy', phase: this.phase };
       throw new Error('A projection map operation is already running.');
     }
-    if (action === 'status') return this.store.inspect(target);
+    if (action === 'status') return store.inspect(target);
     this.phase = 'Checking map';
     try {
-      const previous = await this.store.inspect(target);
+      if (request.action === 'delete') {
+        await store.delete(target, request.expectedMap);
+        return { state: 'missing' };
+      }
+      const previous = await store.inspect(target);
       if (action === 'generate' ? previous.state !== 'missing' : !('digest' in previous) || previous.digest !== expectedMap) {
         throw new Error('The map changed. Refresh before continuing.');
-      }
-      if (action === 'delete') {
-        await this.store.delete(target);
-        return { state: 'missing' };
       }
       if (!coordinator) throw new Error('Managed runtime is unavailable.');
       const current = readConfig(this.configPath).Server.ModelPresets.Presets.find(item => item.id === presetId);
       if (current?.ModelPath !== modelPath || current.ExternalServerEnabled) throw new Error('The selected preset changed.');
-      await mkdir(this.store.root, { recursive: true });
-      const scratch = await mkdtemp(join(this.store.root, 'calibration-'));
+      await mkdir(store.root, { recursive: true });
+      const scratch = await mkdtemp(join(store.root, 'calibration-'));
       try {
-        await this.calibrate(coordinator, engine.PythonPath, model, scratch);
-        if ((await this.store.identify(model))?.key !== target.key) throw new Error('Model changed during calibration.');
-        await this.store.publish(target, join(scratch, 'all-band-32.safetensors'));
-        return await this.store.inspect(target);
+        await this.calibrate(coordinator, engine, current, model, scratch);
+        if ((await store.identify(model))?.key !== target.key) throw new Error('Model changed during calibration.');
+        await store.publish(target, join(scratch, 'all-band-32.safetensors'), expectedMap);
+        return await store.inspect(target);
       } finally {
         await rm(scratch, { recursive: true, force: true });
       }
@@ -92,19 +108,19 @@ export class ProjectionMaps {
     return ProjectionBindingSchema.parse({ digest: result.digest, strength: preset.ProjectionStrength });
   }
 
-  private async calibrate(coordinator: PresetRuntimeCoordinator, python: string, model: string, scratch: string) {
-    const script = join(EXL3_SOURCE, 'projection_freeweights.py');
+  private async calibrate(coordinator: PresetRuntimeCoordinator, engine: Exl3EngineConfig, preset: ModelRuntimePreset,
+    model: string, scratch: string) {
+    this.phase = 'Verifying calibration data';
+    const source = await calibrationSource(dirname(scratch));
+    const { python, script, args, env } = calibrationCommand(engine, preset, model, source, scratch);
     await access(script);
     await access(python);
-    this.phase = 'Verifying calibration data';
-    const source = await calibrationSource(this.store.root);
     this.phase = 'Waiting for the GPU';
     const lease = await coordinator.acquireCalibration();
     try {
       this.phase = 'Generating map';
-      await runWorker(python, ['-u', script, model, source, '--out', scratch], {
-        cwd: EXL3_SOURCE, windowsHide: true, timeout: 15 * 60_000,
-        env: { ...process.env, PYTHONUTF8: '1', PYTHONPATH: EXL3_SOURCE, OMP_NUM_THREADS: '2' },
+      await runWorker(python, args, {
+        cwd: EXL3_SOURCE, windowsHide: true, timeout: 15 * 60_000, env,
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message.trim().split('\n').at(-1) : String(error);

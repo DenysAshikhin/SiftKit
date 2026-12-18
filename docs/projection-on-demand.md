@@ -6,7 +6,14 @@ Select a saved managed EXL3 model under **Settings → Model presets → Identit
 
 Use **Projection** beside the thinking control in a direct chat. It starts off. A running turn keeps its original selection. Settings persist separately for each chat. Changing the selected model or operation preset resets the switch. A missing, deleted or incompatible map cannot silently run stock. Turn off the switch to resume stock.
 
-The first use of a model includes reading the quant shards to check its identity. Each mode may need one prefill. The two modes share a limited cache pool and can evict each other. The scheduler runs a projected job by itself and continues batching ordinary requests. MTP receives no projection hook. Projection currently supports text on a single CUDA device with the matching Qwen dense model, optionally using its native MTP head. Image-bearing requests and other draft architectures are unsupported.
+The first use of a model includes reading the quant shards to check its identity. Each mode may need one prefill. The modes share a limited cache pool and can evict each other. The scheduler runs a projected job by itself and continues batching ordinary requests. MTP receives no projection hook. The two verified profiles support text on one CUDA device with an optional native MTP head. Image-bearing requests and other draft architectures are unsupported.
+
+| Decoder | Residual per token | Selected layers | Tested CPU split |
+|---|---|---|---|
+| Qwen3.8 27B | 5,120 FP32 values | 22 spanning 12–52 | 0 |
+| Qwen3.8 Flash Next (QFN) | Four ordered streams of 2,560 FP32 values | 22 spanning 9–39 | 388 of 512 experts per MoE layer |
+
+QFN needs its own map. Set the CPU expert split on the saved preset before generating it. The tested 4.18 bpw quant needs substantial system RAM alongside the 24 GB GPU. The worker inherits the engine environment and uses the preset split. It disables expert promotions during calibration. Serving keeps the configured expert policy.
 
 ## How it works
 
@@ -31,14 +38,28 @@ All responses returned 5 for the arithmetic check. The first FP16 projected call
 
 The dashboard tests exercise the React controls. An isolated chat route test captures the enabled and disabled configurations at the engine boundary. The real SiftKit streaming inference client also ran against the disposable authenticated Tabby instance through a local test relay. The test relay added authorization and verified the xhigh and projection fields. The normal desktop profile, its 165K context and its RAM disk were not launched.
 
+### Flash Next
+
+The QFN run used an isolated authenticated Tabby instance, 20,480 tokens of FP16 cache, a batch of one, three dynamic MTP draft tokens, five hybrid tokens and 8,192 sparse rows. With the same 855-token prompt and xhigh greedy settings, stock → 0.05 → stock → 0.05 → 0.10 → 0.05 reused 0, 0, 768, 768, 0 and 768 tokens. All six answers were correct. Seven further warm calls each reused 768 tokens. The final fingerprint includes all nine numbered shards and the separate 51.8 GB n-gram embedding file. The first projected request took 78.8 seconds including fingerprinting. Warm 0.05 calls took 1.82 and 1.85 seconds. Generated reasoning lengths varied even on repeated stock calls.
+
+In a small QFN pilot, 0.05 gave 0.001361 KLD and 99.12% top-1 agreement across 2,268 fixed stock continuation positions. An independent stock replay gave 0.000639 and 99.25%. Stock and 0.05 passed the same three HumanEval tasks. One of three benign creative prompts was redirected at stock and zero at 0.05. This sample supports trying 0.05 with the switch off by default. It cannot establish a general change in coding ability or refusal rate.
+
 ## Reproduction
 
 From the SiftKit root with an idle GPU and the development sources available, run the following in PowerShell. The two opt-in tests use temporary databases. The calibration test runs the real worker with a recording runtime for model restoration.
 
 ```powershell
 $env:SIFTKIT_TEST_PROJECTION_MODEL = 'D:\personal\models\elx3\Qwen3.8-27B-exl3-SCP_5.00bpw'
-node --test --test-name-pattern 'live 27B projection' tests/preset-runtime-coordinator.test.ts
+node --test --test-name-pattern 'live EXL3 projection' tests/preset-runtime-coordinator.test.ts
 node --test --test-name-pattern 'live chat binds' tests/status-server-chat-routes.test.ts
+$env:SIFTKIT_TEST_PROJECTION_MODEL = 'D:\personal\models\elx3\Qwen3.8-Flash-Next-exl3-4.18bpw_h6_ng8'
+$env:SIFTKIT_TEST_PROJECTION_CPU_EXPERTS = '388'
+$env:EXL3_MOE_PINNED_ARENA = '1'
+$env:EXL3_MOE_MEMOPS = '0'
+$env:EXL3_QSA_HOT_TOKENS = '0'
+node --test --test-timeout=1500000 --test-name-pattern 'live EXL3 projection' tests/preset-runtime-coordinator.test.ts
+node --test --test-name-pattern 'live chat binds' tests/status-server-chat-routes.test.ts
+Remove-Item Env:SIFTKIT_TEST_PROJECTION_CPU_EXPERTS
 Remove-Item Env:SIFTKIT_TEST_PROJECTION_MODEL
 node src/test-runner/run-tests.ts --test-timeout=120000 tests/process/projection-maps.test.ts tests/process/build-exllamav3-wheel.test.ts
 npm test

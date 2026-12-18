@@ -97,3 +97,38 @@
   ```ts
   const store = new ProjectionStore(join(root, 'maps'), SIFT_DEFAULT_EXL3_PYTHON_PATH);
   ```
+
+## Flash Next review
+
+Scope covers the EXL3 projection, calibration, inspection, probe and sweep changes, SiftKit map worker and store, their tests, and the adjacent Tabby request binding. The following three findings were fixed. Snippets show the earlier code.
+
+### 1. Treating a gated decoder as a dense decoder
+- **What it is** — `exllamav3/projection.py:20–69,280–301` and `projection_freeweights.py:112–118` assumed one 5,120-wide vector and absolute dense layer numbers.
+- **Purpose** — Validate the original 27B map and capture the post-block residual.
+- **Why it's an issue** — The hardcoded geometry excludes QFN. Flattening at the wrong boundary could capture a pending update or let the next block reuse a stale weighted state.
+- **The fix** — Use one checked decoder layout across calibration and serving. Flush deferred updates, project four ordered streams jointly, invalidate derived values and scale the layer selections. CUDA and synthetic tests cover the boundary.
+- **Context**
+  ```python
+  x.ndim != 3 or x.shape[2] != 5120
+  LAYERS = (20, 32, 44)
+  ```
+
+### 2. Calibration lost the preset's offload settings
+- **What it is** — `src/status-server/projection-maps.ts:29–39` launched a worker with only the model, source and output directory.
+- **Purpose** — Generate a validated map outside the server.
+- **Why it's an issue** — An implicit all-GPU load bypassed the selected split. The QFN quant exceeds this card's VRAM.
+- **The fix** — Pass the saved split and engine environment to the worker. EXL3 validates the count against the layout before loading. Tests exercise splits of 0 and 388.
+- **Context**
+  ```ts
+  ['-u', script, model, source, '--out', scratch]
+  ```
+
+### 3. A relative map directory changed meaning across processes
+- **What it is** — `src/status-server/projection-store.ts:42–56` passed the incoming root unchanged to an inspector running from a different directory.
+- **Purpose** — Reuse verified maps without rehashing the quant twice.
+- **Why it's an issue** — The two processes could disagree about an existing map or deletion marker. Automatic import could then restore a deleted map.
+- **The fix** — Resolve the root once at construction. The regression test checks resolution, and the native inspector test checks deletion persistence.
+- **Context**
+  ```ts
+  this.root = root;
+  ```

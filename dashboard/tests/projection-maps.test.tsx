@@ -76,6 +76,19 @@ test('a saved model path clears the earlier save prompt and a failed regeneratio
   assert.ok(screen.getByText(/Calibration failed/u));
 });
 
+test('a different model at the same preset id must be checked before enabling projection', async () => {
+  globalThis.fetch = async () => Response.json(ready);
+  const model = { ...preset, id: SESSION_A.defaultModelPreset.id };
+  const props = buildProps({ modelPresets: [model] });
+  const view = render(<ChatTab {...props} />);
+  const toggle = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Projection' });
+  await waitFor(() => assert.equal(toggle().disabled, false));
+  globalThis.fetch = async () => Response.json({ state: 'missing' });
+  view.rerender(<ChatTab {...props} modelPresets={[{ ...model, ModelPath: 'D:/models/other' }]} />);
+  assert.equal(toggle().disabled, true);
+  await waitFor(() => assert.match(toggle().title, /Generate a map/u));
+});
+
 test('chat offers the on-demand switch only for a ready map and can turn off after deletion', async () => {
   let available = true;
   globalThis.fetch = async () => Response.json(available ? ready : { state: 'missing' });

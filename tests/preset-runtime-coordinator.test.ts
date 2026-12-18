@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { ModelPresetSettingsSchema } from '@siftkit/contracts';
 
 import { getDefaultConfigObject } from '../src/config/defaults.ts';
 import { ExternalServerRestartError, PresetRuntimeCoordinator } from '../src/status-server/preset-runtime-coordinator.ts';
@@ -888,7 +889,29 @@ test('calibration drains active work, excludes new admissions and restores the s
   }
 });
 
-test('live 27B projection map import, regeneration, shared preset and delete', {
+test('disposing a stale calibration lease cannot release a newer calibration', async () => {
+  const fixture = createCoordinator();
+  const { coordinator, events } = fixture;
+  try {
+    await coordinator.initialize();
+    const first = await coordinator.acquireCalibration();
+    await first[Symbol.asyncDispose]();
+    const second = await coordinator.acquireCalibration();
+    try {
+      events.length = 0;
+      await first[Symbol.asyncDispose]();
+      assert.equal(coordinator.canGrantModelRequest(), false);
+      assert.deepEqual(events, []);
+    } finally {
+      await second[Symbol.asyncDispose]();
+    }
+    assert.equal(coordinator.canGrantModelRequest(), true);
+  } finally {
+    await disposeCoordinator(fixture);
+  }
+});
+
+test('live EXL3 projection map import, regeneration, shared preset and delete', {
   skip: !process.env.SIFTKIT_TEST_PROJECTION_MODEL,
 }, async () => {
   const modelPath = process.env.SIFTKIT_TEST_PROJECTION_MODEL;
@@ -898,7 +921,11 @@ test('live 27B projection map import, regeneration, shared preset and delete', {
   try {
     const config = readConfig(configPath);
     config.Server.Engines.Exl3.ModelRoot = path.dirname(modelPath);
-    for (const preset of config.Server.ModelPresets.Presets) preset.ModelPath = modelPath;
+    const cpuExperts = ModelPresetSettingsSchema.shape.NcpuMoe.parse(Number(process.env.SIFTKIT_TEST_PROJECTION_CPU_EXPERTS ?? 0));
+    for (const preset of config.Server.ModelPresets.Presets) {
+      preset.ModelPath = modelPath;
+      preset.NcpuMoe = cpuExperts;
+    }
     writeConfig(configPath, config);
     const maps = new ProjectionMaps(configPath);
     const request = { presetId: 'exl3-main', modelPath, action: 'status' } as const;
@@ -913,11 +940,11 @@ test('live 27B projection map import, regeneration, shared preset and delete', {
     assert.equal(generated.rank, 3);
     assert.deepEqual(events, ['unload:exl3', 'load:exl3-main']);
     assert.deepEqual(await maps.request({ ...request, presetId: 'exl3-alt' }, coordinator), generated);
-    const python = config.Server.Engines.Exl3.PythonPath;
-    config.Server.Engines.Exl3.PythonPath = process.execPath;
+    const active = getActiveModelPreset(config);
+    active.NcpuMoe = Number.MAX_SAFE_INTEGER;
     writeConfig(configPath, config);
     await assert.rejects(maps.request({ ...request, action: 'regenerate', expectedMap: generated.digest }, coordinator), /Calibration failed/);
-    config.Server.Engines.Exl3.PythonPath = python;
+    active.NcpuMoe = cpuExperts;
     writeConfig(configPath, config);
     assert.deepEqual(await maps.request(request, coordinator), generated);
     assert.equal(coordinator.canGrantModelRequest(), true);

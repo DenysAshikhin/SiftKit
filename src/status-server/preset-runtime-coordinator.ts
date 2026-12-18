@@ -304,8 +304,11 @@ export class PresetRuntimeCoordinator {
       const state = this.runtime.getModelState();
       if (state !== 'ready' && state !== 'unloaded') throw new Error('Cannot calibrate while model is ' + state);
       if (state === 'ready') await this.runtime.unloadPreset();
+      let released = false;
       return {
         [Symbol.asyncDispose]: async () => {
+          if (released) return;
+          released = true;
           try {
             if (state === 'ready') await this.readyRuntime(preset);
           } catch (error) {

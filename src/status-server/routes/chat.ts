@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { buildChatMessageId, splitSkillInvocation } from '@siftkit/contracts';
 import { getChatRunFailure } from '../chat.ts';
 import { ChatMessageQueueEndpoint,ChatMessageQueueForceEndpoint,ChatMessageQueueStreamEndpoint } from './chat-message-queue.ts';
@@ -572,6 +573,11 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
         }
         throw error;
       }
+    }
+    if (updateRequest.projectionEnabled && updated.projectionEnabled &&
+        !isDeepStrictEqual(session, readChatSessionFromPath(sessionPath))) {
+      sendJson(res, 409, { error: 'Chat changed while checking the map. Refresh the chat and try again.' });
+      return;
     }
     saveChatSessionMetadata(runtimeRoot, updated);
     sendJson(res, 200, buildChatSessionResponse(currentConfig, runtimeRoot, updated, chatGmailFor(ctx).surface));

@@ -1,7 +1,9 @@
 import { webGateway } from '../src/web-search/gateway-client.ts';
+import { ProjectionMaps } from '../src/status-server/projection-maps.ts';
 import { mockWebGatewayForTests } from './helpers/mock-web-gateway.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
 import { ImageMetadataSchema } from '@siftkit/contracts';
 
@@ -1178,6 +1180,32 @@ test('message screening rejects unsafe text before a run, stream or queue entry 
   }
 });
 
+test('a slow projection check cannot overwrite a more recent chat edit', async t => {
+  const context = await withCaptionServer({}, new SettingsCapturingEngineService());
+  const events = new EventEmitter();
+  const started = once(events, 'started');
+  t.mock.method(ProjectionMaps.prototype, 'binding', async () => {
+    events.emit('started');
+    await once(events, 'resume');
+    return { strength: 0.05, digest: 'a'.repeat(64) };
+  });
+  try {
+    const url = context.baseUrl + '/dashboard/chat/sessions/' + context.fixture.session.id;
+    const toggle = requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: true }) });
+    await started;
+    const edited = await requestJson(url, { method: 'PUT', body: JSON.stringify({ title: 'newer title' }) });
+    assert.equal(edited.statusCode, 200);
+    events.emit('resume');
+    assert.equal((await toggle).statusCode, 409);
+    const session = asObject((await requestJson(url)).body.session);
+    assert.equal(session.title, 'newer title');
+    assert.equal(session.projectionEnabled, false);
+  } finally {
+    events.emit('resume');
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+
 test('chat projection is off by default and an unavailable map cannot be enabled', async () => {
   const context = await withCaptionServer({}, new SettingsCapturingEngineService());
   try {
@@ -1197,7 +1225,7 @@ test('chat projection is off by default and an unavailable map cannot be enabled
   }
 });
 
-test('live chat binds the selected 27B map for one turn and clears it on the next stock turn', {
+test('live chat binds the selected EXL3 map for one turn and clears it on the next stock turn', {
   skip: !process.env.SIFTKIT_TEST_PROJECTION_MODEL, timeout: 180_000,
 }, async () => {
   const modelPath = process.env.SIFTKIT_TEST_PROJECTION_MODEL;
