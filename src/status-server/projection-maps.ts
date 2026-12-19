@@ -3,8 +3,10 @@ import { existsSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { ProjectionBindingSchema, type Exl3EngineConfig, type ModelRuntimePreset, type ProjectionRequest, type ProjectionStatus } from '@siftkit/contracts';
-import { readConfig } from './config-store.ts';
+import { ProjectionBindingSchema, type ChatSession, type Exl3EngineConfig, type ModelRuntimePreset, type ProjectionRequest, type ProjectionStatus } from '@siftkit/contracts';
+import { getActiveModelPreset, readConfig } from './config-store.ts';
+import type { SiftConfig } from '../config/types.ts';
+import type { ServerContext } from './server-types.ts';
 import type { PresetRuntimeCoordinator } from './preset-runtime-coordinator.ts';
 import { ProjectionStore, sha256 } from './projection-store.ts';
 import { EXL3_SOURCE } from '../config/constants.ts';
@@ -38,6 +40,25 @@ export function calibrationCommand(engine: Exl3EngineConfig, preset: ModelRuntim
   };
 }
 
+export function chatProjection(ctx: ServerContext, settings: Pick<ChatSession, 'projectionEnabled' | 'projectionStrengthOverride'>) {
+  if (!settings.projectionEnabled) return undefined;
+  return { maps: ProjectionMaps.forServer(ctx), strengthOverride: settings.projectionStrengthOverride ?? null };
+}
+
+export type ChatProjection = ReturnType<typeof chatProjection>;
+
+export function projectionStrength(preset: ModelRuntimePreset, override: number | null) {
+  const strength = override ?? preset.ProjectionStrength;
+  if (!strength) throw new Error('Projection requires a positive strength.');
+  return strength;
+}
+
+export async function projectChatTurn(config: SiftConfig, selection: ChatProjection): Promise<SiftConfig> {
+  if (!selection) return config;
+  const projection = await selection.maps.binding(getActiveModelPreset(config), selection.strengthOverride);
+  return { ...config, Runtime: { ...config.Runtime, Projection: projection } };
+}
+
 export class ProjectionMaps {
   private readonly configPath: string;
   private store?: ProjectionStore;
@@ -45,6 +66,10 @@ export class ProjectionMaps {
 
   constructor(configPath: string) {
     this.configPath = configPath;
+  }
+
+  static forServer(ctx: ServerContext) {
+    return ctx.projectionMaps ??= new ProjectionMaps(ctx.configPath);
   }
 
   async request(request: ProjectionRequest, coordinator?: PresetRuntimeCoordinator): Promise<ProjectionStatus> {
@@ -99,13 +124,14 @@ export class ProjectionMaps {
     }
   }
 
-  async binding(preset: ModelRuntimePreset) {
-    if (!preset.ModelPath || preset.ExternalServerEnabled || !preset.ProjectionStrength) {
-      throw new Error('Projection requires a local model with a positive strength.');
-    }
+  async binding(preset: ModelRuntimePreset, strengthOverride: number | null) {
+    const strength = projectionStrength(preset, strengthOverride);
+    if (!preset.ModelPath || preset.ExternalServerEnabled) throw new Error('Projection requires a local model.');
     const result = await this.request({ action: 'status', modelPath: preset.ModelPath, presetId: preset.id });
-    if (result.state !== 'ready') throw new Error('Projection map is not ready. Check Model presets or turn off Projection.');
-    return ProjectionBindingSchema.parse({ digest: result.digest, strength: preset.ProjectionStrength });
+    if (result.state === 'missing') throw new Error('Generate a projection map under Settings → Model presets → Identity & launch.');
+    if (result.state === 'busy') throw new Error('Projection map is busy. ' + result.phase);
+    if (result.state !== 'ready') throw new Error(result.reason);
+    return ProjectionBindingSchema.parse({ digest: result.digest, strength });
   }
 
   private async calibrate(coordinator: PresetRuntimeCoordinator, engine: Exl3EngineConfig, preset: ModelRuntimePreset,

@@ -26,6 +26,7 @@ import {
   getActiveRepoAgentRun,
   getChatSession,
   getChatSessions,
+  isProjectionUpdate,
   getInferenceRuntimeStatus,
   listActiveChatOperations,
   streamChatMessage,
@@ -44,6 +45,7 @@ import {
 import {
   PLAN_MAX_TURNS_VALIDATION_ERROR,
   PlanMaxTurnsOverrideSchema,
+  lastTextPrompt,
   parsePlanMaxTurnsOverride,
   requireSelectedSession,
   resolveRepoRoot,
@@ -481,19 +483,26 @@ export function useChatSessions(deps: {
     }
   }
 
-  async function updateSessionPreferences(payload: ChatSessionUpdateRequest): Promise<void> {
-    if (!selectedSessionId || pendingSessionUpdate.current !== null) return;
-    const request = updateChatSession(selectedSessionId, payload);
+  async function saveSessionChange(request: Promise<ChatSessionResponse>, projection = false) {
     pendingSessionUpdate.current = request;
     setSessionPreferencesSaving(true);
     try {
-      applySessionResponse(await request);
+      const response = await request;
+      applySessionResponse(response);
+      return response;
     } catch (error) {
-      recordSessionError(selectedSessionId, toError(error));
+      if (projection) deps.enqueueToast('error', toError(error).message);
+      else recordSessionError(selectedSessionId, toError(error));
+      return null;
     } finally {
       pendingSessionUpdate.current = null;
       setSessionPreferencesSaving(false);
     }
+  }
+
+  async function updateSessionPreferences(payload: ChatSessionUpdateRequest): Promise<void> {
+    if (!selectedSessionId || pendingSessionUpdate.current !== null) return;
+    await saveSessionChange(updateChatSession(selectedSessionId, payload), isProjectionUpdate(payload));
   }
 
   async function savePlanRepoRoot(planRepoRootInput: string, presetId: string | undefined): Promise<void> {
@@ -508,60 +517,39 @@ export function useChatSessions(deps: {
     if (!selectedSessionId || pendingSessionUpdate.current !== null) {
       return;
     }
-    try {
-      const response = await condenseChatSession(selectedSessionId);
-      applySessionResponse(response);
-    } catch (error) {
-      recordSessionError(selectedSessionId, toError(error));
-    }
+    await saveSessionChange(condenseChatSession(selectedSessionId));
   }
 
   async function deleteMessage(messageId: string): Promise<ChatSessionResponse | null> {
-    if (!selectedSessionId || !messageId || pendingSessionUpdate.current !== null) {
-      return null;
-    }
-    try {
-      const response = await deleteChatMessage(selectedSessionId, messageId);
-      applySessionResponse(response);
-      return response;
-    } catch (error) {
-      recordSessionError(selectedSessionId, toError(error));
-      return null;
-    }
+    if (!selectedSessionId || !messageId || pendingSessionUpdate.current !== null) return null;
+    return saveSessionChange(deleteChatMessage(selectedSessionId, messageId));
+  }
+
+  async function movePromptToDraft(messageId: string) {
+    const prompt = lastTextPrompt(selectedSession);
+    if (!prompt || prompt.id !== messageId || pendingSessionUpdate.current || shouldQueue(selectedSessionId)) return null;
+    const runtime = runtimeHub.getStore().get(selectedSessionId);
+    if (runtime.draft || runtime.pendingImages.length || runtime.skillName !== null) return null;
+    setSessionDraft(selectedSessionId, prompt.content);
+    const response = await deleteMessage(messageId);
+    if (!response && runtimeHub.getStore().get(selectedSessionId).draft === prompt.content) setSessionDraft(selectedSessionId, '');
+    return response;
   }
 
   async function deleteMessages(messageIds: string[]): Promise<ChatSessionResponse | null> {
-    if (!selectedSessionId || messageIds.length === 0 || pendingSessionUpdate.current !== null) {
-      return null;
+    let response: ChatSessionResponse | null = null;
+    for (const messageId of messageIds) {
+      response = await deleteMessage(messageId);
+      if (!response) return null;
     }
-    try {
-      let response: ChatSessionResponse | null = null;
-      for (const messageId of messageIds) {
-        if (!messageId) {
-          continue;
-        }
-        response = await deleteChatMessage(selectedSessionId, messageId);
-        applySessionResponse(response);
-      }
-      return response;
-    } catch (error) {
-      recordSessionError(selectedSessionId, toError(error));
-      return null;
-    }
+    return response;
   }
 
   async function deleteMessageImage(messageId: string, imageIndex: number): Promise<ChatSessionResponse | null> {
     if (!selectedSessionId || !messageId || pendingSessionUpdate.current !== null) {
       return null;
     }
-    try {
-      const response = await deleteChatMessageImage(selectedSessionId, messageId, imageIndex);
-      applySessionResponse(response);
-      return response;
-    } catch (error) {
-      recordSessionError(selectedSessionId, toError(error));
-      return null;
-    }
+    return saveSessionChange(deleteChatMessageImage(selectedSessionId, messageId, imageIndex));
   }
 
   function selectSession(sessionId: string): void {
@@ -918,6 +906,7 @@ export function useChatSessions(deps: {
     savePlanRepoRoot,
     condense,
     deleteMessage,
+    movePromptToDraft,
     deleteMessages,
     deleteMessageImage,
     applySessionResponse,

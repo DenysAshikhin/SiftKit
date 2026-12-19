@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { chatProjection } from '../projection-maps.ts';
 import type { IncomingMessage,ServerResponse } from 'node:http';
 
 import {
@@ -207,6 +208,7 @@ export async function executeChatRepoAgentOperation(options: {
   const settings = options.recorder.settings;
   const progressWriter = new ChatStreamProgressWriter(options.stream, null, true, options.recorder);
   const started = startRepoWorkerRun(options.ctx, {
+    projection: chatProjection(options.ctx, settings),
     statusUpdates: true,
     taskKind: 'repo-agent',
     repositoryAccess: 'exclusive',

@@ -163,12 +163,16 @@ export function useChatController(deps: {
     onUpdateSessionModel: modelPresetOverrideId => chatSessionsHook.updateSessionPreferences({ modelPresetOverrideId }),
     onToggleThinking: thinkingEnabled => chatSessionsHook.updateSessionPreferences({ thinkingEnabled }),
     onToggleProjection: projectionEnabled => chatSessionsHook.updateSessionPreferences({ projectionEnabled }),
+    onChangeProjectionStrength: projectionStrengthOverride => chatSessionsHook.updateSessionPreferences({ projectionStrengthOverride }),
     onToggleWebSearchEnabled: webSearchEnabled => chatSessionsHook.updateSessionPreferences({ webSearchEnabled }),
     onRetryWebHealth: refreshWebHealth,
     onToggleScreenMessages: screenMessages => chatSessionsHook.updateSessionPreferences({ screenMessages }),
     onSavePlanRepoRoot: () => chatSessionsHook.savePlanRepoRoot(readSelectedRuntime()?.planRepoRootInput ?? '', selectedChatPreset?.id),
     onRefreshSelectedSession: () => chatSessionsHook.refreshSelectedSession(),
     onDeleteMessage: onDeleteChatMessage,
+    onMovePromptToDraft: async id => {
+      if (await chatSessionsHook.movePromptToDraft(id)) await refreshAfterChatMessageMutation();
+    },
     onDeleteTurn: onDeleteChatTurn,
     onDeleteMessageImage: onDeleteChatMessageImage,
     onCondense: chatSessionsHook.condense,

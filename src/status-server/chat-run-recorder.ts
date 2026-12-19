@@ -491,6 +491,7 @@ export function buildChatRunSettings(input: {
     maxTurns: input.maxTurns,
     thinkingEnabled: input.session.thinkingEnabled !== false,
     projectionEnabled: input.session.projectionEnabled === true,
+    projectionStrengthOverride: input.session.projectionStrengthOverride ?? null,
     webSearchEnabled: input.webSearchEnabled,
     contextWindowTokens: getConfiguredEngineNumCtx(input.target.config),
   });

@@ -34,3 +34,10 @@ export function requireSelectedSession(session: ChatSession | null): ChatSession
   }
   return session;
 }
+
+export function lastTextPrompt(session: ChatSession | null) {
+  const message = session?.messages.at(-1);
+  if (message?.role !== 'user' || message.kind !== 'user_text' || !message.content.trim()
+    || message.compressedIntoSummary || message.images?.length || message.imageMeta?.length || message.removedImageCount) return null;
+  return message;
+}

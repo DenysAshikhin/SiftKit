@@ -30,7 +30,6 @@ import { MessageImages } from '../components/MessageImages.tsx';
 import { ChatStatsBar, type ChatSessionStats } from '../components/ChatStatsBar.tsx';
 import { RepoAgentApprovalCard, RepoAgentApprovalRow } from '../components/RepoAgentApprovalCard.tsx';
 import type { RepoAgentDecision } from '../api.ts';
-import { useProjectionStatus } from '../hooks/useProjectionStatus.ts';
 import {
   DEFAULT_ORCHESTRATOR_BUDGET, OrchestratorBudgetSchema, REPO_AGENT_DEFAULT_MAX_TURNS, countMemoryNotes, isOrchestratorTerminalPhase, splitSkillInvocation, type ApprovalMode, type ChatQuestionReply, type OrchestratorParentActivity,
 } from '@siftkit/contracts';
@@ -40,7 +39,7 @@ import { RepoAgentTurnsControl } from '../components/RepoAgentTurnsControl.tsx';
 import { OrchestratorRunPanel } from '../components/OrchestratorRunPanel.tsx';
 import { StatusUpdates } from '../components/StatusUpdates.tsx';
 import { useOrchestratorRun } from '../hooks/useOrchestratorRun.ts';
-import { PlanMaxTurnsOverrideSchema, resolveRepoRoot } from '../lib/chat-composer-inputs.ts';
+import { lastTextPrompt, PlanMaxTurnsOverrideSchema, resolveRepoRoot } from '../lib/chat-composer-inputs.ts';
 import type { LastTurnTelemetry } from '../../../src/lib/chat-telemetry.ts';
 import { downscaleDataUrl, type PendingImage } from '../lib/downscale-image.ts';
 import { extractClipboardImageFiles } from '../lib/clipboard-images.ts';
@@ -107,12 +106,14 @@ export type ChatTabProps = ChatPendingQueueActions & {
   onUpdateSessionModel(modelPresetId: string | null): Promise<void>;
   onToggleThinking(enabled: boolean): Promise<void>;
   onToggleProjection(enabled: boolean): Promise<void>;
+  onChangeProjectionStrength(value: number | null): Promise<void>;
   onToggleWebSearchEnabled(enabled: boolean): Promise<void>;
   onRetryWebHealth(): Promise<void>;
   onToggleScreenMessages(enabled: boolean): Promise<void>;
   onSavePlanRepoRoot(): Promise<void>;
   onRefreshSelectedSession(): Promise<void>;
   onDeleteMessage(messageId: string): Promise<void>;
+  onMovePromptToDraft(messageId: string): Promise<void>;
   onDeleteTurn(messageIds: string[]): Promise<void>;
   onDeleteMessageImage(messageId: string, imageIndex: number): Promise<void>;
   onCondense(): Promise<void>;
@@ -176,26 +177,6 @@ export async function readImageFiles(files: File[], maxPixels: number): Promise<
 const NO_IDS: ReadonlySet<string> = new Set();
 const NO_TOKEN_DISPLAYS: ReadonlyMap<string, TokenDisplay> = new Map();
 
-function ProjectionSwitch({ preset, enabled, busy, toggle }: {
-  preset: DashboardModelRuntimePreset | undefined;
-  enabled: boolean;
-  busy: boolean;
-  toggle: ChatTabProps['onToggleProjection'];
-}) {
-  const unavailable = !preset?.ModelPath || preset.ExternalServerEnabled || !preset.ProjectionStrength;
-  const { status, error } = useProjectionStatus(preset?.id, preset?.ModelPath, unavailable, false, Number(enabled));
-  let reason = error || 'Checking projection map…';
-  if (unavailable) reason = 'Select a local EXL3 preset with a positive projection strength.';
-  else if (status?.state === 'ready') reason = '';
-  else if (status?.state === 'busy') reason = status.phase;
-  else if (status?.state === 'missing') reason = 'Generate a map under Model presets.';
-  else if (status) reason = status.reason;
-  return <button type="button" className={enabled ? 'hchip on' : 'hchip'}
-    aria-pressed={enabled} disabled={busy || (!enabled && Boolean(reason))}
-    title={enabled ? 'Turn off projection for this chat' : reason || 'Enable projection at ' + preset?.ProjectionStrength + '. The first switch may require prefill.'}
-    onClick={() => { void toggle(!enabled); }}>Projection</button>;
-}
-
 export function ChatTab({
   sessions,
   selectedSessionId,
@@ -230,12 +211,14 @@ export function ChatTab({
   onUpdateSessionModel,
   onToggleThinking,
   onToggleProjection,
+  onChangeProjectionStrength,
   onToggleWebSearchEnabled,
   onRetryWebHealth,
   onToggleScreenMessages,
   onSavePlanRepoRoot,
   onRefreshSelectedSession,
   onDeleteMessage,
+  onMovePromptToDraft,
   onDeleteTurn,
   onDeleteMessageImage,
   onCondense,
@@ -292,8 +275,10 @@ export function ChatTab({
   const runtimes = useChatRuntimeSelector(runtimeHub, (store) => store.runtimes);
   const selectedSessionBusy = isSessionBusy(runtime);
   const sessionControlsBusy = selectedSessionBusy || sessionPreferencesSaving;
-  const modelId = selectedSession?.modelPresetOverrideId ?? selectedSession?.defaultModelPreset.id;
-  const selectedModel = modelPresets.find(p => p.id === modelId);
+  const projectionEnabled = selectedSession?.projectionEnabled === true;
+  const projectionModelId = chatMode === 'orchestrator' ? selectedSession?.defaultModelPreset.id
+    : selectedSession?.modelPresetOverrideId ?? selectedSession?.defaultModelPreset.id;
+  const presetStrength = modelPresets.find(preset => preset.id === projectionModelId)?.ProjectionStrength;
   const queueMode = selectedSessionBusy || Boolean(runtime?.queue?.messages.some((message) => message.state === 'pending'));
   const ownsActiveOperation = runtime?.activity.kind === 'local';
   const invalidRepoAgentTurns = chatMode === 'repo-agent'
@@ -319,6 +304,8 @@ export function ChatTab({
   // A skill alone is a message; the repo modes require typed content.
   const skillOnlySendable = skillName !== null && chatMode !== 'plan' && chatMode !== 'repo-search' && chatMode !== 'repo-agent';
   const composerEmpty = !draft.trim() && pendingImages.length === 0 && !skillOnlySendable;
+  const retryPrompt = !queueMode && !draft && !pendingImages.length && !pendingImageReadCount && skillName === null
+    && chatMode !== 'orchestrator' ? lastTextPrompt(selectedSession) : null;
   // The orchestrator needs a folder and accepts a task, a plan path, or both; a skill expands the task, so it needs one.
   const sendBlocked = sessionPreferencesSaving || (chatMode === 'orchestrator'
     ? repoRoot === '' || orchestratorLive || selectedChatPreset === null || !orchestratorBudget.success
@@ -524,11 +511,17 @@ export function ChatTab({
                 ) : null}
                 {' Message screening sends prompt text to your home gateway.'}
               </span>
-              {isDirectChatMode && (
-                <ProjectionSwitch key={JSON.stringify([selectedSession.id, modelId, selectedModel?.ModelPath])}
-                  preset={selectedModel}
-                  enabled={selectedSession.projectionEnabled === true} busy={sessionControlsBusy} toggle={onToggleProjection} />
-              )}
+              <div className="chat-projection">
+                <button type="button" className={projectionEnabled ? 'hchip on' : 'hchip'}
+                  aria-pressed={projectionEnabled} disabled={sessionControlsBusy || orchestratorLive}
+                  title={projectionEnabled ? 'Turn off projection for this chat' : 'Enable projection for this chat'}
+                  onClick={() => { void onToggleProjection(!projectionEnabled); }}>
+                  Projection
+                </button>
+                {projectionEnabled && <ProjectionStrength preset={presetStrength}
+                  override={selectedSession.projectionStrengthOverride ?? null}
+                  disabled={sessionControlsBusy || orchestratorLive} onChange={onChangeProjectionStrength} />}
+              </div>
               {isDirectChatMode ? (
                 <button
                   type="button"
@@ -731,6 +724,12 @@ export function ChatTab({
                   rows={2}
                 />
                 <LiveContextLabel {...liveContext} />
+                {retryPrompt && <button type="button" className="mini-btn"
+                  title="Remove the last prompt from history and edit it before resending"
+                  disabled={sessionControlsBusy || recoveryBlocked}
+                  onClick={() => { void onMovePromptToDraft(retryPrompt.id); }}>
+                  Move prompt to draft
+                </button>}
                 <label className="mini-btn attach" title="Attach images">
                   Attach
                   <input
@@ -776,6 +775,31 @@ export function ChatTab({
       </div>
     </>
   );
+}
+
+function ProjectionStrength({ preset, override, disabled, onChange }: {
+  preset: number | undefined;
+  override: number | null;
+  disabled: boolean;
+  onChange: ChatTabProps['onChangeProjectionStrength'];
+}) {
+  const strength = override ?? preset;
+  if (strength === undefined) return <span role="alert">Model preset unavailable</span>;
+  // Keep the preset's exact value until the user steps to the adjacent 0.05 mark.
+  const steps = 20;
+  const down = Math.max(0.01, (Math.ceil(strength * steps) - 1) / steps);
+  const up = Math.min(1, (Math.floor(strength * steps) + 1) / steps);
+  return <>
+    <button type="button" className="hchip" aria-label="Decrease projection strength"
+      disabled={disabled || strength <= down} onClick={() => { void onChange(down); }}>−</button>
+    <output aria-label="Projection strength" title={override === null ? 'Model preset strength' : 'Strength for this chat'}>
+      {Number(strength.toFixed(2)) === strength ? strength.toFixed(2) : strength}
+    </output>
+    <button type="button" className="hchip" aria-label="Increase projection strength"
+      disabled={disabled || strength >= up} onClick={() => { void onChange(up); }}>+</button>
+    {override !== null && <button type="button" className="hchip" aria-label="Use preset strength"
+      title="Use preset strength" disabled={disabled || !preset} onClick={() => { void onChange(null); }}>↺</button>}
+  </>;
 }
 
 function TurnList({ messages, liveMessageIds, liveTokenDisplays, sessionId, pendingUserMessageId, isDirectChatMode, chatBusy, onDeleteMessage, onDeleteMessageImage, onDeleteTurn }: {

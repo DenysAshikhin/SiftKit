@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createManagedTempDir } from '../helpers/temp-dirs.ts';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
@@ -15,6 +17,7 @@ import {
   renderSkillInvocation,
 } from '@siftkit/contracts';
 import { OrchestratorRunStore } from '../../src/orchestrator/run-store.ts';
+import { ProjectionMaps } from '../../src/status-server/projection-maps.ts';
 import { parseJsonText } from '../../src/lib/json.ts';
 import { getRuntimeDatabase } from '../../src/state/runtime-db.ts';
 import { linkChatSessionToOrchestratorRun, listActiveChatSessionOrchestratorRuns } from '../../src/state/chat-sessions.ts';
@@ -80,6 +83,23 @@ async function createSession(harness: StreamedOperationHarness): Promise<string>
 function storedRuns(): OrchestratorRunStore {
   return new OrchestratorRunStore(getRuntimeDatabase());
 }
+
+test('orchestrator checks the selected parent projection and releases its lease on a map error', async t => {
+  const harness = await startHarness('siftkit-orchestrator-projection-', t);
+  const repoRoot = createManagedTempDir('siftkit-orchestrator-target-');
+  execFileSync('git', ['init', '--quiet', repoRoot], { windowsHide: true });
+  const sessionId = await createSession(harness);
+  getRuntimeDatabase().prepare('UPDATE chat_sessions SET projection_enabled = 1, projection_strength_override = 0.25 WHERE id = ?').run(sessionId);
+  const binding = t.mock.method(ProjectionMaps.prototype, 'binding', async () => {
+    throw new Error('Missing parent projection');
+  });
+  const started = parseJsonText((await postStart(harness, startRequest({ sessionId, repoRoot }))).body, OrchestratorRunStateSchema);
+  const result = await waitForTerminalRun(harness, started.runId);
+  assert.equal(binding.mock.callCount(), 1, JSON.stringify(result.failure));
+  assert.equal(binding.mock.calls[0]?.arguments[1], 0.25);
+  assert.match(JSON.stringify(result), /Missing parent projection/u);
+  assert.equal((await activeOperations(harness)).length, 0);
+});
 
 function orchestratorRunCount(): number {
   return CountSchema.parse(getRuntimeDatabase().prepare('SELECT COUNT(*) AS runs FROM orchestrator_runs').get()).runs;

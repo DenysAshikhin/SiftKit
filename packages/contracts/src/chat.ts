@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProjectionBindingSchema } from './projection.ts';
 import { ModelPresetReferenceSchema, ModelRuntimePresetSchema, ReasoningEffortSchema } from './config.ts';
 import { ImageDataUrlSchema, ImageMetadataSchema, sumImageTokens } from './image.ts';
 import { InferenceThroughputSchema, ThroughputRatesSchema } from './inference-throughput.ts';
@@ -353,6 +354,7 @@ export const ChatSessionSchema = z.object({
   modelPreset: ModelRuntimePresetSchema.optional(),
   model: z.string().nullable(), contextWindowTokens: z.number(),
   projectionEnabled: z.boolean().optional(),
+  projectionStrengthOverride: ProjectionBindingSchema.shape.strength.nullable().optional(),
   thinkingEnabled: z.boolean().optional(), webSearchEnabled: z.boolean().optional(), screenMessages: z.boolean().optional(), presetId: z.string().optional(),
   mode: ChatSessionModeSchema.optional(), planRepoRoot: z.string(),
   /** The orchestrator run this session shows on its board; null for every other session. */
@@ -364,6 +366,7 @@ export const ChatSessionSchema = z.object({
 export type ChatSession = z.infer<typeof ChatSessionSchema>;
 
 export const ChatSessionUpdateRequestSchema = ChatSessionSchema.pick({
+  projectionStrengthOverride: true,
   title: true, thinkingEnabled: true, projectionEnabled: true, webSearchEnabled: true, screenMessages: true, presetId: true, planRepoRoot: true, modelPresetOverrideId: true, reasoningEffortOverride: true,
 }).extend({
   title: z.string().trim().min(1), presetId: z.string().trim().min(1), planRepoRoot: z.string().trim().min(1),

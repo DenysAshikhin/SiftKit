@@ -4,9 +4,15 @@
 
 Select a saved managed EXL3 model under **Settings → Model presets → Identity & launch**. A ready map reports its size, layer count and rank. Generate a missing map once. Choose a strength above zero and save. The tested starting point for Qwen3.8 27B at 5.00 bpw is 0.05.
 
-Use **Projection** beside the thinking control in a direct chat. It starts off. A running turn keeps its original selection. Settings persist separately for each chat. Changing the selected model or operation preset resets the switch. A missing, deleted or incompatible map cannot silently run stock. Turn off the switch to resume stock.
+Use **Projection** beside **screen messages** in any chat mode. It starts off. Opening a chat does no projection lookup. Enabling it verifies the map for the selected model and displays the current strength. The dashboard shows an error if activation fails.
 
-The first use of a model includes reading the quant shards to check its identity. Each mode may need one prefill. The modes share a limited cache pool and can evict each other. The scheduler runs a projected job by itself and continues batching ordinary requests. MTP receives no projection hook. The two verified profiles support text on one CUDA device with an optional native MTP head. Image-bearing requests and other draft architectures are unsupported.
+Use **−** and **+** between turns to choose the next 0.05 mark, with 0.01 as the minimum and 1.00 as the maximum. **↺** returns to the preset's strength. Changing the strength affects only this chat. Toggling projection off and on retains the override. Changing the model or operation preset clears it and turns projection off. The controls stay locked while a turn is running or a change is saving.
+
+To retry a plain text prompt, delete the assistant **turn**, then click **Move prompt to draft** with an empty composer. This moves the remaining user message out of the transcript so it appears only once when you resend. Adjust the strength and send when ready. This action does not undo tool calls or repository changes. It is unavailable for images, compacted prompts, pending queues and orchestrator runs.
+
+Strength changes need no model reload or map regeneration. The first request at a new strength can require a fresh prefill. Returning to an earlier strength can reuse matching cache entries if they are still resident. Orchestrator workers resolve a map for their own admitted model and use the chat override when present. Standalone CLI requests stay off.
+
+The loader reads the small model config, template and projection map. It checks file names, sizes, modification times and file IDs for quant shards, tokenizer files and the separate QFN embedding. It does not read those files to compute a projection fingerprint. Replacing or copying files may require a new map. An in-place edit preserving all file metadata can escape detection. Each mode may need one prefill. The modes share a limited cache pool and can evict each other. The scheduler runs a projected job by itself and continues batching ordinary requests. MTP receives no projection hook. The two verified profiles support text on one CUDA device with an optional native MTP head. Image-bearing requests and other draft architectures are unsupported.
 
 | Decoder | Residual per token | Selected layers | Tested CPU split |
 |---|---|---|---|
@@ -17,13 +23,15 @@ QFN needs its own map. Set the CPU expert split on the saved preset before gener
 
 ## How it works
 
-SiftKit persists the setting in schema 111 and snapshots it for the turn. It sends the map SHA-256 and preset strength in the top-level `projection` object. The prompt, reasoning policy and sampler stay unchanged. The managed launcher provides the map directory and prepends the configured EXL3 checkout to the child process's Python search path. It applies to managed EXL3 processes. The source defaults to the wheel build checkout in `package.json` and can be selected with `SIFTKIT_EXL3_SOURCE`. The production wheel and normal Tabby configuration stay untouched.
+SiftKit snapshots the switch and nullable `projectionStrengthOverride` for the turn. A null override follows the admitted model preset. It sends the map SHA-256 and effective strength in the top-level `projection` object. The prompt, reasoning policy and sampler stay unchanged. The managed launcher provides the map directory and prepends the configured EXL3 checkout to the child process's Python search path. It applies to managed EXL3 processes. The source defaults to the wheel build checkout in `package.json` and can be selected with `SIFTKIT_EXL3_SOURCE`. The production wheel and normal Tabby configuration stay untouched.
 
 Tabby resolves the map inside the configured directory using the loaded model identity. It validates the digest and the EXL3 profile before binding the request. EXL3 hashes the map digest, strength and original tenant salt into the first cache page and carries the binding through requeues. The stock salt is unchanged. Each later page and recurrent checkpoint inherits the resulting prefix identity.
 
-Starting this version upgrades the local runtime database from 109 or 110 to 111. Back up the runtime database before changing versions if a downgrade may be needed. To disable projection, use the switch. A code rollback alone cannot downgrade the database.
+Starting this version upgrades the local runtime database to schema 112. Existing sessions retain their switch and initially follow the preset strength. Back up the runtime database before changing versions if a downgrade may be needed. To disable projection, use the switch. A code rollback alone cannot downgrade the database.
 
 ## Validation on the RTX 4090
+
+The following GPU timings were collected with the original full-content fingerprint. The current file metadata check replaces that startup work. A fresh QFN map lookup and two turns through the recording chat fixture took 4.2 seconds in total with the new loader.
 
 The live tests used the 27B, greedy decoding, thinking enabled, xhigh effort, 16,384 output tokens and an identical 855-token input. The isolated server used a 24,576-token context, native MTP with four draft tokens, eight hybrid tokens and 8,192 sparse rows. Only complete resident checkpoints were reusable.
 
@@ -40,7 +48,7 @@ The dashboard tests exercise the React controls. An isolated chat route test cap
 
 ### Flash Next
 
-The QFN run used an isolated authenticated Tabby instance, 20,480 tokens of FP16 cache, a batch of one, three dynamic MTP draft tokens, five hybrid tokens and 8,192 sparse rows. With the same 855-token prompt and xhigh greedy settings, stock → 0.05 → stock → 0.05 → 0.10 → 0.05 reused 0, 0, 768, 768, 0 and 768 tokens. All six answers were correct. Seven further warm calls each reused 768 tokens. The final fingerprint includes all nine numbered shards and the separate 51.8 GB n-gram embedding file. The first projected request took 78.8 seconds including fingerprinting. Warm 0.05 calls took 1.82 and 1.85 seconds. Generated reasoning lengths varied even on repeated stock calls.
+The QFN run used an isolated authenticated Tabby instance, 20,480 tokens of FP16 cache, a batch of one, three dynamic MTP draft tokens, five hybrid tokens and 8,192 sparse rows. With the same 855-token prompt and xhigh greedy settings, stock → 0.05 → stock → 0.05 → 0.10 → 0.05 reused 0, 0, 768, 768, 0 and 768 tokens. All six answers were correct. Seven further warm calls each reused 768 tokens. The original full-content fingerprint included all nine numbered shards and the separate 51.8 GB n-gram embedding file. The first projected request took 78.8 seconds including fingerprinting. Warm 0.05 calls took 1.82 and 1.85 seconds. Generated reasoning lengths varied even on repeated stock calls.
 
 In a small QFN pilot, 0.05 gave 0.001361 KLD and 99.12% top-1 agreement across 2,268 fixed stock continuation positions. An independent stock replay gave 0.000639 and 99.25%. Stock and 0.05 passed the same three HumanEval tasks. One of three benign creative prompts was redirected at stock and zero at 0.05. This sample supports trying 0.05 with the switch off by default. It cannot establish a general change in coding ability or refusal rate.
 

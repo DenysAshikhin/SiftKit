@@ -18,6 +18,8 @@ import {
   getChatSessionPath,
 } from '../src/state/chat-sessions.ts';
 import { createTestChatSession } from './helpers/chat-sessions.ts';
+import { ChatMessageQueueStore } from '../src/state/chat-message-queue.ts';
+import { writeFakeModelConfig } from './helpers/fake-model-config.ts';
 import { createManagedTempDir, removeDirectoryWithRetries } from './helpers/temp-dirs.ts';
 import { startStatusServer } from '../src/status-server/index.ts';
 import { closeRuntimeDatabase, getRuntimeDatabase } from '../src/state/runtime-db.ts';
@@ -1176,6 +1178,106 @@ test('message screening rejects unsafe text before a run, stream or queue entry 
     assert.equal(db.prepare("SELECT 1 FROM chat_runs WHERE session_id=? AND record_kind='execution'").get(sessionId),undefined);
     assert.equal(db.prepare('SELECT 1 FROM chat_pending_messages WHERE session_id=?').get(sessionId),undefined);
   } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+
+test('chat strength is isolated, survives deletion and is applied on the next request without changing the preset', async t => {
+  const engine = new SettingsCapturingEngineService();
+  const modelPath = createManagedTempDir('strength-model-');
+  writeFakeModelConfig(modelPath);
+  const context = await withCaptionServer({ modelPath, visionEnabled: false }, engine);
+  const digest = 'd'.repeat(64);
+  const inspect = t.mock.method(ProjectionMaps.prototype, 'request', async () => ({ state: 'ready' as const, digest, layers: 22, rank: 3, bytes: 1024 }));
+  try {
+    const { session, runtimeRoot, message } = context.fixture;
+    const base = context.baseUrl + '/dashboard/chat/sessions/';
+    const url = base + session.id;
+    const other = { ...createTestChatSession(runtimeRoot), id: randomUUID() };
+    saveChatSession(runtimeRoot, other);
+    for (const invalid of [0, -0.1, 1.001, '0.2']) {
+      const result = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionStrengthOverride: invalid }) });
+      assert.equal(result.statusCode, 400);
+    }
+    const enabled = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: true }) });
+    assert.equal(enabled.statusCode, 200);
+    for (const strength of [0.1, 0.2, 1, null]) {
+      const updated = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionStrengthOverride: strength }) });
+      assert.equal(updated.statusCode, 200, JSON.stringify(updated.body.error));
+      if (strength === 0.1) {
+        const deleted = await requestJson(url + '/messages/' + message.id, { method: 'DELETE' });
+        assert.equal(deleted.statusCode, 200);
+      }
+      assert.equal(asObject((await requestJson(url)).body.session).projectionStrengthOverride, strength);
+      const answer = await requestJson(url + '/messages', { method: 'POST', body: JSON.stringify({ content: 'reply with OK' }) });
+      assert.equal(answer.statusCode, 200, JSON.stringify(answer.body.error));
+      assert.deepEqual(engine.requests.at(-1)?.config?.Runtime.Projection, { digest, strength: strength ?? 0.05 });
+    }
+    assert.equal(engine.requests.length, 4);
+    assert.equal(inspect.mock.callCount(), 5, 'only activation and the four admissions should read the map');
+    const runs = new ChatJournalStore(getRuntimeDatabase(path.join(runtimeRoot, 'runtime.sqlite')))
+      .listSessionRuns(session.id).filter(run => run.recordKind === 'execution');
+    assert.deepEqual(runs.map(run => run.settings?.projectionStrengthOverride), [0.1, 0.2, 1, null]);
+    assert.equal(getActiveModelPreset(readConfig(getConfigPath())).ProjectionStrength, 0.05);
+    assert.equal(asObject((await requestJson(base + other.id)).body.session).projectionStrengthOverride, null);
+  } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+
+test('chat strength survives off and on, rejects a zero reset, and clears on model and preset changes', async t => {
+  const context = await withCaptionServer({ routedPreset: true, modelPath: 'D:/models/chat-test' });
+  const url = context.baseUrl + '/dashboard/chat/sessions/' + context.fixture.session.id;
+  t.mock.method(ProjectionMaps.prototype, 'request', async () => ({ state: 'ready' as const, digest: 'e'.repeat(64), layers: 22, rank: 3, bytes: 123 }));
+  try {
+    const config = readConfig(getConfigPath());
+    for (const preset of config.Server.ModelPresets.Presets) preset.ProjectionStrength = 0;
+    writeConfig(getConfigPath(), config);
+    for (const change of [{ projectionEnabled: true, projectionStrengthOverride: 0.2 }, { projectionEnabled: false }, { projectionEnabled: true }]) {
+      const body = JSON.stringify(change);
+      const saved = await requestJson(url, { method: 'PUT', body });
+      assert.equal(saved.statusCode, 200, JSON.stringify(saved.body.error));
+      assert.equal(asObject(saved.body.session).projectionStrengthOverride, 0.2);
+    }
+    const reset = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionStrengthOverride: null }) });
+    assert.equal(reset.statusCode, 422);
+    assert.equal(asObject((await requestJson(url)).body.session).projectionStrengthOverride, 0.2);
+    for (const change of [{ modelPresetOverrideId: 'caption-global' }, { presetId: 'repo-agent' }]) {
+      const on = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: true, projectionStrengthOverride: 0.2 }) });
+      assert.equal(on.statusCode, 200);
+      const saved = await requestJson(url, { method: 'PUT', body: JSON.stringify(change) });
+      assert.equal(saved.statusCode, 200, JSON.stringify(saved.body.error));
+      assert.equal(asObject(saved.body.session).projectionEnabled, false);
+      assert.equal(asObject(saved.body.session).projectionStrengthOverride, null);
+    }
+  } finally {
+    await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
+  }
+});
+
+test('a delayed screening update cannot revert a newer projection strength', { timeout: 10000 }, async t => {
+  const context = await withCaptionServer();
+  const events = new EventEmitter();
+  const started = once(events, 'started');
+  t.mock.method(webGateway, 'scan', async () => {
+    events.emit('started');
+    await once(events, 'resume');
+    return { ok: true, status: 200, gatewayRequestId: 'id', data: { blocked: false, score: 0, backend: 'cpu', windowsScanned: 1 } };
+  });
+  try {
+    const { session, runtimeRoot } = context.fixture;
+    const store = new ChatMessageQueueStore(getRuntimeDatabase(path.join(runtimeRoot, 'runtime.sqlite')));
+    store.enqueue(session.id, { id: randomUUID(), content: 'queued', images: [], options: { operationKind: 'message' } });
+    const url = context.baseUrl + '/dashboard/chat/sessions/' + session.id;
+    const pending = requestJson(url, { method: 'PUT', body: JSON.stringify({ screenMessages: true }) });
+    await started;
+    const changed = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionStrengthOverride: 0.3 }) });
+    assert.equal(changed.statusCode, 200);
+    events.emit('resume');
+    assert.equal((await pending).statusCode, 409);
+    assert.equal(asObject((await requestJson(url)).body.session).projectionStrengthOverride, 0.3);
+  } finally {
+    events.emit('resume');
     await closeCaptionTestServer(context.server, context.previousCwd, context.envBackup, context.tempRoot);
   }
 });

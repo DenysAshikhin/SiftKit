@@ -585,7 +585,106 @@ class ChatFetchFixture {
   }
 }
 
-for (const initialChange of [{ modelPresetOverrideId: 'chosen' }, { thinkingEnabled: false }]) {
+test('moving a prompt to draft keeps its strength, rejects a failed deletion and submits the prompt once', async () => {
+  const prompt = chatMessage({ id: 'question', role: 'user', content: 'repeat this' });
+  const empty = { ...SESSION, projectionEnabled: true, projectionStrengthOverride: 0.15 };
+  const session = { ...empty, messages: [prompt] };
+  const fixture = new ChatFetchFixture({ session, detailResponse: { session, contextUsage: CONTEXT_USAGE },
+    streamResponse: { session, contextUsage: CONTEXT_USAGE } });
+  const fetchFixture = globalThis.fetch;
+  let deletes = 0;
+  globalThis.fetch = (input, init) => {
+    if (init?.method !== 'DELETE') return fetchFixture(input, init);
+    assert.equal(String(input), '/dashboard/chat/sessions/s1/messages/question');
+    return Promise.resolve(++deletes === 1 ? Response.json({ error: 'busy' }, { status: 409 })
+      : Response.json({ session: empty, contextUsage: CONTEXT_USAGE }));
+  };
+  try {
+    const hook = renderHook(() => useChatSessions({ initialSelectedSessionId: 's1', refreshToken: 0,
+      buildCreateSessionRequest: () => ({ title: 'x' }), confirmDeleteSession: () => true, enqueueToast: () => {} }));
+    await waitFor(() => assert.equal(hook.result.current.selectedSession?.id, 's1'));
+    const runtime = () => hook.result.current.runtimeHub.getStore().get('s1');
+    await act(async () => { await hook.result.current.movePromptToDraft(prompt.id); });
+    assert.equal(runtime().draft, '');
+    assert.equal(hook.result.current.selectedSession?.messages.length, 1);
+    await act(async () => { await hook.result.current.movePromptToDraft(prompt.id); });
+    assert.equal(runtime().draft, 'repeat this');
+    assert.equal(hook.result.current.selectedSession?.messages.length, 0);
+    assert.equal(hook.result.current.selectedSession?.projectionStrengthOverride, 0.15);
+    assert.equal(fixture.streamRequestCount, 0);
+    await act(async () => { await hook.result.current.sendMessage(); });
+    assert.equal(fixture.streamRequestCount, 1);
+    hook.unmount();
+  } finally { fixture.restore(); }
+});
+
+for (const mutation of ['condense', 'delete-image'] as const) test(`a pending ${mutation} blocks a conflicting projection save`, async () => {
+  const detail = { session: SESSION, contextUsage: CONTEXT_USAGE };
+  const fixture = new ChatFetchFixture({ session: SESSION, detailResponse: detail, streamResponse: detail });
+  const fetchFixture = globalThis.fetch;
+  const gate = Promise.withResolvers<Response>();
+  let saves = 0;
+  globalThis.fetch = (input, init) => {
+    if (init?.method === 'PUT') { saves++; return Promise.resolve(Response.json(detail)); }
+    if (init?.method === 'DELETE' || String(input).endsWith('/condense')) return gate.promise;
+    return fetchFixture(input, init);
+  };
+  try {
+    const hook = renderHook(() => useChatSessions({ initialSelectedSessionId: 's1', refreshToken: 0,
+      buildCreateSessionRequest: () => ({ title: 'x' }), confirmDeleteSession: () => true, enqueueToast: () => {} }));
+    await waitFor(() => assert.equal(hook.result.current.selectedSession?.id, 's1'));
+    await act(async () => {
+      const chat = hook.result.current;
+      const pending = mutation === 'condense' ? chat.condense() : chat.deleteMessageImage('image', 0);
+      await chat.updateSessionPreferences({ projectionStrengthOverride: 0.2 });
+      gate.resolve(Response.json(detail));
+      await pending;
+    });
+    assert.equal(saves, 0);
+    assert.equal(hook.result.current.sessionPreferencesSaving, false);
+    hook.unmount();
+  } finally { fixture.restore(); }
+});
+
+test('failed strength saves surface non-JSON HTTP errors and keep the previous value', async () => {
+  const session = { ...SESSION, projectionEnabled: true, projectionStrengthOverride: 0.1 };
+  const fixture = new ChatFetchFixture({ session, detailResponse: { session, contextUsage: CONTEXT_USAGE },
+    streamResponse: { session, contextUsage: CONTEXT_USAGE } });
+  const fetchFixture = globalThis.fetch;
+  const errors: string[] = [];
+  globalThis.fetch = (input, init) => init?.method === 'PUT'
+    ? Promise.resolve(new Response('Bad gateway', { status: 502 })) : fetchFixture(input, init);
+  try {
+    const hook = renderHook(() => useChatSessions({ initialSelectedSessionId: 's1', refreshToken: 0,
+      buildCreateSessionRequest: () => ({ title: 'x' }), confirmDeleteSession: () => true,
+      enqueueToast: (level, message) => { if (level === 'error') errors.push(message); } }));
+    await waitFor(() => assert.equal(hook.result.current.selectedSession?.id, 's1'));
+    await act(async () => { await hook.result.current.updateSessionPreferences({ projectionStrengthOverride: 0.2 }); });
+    assert.match(errors.join(' '), /502/u);
+    assert.equal(hook.result.current.selectedSession?.projectionStrengthOverride, 0.1);
+    hook.unmount();
+  } finally { fixture.restore(); }
+});
+
+test('a rejected projection toggle reports the server reason and leaves the session off', async () => {
+  const fixture = new ChatFetchFixture({ session: SESSION, detailResponse: { session: SESSION, contextUsage: CONTEXT_USAGE }, streamResponse: { session: SESSION, contextUsage: CONTEXT_USAGE } });
+  const fetchFixture = globalThis.fetch;
+  const errors: string[] = [];
+  globalThis.fetch = (input, init) => init?.method === 'PUT'
+    ? Promise.resolve(Response.json({ error: 'Projection map is missing.' }, { status: 422 }))
+    : fetchFixture(input, init);
+  try {
+    const hook = renderHook(() => useChatSessions({ initialSelectedSessionId: 's1', refreshToken: 0, buildCreateSessionRequest: () => ({ title: 'x' }), confirmDeleteSession: () => true, enqueueToast: (level, text) => { if (level === 'error') errors.push(text); } }));
+    await waitFor(() => assert.equal(hook.result.current.selectedSession?.id, 's1'));
+    await act(async () => { await hook.result.current.updateSessionPreferences({ projectionEnabled: true }); });
+    assert.deepEqual(errors, ['Projection map is missing.']);
+    assert.equal(hook.result.current.selectedSession?.projectionEnabled ?? false, false);
+    assert.equal(hook.result.current.sessionPreferencesSaving, false);
+    hook.unmount();
+  } finally { fixture.restore(); }
+});
+
+for (const initialChange of [{ modelPresetOverrideId: 'chosen' }, { thinkingEnabled: false }, { projectionStrengthOverride: 0.2 }]) {
 for (const status of [200, 503]) test(`a pending ${Object.keys(initialChange)[0]} save blocks mutations and submissions until status ${status}`, async () => {
   const fixture = new ChatFetchFixture({ session: SESSION, detailResponse: { session: SESSION, contextUsage: CONTEXT_USAGE }, streamResponse: { session: SESSION, contextUsage: CONTEXT_USAGE } });
   const fetchFixture = globalThis.fetch;

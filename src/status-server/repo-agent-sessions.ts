@@ -1,4 +1,5 @@
 import { toError } from '../lib/errors.ts';
+import { projectChatTurn, type ChatProjection } from './projection-maps.ts';
 import { getConfiguredEngineNumCtx } from '../config/getters.ts';
 import type { SiftConfig } from '../config/types.ts';
 import { getAbortError } from '../lib/abort.ts';
@@ -119,6 +120,7 @@ class SessionProgressWriter extends ProgressWriter<RepoSearchProgressEvent> {
 }
 
 export type RepoAgentSessionOptions = {
+  projection?: ChatProjection;
   runId: string;
   requestId: string;
   admission: RepoSearchAdmissionRecord;
@@ -150,6 +152,7 @@ export class RepoAgentSession implements ApprovalGateObserver, ApprovalParkLease
   private readonly store: RepoAgentRunStore;
   private readonly engine: RepoAgentEngine;
   private readonly locks: RepoAgentModelLockAdapter;
+  private readonly projection: ChatProjection;
   private readonly repository: RepoAgentSessionOptions['repository'];
   private repositoryLease: RepositoryLease | null = null;
   private readonly approvalGates: Map<string, ApprovalGate>;
@@ -179,6 +182,7 @@ export class RepoAgentSession implements ApprovalGateObserver, ApprovalParkLease
     this.store = options.store;
     this.engine = options.engine;
     this.locks = options.locks;
+    this.projection = options.projection;
     this.repository = options.repository;
     this.approvalGates = options.approvalGates;
     this.engineRequest = options.engineRequest;
@@ -472,8 +476,10 @@ export class RepoAgentSession implements ApprovalGateObserver, ApprovalParkLease
   }
 
   /** Jobs end before the run's outcome is published, while the lock and the repository are still held. */
-  private async execute(config: SiftConfig): Promise<RepoSearchExecutionResult> {
+  private async execute(admitted: SiftConfig): Promise<RepoSearchExecutionResult> {
     try {
+      const config = await projectChatTurn(admitted, this.projection);
+      this.executionSignal.throwIfAborted();
       return await this.engine.executeRepoSearch({
         ...this.engineRequest,
         config,

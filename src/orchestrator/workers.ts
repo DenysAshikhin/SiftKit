@@ -4,6 +4,7 @@ import type { SiftConfig } from '../config/types.ts';
 import type { RepoAgentRunResult } from '../repo-agent/run-schemas.ts';
 import type { SubmissionGate } from '../repo-search/engine/submission-gate.ts';
 import type { RepoAgentSession } from '../status-server/repo-agent-sessions.ts';
+import type { ChatProjection } from '../status-server/projection-maps.ts';
 import { startRepoWorkerRun } from '../status-server/routes/repo-agent.ts';
 import type { ServerContext } from '../status-server/server-types.ts';
 import { requireOrchestratorWorkerPreset } from './plan.ts';
@@ -14,10 +15,11 @@ import { requireOrchestratorWorkerPreset } from './plan.ts';
  * every finish through `submission`, and the parent task already owns the repository.
  */
 export function startOrchestratorChild(ctx: ServerContext, config: SiftConfig, input: OrchestratorChildRequest,
-  submission: SubmissionGate, statusUpdates: boolean): RepoAgentSession {
+  submission: SubmissionGate, statusUpdates: boolean, projection: ChatProjection): RepoAgentSession {
   const request = OrchestratorChildRequestSchema.parse(input);
   const preset = requireOrchestratorWorkerPreset(config, { id: request.taskId, workerPresetId: request.workerPresetId });
   return startRepoWorkerRun(ctx, {
+    projection,
     runId: request.childRunId,
     requestId: request.childRunId,
     taskKind: 'repo-agent',

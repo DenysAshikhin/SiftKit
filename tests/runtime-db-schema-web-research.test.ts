@@ -75,8 +75,8 @@ test('schema 109 keeps only gateway web config and adds disabled message screeni
     });
 
     const upgraded = getRuntimeDatabase(databasePath);
-    assert.equal(CURRENT_SCHEMA_VERSION, 111);
-    assert.equal(getSchemaVersion(upgraded), 111);
+    assert.equal(CURRENT_SCHEMA_VERSION, 112);
+    assert.equal(getSchemaVersion(upgraded), 112);
     const webSearchRow = WebSearchRowSchema.parse(upgraded.prepare('SELECT web_search_json FROM app_config WHERE id = 1').get());
     assert.deepEqual(JsonObjectSchema.parse(parseJsonValueText(webSearchRow.web_search_json)), { EnabledDefault: false });
     const presetRow = PresetRowSchema.parse(upgraded.prepare('SELECT presets_json FROM app_config WHERE id = 1').get());

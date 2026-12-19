@@ -7,6 +7,7 @@ import { readBody, parseJsonBody, sendBodyReadError, sendJson } from '../http-ut
 import { sendServerErrorJson, recordServerError } from '../error-response.ts';
 import { rejectNestedAgentSelfCall } from '../nested-agent-call-guard.ts';
 import { readConfig } from '../config-store.ts';
+import type { ChatProjection } from '../projection-maps.ts';
 import { INTERACTIVE_REPO_TOOL_NAMES } from '../../planner-protocol/repo-search.ts';
 import {
   RepoAgentRunIdSchema,
@@ -72,6 +73,7 @@ export class RepoAgentStartEndpoint implements RouteEndpoint {
       return;
     }
     const { session } = startRepoWorkerRun(ctx, {
+      projection: undefined,
       statusUpdates: false,
       taskKind: 'repo-agent',
       repositoryAccess: 'exclusive',
@@ -94,6 +96,7 @@ export class RepoAgentStartEndpoint implements RouteEndpoint {
 }
 
 export type StartRepoWorkerRunInput = {
+  projection: ChatProjection;
   requestId?: string;
   /** A run ID the caller already reserved (orchestrator children); standalone runs get a fresh one. */
   runId?: string;
@@ -165,6 +168,7 @@ export function startRepoWorkerRun(ctx: ServerContext, input: StartRepoWorkerRun
     images: repoSearchRequest.images,
   }));
   const session = ctx.repoAgentSessions.start({
+    projection: input.projection,
     runId,
     requestId: admission.requestId,
     admission,

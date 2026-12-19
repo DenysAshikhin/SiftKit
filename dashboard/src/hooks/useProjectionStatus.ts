@@ -3,9 +3,15 @@ import type { ProjectionStatus } from '@siftkit/contracts';
 import { requestProjectionMap } from '../api.ts';
 
 export function useProjectionStatus(presetId: string | undefined, modelPath: string | null | undefined,
-  disabled: boolean, pending: boolean, revision: number) {
+  disabled: boolean, pending: boolean) {
   const [status, setStatus] = useState<ProjectionStatus | null>(null);
   const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  function retry() {
+    setError('');
+    setStatus(null);
+    setRevision(value => value + 1);
+  }
   useEffect(() => {
     if (disabled || !modelPath || !presetId) return;
     const request = { presetId, modelPath, action: 'status' } as const;
@@ -26,5 +32,5 @@ export function useProjectionStatus(presetId: string | undefined, modelPath: str
     let timer = setTimeout(refresh, pending ? 1000 : 250);
     return () => { stopped = true; clearTimeout(timer); };
   }, [presetId, modelPath, disabled, pending, revision]);
-  return { status, setStatus, error };
+  return { status, setStatus, error, retry };
 }

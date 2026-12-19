@@ -893,8 +893,7 @@ class ProjectionMapEndpoint implements RouteEndpoint {
       return;
     }
     try {
-      ctx.projectionMaps ??= new ProjectionMaps(ctx.configPath);
-      sendJson(res, 200, await ctx.projectionMaps.request(request.data, ctx.presetRuntimeCoordinator));
+      sendJson(res, 200, await ProjectionMaps.forServer(ctx).request(request.data, ctx.presetRuntimeCoordinator));
     } catch (error) {
       sendJson(res, 422, { error: toError(error).message });
     }

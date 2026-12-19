@@ -16,9 +16,8 @@ type Props = {
 export function ProjectionMapControls({ presetId, modelPath, strength, actions, disabled }: Props) {
   const [pending, setPending] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [revision, setRevision] = useState(0);
   const [operationError, setOperationError] = useState('');
-  const { status, setStatus, error: inspectionError } = useProjectionStatus(presetId, modelPath, disabled, pending, revision);
+  const { status, setStatus, error: inspectionError, retry } = useProjectionStatus(presetId, modelPath, disabled, pending);
   const error = inspectionError || operationError;
 
   async function change(action: Exclude<ProjectionRequest['action'], 'status'>) {
@@ -66,7 +65,7 @@ export function ProjectionMapControls({ presetId, modelPath, strength, actions, 
       </div>
       {error && <div role="alert">{error} <button type="button" onClick={() => {
         setOperationError('');
-        setRevision(revision + 1);
+        retry();
       }}>Refresh</button></div>}
       {status?.state === 'ready' && <label className="projection-strength">Projection strength
         <input aria-label="Projection strength" type="number" min={0} max={1} step={0.01} value={strength} disabled={disabled}

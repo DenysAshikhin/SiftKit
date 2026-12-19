@@ -318,11 +318,17 @@ export function pickManagedFile(
   });
 }
 
+async function checkProjectionResponse(response: Response) {
+  if (response.ok) return;
+  const body = z.object({ error: z.string().min(1) }).safeParse(await response.json().catch(() => null));
+  throw new Error(body.success ? body.data.error : `Projection request failed (HTTP ${response.status}).`);
+}
+
 export async function requestProjectionMap(request: ProjectionRequest) {
   const response = await fetch('/dashboard/projection-map', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
-  if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(await response.json()).error);
+  await checkProjectionResponse(response);
   return ProjectionStatusSchema.parse(await response.json());
 }
 
@@ -478,15 +484,21 @@ export function createChatSession(payload: {
   });
 }
 
-export function updateChatSession(
+export function isProjectionUpdate(payload: ChatSessionUpdateRequest): boolean {
+  return payload.projectionEnabled !== undefined || payload.projectionStrengthOverride !== undefined;
+}
+
+export async function updateChatSession(
   sessionId: string,
   payload: ChatSessionUpdateRequest,
 ): Promise<ChatSessionResponse> {
-  return fetchJson(`/dashboard/chat/sessions/${encodeURIComponent(sessionId)}`, ChatSessionResponseSchema, {
+  const response = await fetch(`/dashboard/chat/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+  if (isProjectionUpdate(payload)) await checkProjectionResponse(response);
+  return parseJsonResponse(response, ChatSessionResponseSchema);
 }
 
 export function condenseChatSession(sessionId: string): Promise<ChatSessionResponse> {

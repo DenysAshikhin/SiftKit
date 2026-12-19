@@ -68,7 +68,7 @@ buildChatSystemContent,
 condenseChatSession,
 resolveChatPreviewConfig,
 } from '../chat.ts';
-import { ProjectionMaps } from '../projection-maps.ts';
+import { chatProjection, projectChatTurn, ProjectionMaps, projectionStrength } from '../projection-maps.ts';
 import {
   ChatMessageScreeningError,
   screenQueuedMessages,
@@ -243,6 +243,10 @@ export function requireChatOperationBroadcast<T>(
   return broadcast;
 }
 
+function chatTurnConfig(ctx: ServerContext, recorder: ChatRunRecorder, admitted: SiftConfig) {
+  return projectChatTurn(admitted, chatProjection(ctx, recorder.settings));
+}
+
 /** Everything a streaming chat endpoint needs before it can run its body. */
 type OpenedChatOperationStream = {
   stream: ChatOperationBroadcast;
@@ -355,11 +359,7 @@ async function runChatEngineTurn(options: {
   phaseTracker?: ChatTurnPhaseTracker;
   startedAtMs: number;
 }): Promise<{ updatedSession: ChatSession; failure: string | null }> {
-  const config = options.recorder.settings.projectionEnabled ? structuredClone(options.config) : options.config;
-  if (options.recorder.settings.projectionEnabled) {
-    options.ctx.projectionMaps ??= new ProjectionMaps(options.ctx.configPath);
-    config.Runtime.Projection = await options.ctx.projectionMaps.binding(getActiveModelPreset(config));
-  }
+  const config = await chatTurnConfig(options.ctx, options.recorder, options.config);
   const abortSignal = options.abortSignal ? AbortSignal.any([options.abortSignal, options.recorder.abortSignal]) : options.recorder.abortSignal;
   throwIfAborted(abortSignal);
   const selected = new ChatOperationPresetSelector(config.Presets).select(options.session, 'chat');
@@ -484,11 +484,6 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
     const runtimeRoot = getRuntimeRoot();
     const sessionId = decodeURIComponent(pathname.replace(/^\/dashboard\/chat\/sessions\//u, ''));
     const sessionPath = getChatSessionPath(runtimeRoot, sessionId);
-    const session = readChatSessionFromPath(sessionPath);
-    if (!session) {
-      sendJson(res, 404, { error: 'Session not found.' });
-      return;
-    }
     let parsedBody: ReturnType<typeof parseJsonBody>;
     try {
       parsedBody = parseJsonBody(await readBody(req));
@@ -507,6 +502,11 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
       return;
     }
     const updateRequest = parsedUpdate.data;
+    const session = readChatSessionFromPath(sessionPath);
+    if (!session) {
+      sendJson(res, 404, { error: 'Session not found.' });
+      return;
+    }
     const updated: ChatSession = { ...session, updatedAtUtc: new Date().toISOString() };
     if (updateRequest.title) {
       updated.title = updateRequest.title;
@@ -525,6 +525,7 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
     }
     const currentConfig = readConfig(ctx.configPath);
     if (updateRequest.projectionEnabled !== undefined) updated.projectionEnabled = updateRequest.projectionEnabled;
+    if (updateRequest.projectionStrengthOverride !== undefined) updated.projectionStrengthOverride = updateRequest.projectionStrengthOverride;
     if (updateRequest.modelPresetOverrideId !== undefined) {
       if (ctx.chatSessionOperations.getActive(sessionId) !== undefined) {
         sendJson(res, 409, { error: 'Stop the active operation before changing the model.' });
@@ -536,7 +537,6 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
         return;
       }
       updated.modelPresetOverrideId = selectedId;
-      if (selectedId !== session.modelPresetOverrideId) updated.projectionEnabled = false;
     }
     const presets = PresetCatalog.fromPresets(currentConfig.Presets);
     if (updateRequest.presetId) {
@@ -544,7 +544,6 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
         const preset = presets.requireById(updateRequest.presetId);
         updated.presetId = preset.id;
         updated.mode = presets.deriveChatSessionMode(preset.id);
-        if (preset.id !== session.presetId) updated.projectionEnabled = false;
       } catch (error) {
         sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
         return;
@@ -553,16 +552,25 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
     if (updateRequest.planRepoRoot) {
       updated.planRepoRoot = resolve(updateRequest.planRepoRoot);
     }
-    if (updateRequest.projectionEnabled && updated.projectionEnabled) {
+    if (updated.modelPresetOverrideId !== session.modelPresetOverrideId || updated.presetId !== session.presetId) {
+      updated.projectionEnabled = false;
+      updated.projectionStrengthOverride = null;
+    }
+    const enabling = updateRequest.projectionEnabled && updated.projectionEnabled;
+    const screening = updateRequest.screenMessages === true && !session.screenMessages;
+    if (enabling || (updated.projectionEnabled && updateRequest.projectionStrengthOverride === null)) {
       try {
-        ctx.projectionMaps ??= new ProjectionMaps(ctx.configPath);
-        await ctx.projectionMaps.binding(getActiveModelPreset(resolveChatPreviewConfig(currentConfig, updated)));
+        const parent = updated.presetId && presets.requireById(updated.presetId).presetKind === 'orchestrator';
+        const target = parent ? { ...updated, modelPresetOverrideId: null } : updated;
+        const model = getActiveModelPreset(resolveChatPreviewConfig(currentConfig, target));
+        if (enabling) await ProjectionMaps.forServer(ctx).binding(model, updated.projectionStrengthOverride ?? null);
+        else projectionStrength(model, null);
       } catch (error) {
         sendJson(res, 422, { error: toError(error).message });
         return;
       }
     }
-    if (updateRequest.screenMessages === true && !session.screenMessages) {
+    if (screening) {
       try {
         const store = ctx.chatMessageQueue.store;
         await screenQueuedMessages(store, sessionId, store.listPending(sessionId));
@@ -574,9 +582,8 @@ class UpdateChatSessionEndpoint implements RouteEndpoint {
         throw error;
       }
     }
-    if (updateRequest.projectionEnabled && updated.projectionEnabled &&
-        !isDeepStrictEqual(session, readChatSessionFromPath(sessionPath))) {
-      sendJson(res, 409, { error: 'Chat changed while checking the map. Refresh the chat and try again.' });
+    if ((enabling || screening) && !isDeepStrictEqual(session, readChatSessionFromPath(sessionPath))) {
+      sendJson(res, 409, { error: 'Chat changed while checking preferences. Refresh the chat and try again.' });
       return;
     }
     saveChatSessionMetadata(runtimeRoot, updated);
@@ -1091,7 +1098,7 @@ class CreateChatRepoOperationEndpoint extends ChatRepoOperationEndpoint {
     try {
       const content = request.value.content;
       const reader = new JsonRecordReader(request.parsedBody);
-      const { config } = modelRequestLock.context;
+      const config = await chatTurnConfig(ctx, requireChatRunRecorder(request), modelRequestLock.context.config);
       const engineRequestId = randomUUID();
       const progressWriter = new CompositeRepoSearchProgressWriter(
         new ChatStreamProgressWriter(new ChatOperationBroadcast(), null, false, requireChatRunRecorder(request)),
@@ -1166,7 +1173,7 @@ export class StreamChatRepoOperationEndpoint extends ChatRepoOperationEndpoint {
     try {
       const content = request.value.content;
       const reader = new JsonRecordReader(request.parsedBody);
-      const { config } = modelRequestLock.context;
+      const config = await chatTurnConfig(ctx, requireChatRunRecorder(request), modelRequestLock.context.config);
       const result = await new ChatRepoOperationRunner().run(this.operationKind, buildChatRepoOperationRequest({
         ctx,
         recorder: requireChatRunRecorder(request),
@@ -1240,7 +1247,7 @@ class CondenseChatSessionEndpoint extends ChatSessionOperationEndpoint<'condense
     const modelRequestLock = await acquireChatModelRequest(ctx, 'dashboard_chat_condense', req, res, request);
     if ('failure' in modelRequestLock) return modelRequestLock;
     try {
-      const { config } = modelRequestLock.context;
+      const config = await chatTurnConfig(ctx, requireChatRunRecorder(request), modelRequestLock.context.config);
       const updatedSession = await condenseChatSession(
         requireChatRunRecorder(request),
         config,

@@ -89,6 +89,8 @@ export function buildProps(overrides: Partial<ChatTabProps> = {}): ChatTabProps 
     onChangeDraft: () => {}, onChangeSkill: () => {}, onCreateSession: async () => {}, onDeleteSession: async () => {},
     onUpdateSessionPreset: async () => {}, onToggleThinking: async () => {}, onToggleWebSearchEnabled: async () => {},
     onToggleProjection: async () => {},
+    onChangeProjectionStrength: async () => {},
+    onMovePromptToDraft: async () => {},
     onRetryWebHealth: async () => {}, onToggleScreenMessages: async () => {},
     onUpdateSessionModel: async () => {},
     onSavePlanRepoRoot: async () => {}, onRefreshSelectedSession: async () => {}, onDeleteMessage: async () => {}, onDeleteTurn: async () => {},

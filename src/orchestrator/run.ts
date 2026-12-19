@@ -54,7 +54,8 @@ import { resolveNewSessionModelConfig } from '../status-server/new-chat-session.
 import type { OrchestratorLiveRun, RepositoryLease } from '../status-server/orchestrator-runs.ts';
 import type { RepoAgentSession } from '../status-server/repo-agent-sessions.ts';
 import type { ServerContext } from '../status-server/server-types.ts';
-import { chatSessionExists } from '../state/chat-sessions.ts';
+import { chatSessionProjection } from '../state/chat-sessions.ts';
+import { chatProjection, projectChatTurn, type ChatProjection } from '../status-server/projection-maps.ts';
 import { budgetDeadlineMs, budgetUsage, dispatchBudgetSpent, renderBudget } from './budget.ts';
 import { showRunInChatSession } from './chat-sessions.ts';
 import { findUnrunnableChecks } from './check-preflight.ts';
@@ -208,8 +209,11 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
   private readonly ctx: ServerContext;
   private readonly config: SiftConfig;
 
-  private constructor(ctx: ServerContext, state: OrchestratorRunState, config: SiftConfig) {
+  private readonly projection: ChatProjection;
+
+  private constructor(ctx: ServerContext, state: OrchestratorRunState, config: SiftConfig, projection: ChatProjection) {
     this.ctx = ctx;
+    this.projection = projection;
     this.config = config;
     this.workers = orchestratorWorkers(config);
     this.runId = state.runId;
@@ -231,13 +235,11 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     if (!existsSync(request.repoRoot) || !statSync(request.repoRoot).isDirectory()) {
       throw new Error(`Repository folder '${request.repoRoot}' does not exist.`);
     }
-    if (request.sessionId !== null && !chatSessionExists(ctx.runtimeDatabase, request.sessionId)) {
-      throw new Error(`Chat session '${request.sessionId}' does not exist.`);
-    }
+    const projection = request.sessionId === null ? undefined : chatProjection(ctx, chatSessionProjection(ctx.runtimeDatabase, request.sessionId));
     const state = ctx.orchestratorRunStore.create(request);
     showRunInChatSession(ctx, config, modelConfig, request, state.runId);
     if (!isOrchestratorTerminalPhase(state.phase) && ctx.orchestratorRuns.get(state.runId) === undefined && state.revision === 0) {
-      new OrchestratorRun(ctx, state, config);
+      new OrchestratorRun(ctx, state, config, projection);
     }
     return state;
   }
@@ -329,6 +331,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     const parentRunId = randomUUID();
     this.commit({ parentRunIds: [...this.state.parentRunIds, parentRunId] }, 'Orchestrator started.');
     await this.lease.acquire();
+    const config = await projectChatTurn(this.lease.config, this.projection);
     const allowedTools = [...preset.allowedTools];
     this.activity.startParent({ user: prompt, system: resolveRunSystemPrompt({
       promptKind: 'orchestrator', allowedTools, promptPrefix: preset.promptPrefix, systemContext,
@@ -337,7 +340,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
     }).systemPrompt }, getConfiguredContextTokens(this.lease.config).totalContextTokens);
     const result = await this.ctx.engineService.executeRepoSearch({
       presetId: this.request.presetId, taskKind: 'orchestrator', prompt, requestId: parentRunId, repoRoot: this.request.repoRoot,
-      systemContext, statusBackendUrl: this.statusUrl, config: this.lease.config, allowedTools,
+      systemContext, statusBackendUrl: this.statusUrl, config, allowedTools,
       maxTurns: PARENT_TURN_CEILING, abortSignal: this.signal, progressWriter: new ParentProgressWriter(this.lease, this),
       orchestratorTools: this, submissionGate: this,
     }).catch((error) => {
@@ -657,7 +660,7 @@ export class OrchestratorRun implements OrchestratorLiveRun, OrchestratorToolHos
       const session = startOrchestratorChild(this.ctx, this.config, {
         runId: this.runId, taskId: task.id, attempt: attempt.attempt, childRunId: attempt.childRunId,
         workerPresetId: task.workerPresetId, repoRoot: this.request.repoRoot, work, instruction,
-      }, submission, this.request.sessionId !== null);
+      }, submission, this.request.sessionId !== null, this.projection);
       const source = { taskId: task.id, childRunId: attempt.childRunId };
       const detachWarnings = session.attach({ wantsLiveText: false, writeProgress: (event) => this.recordWarning(event, source) });
       const child: LiveChild = { attempt, task, baseline, repository, submission, session, detachWarnings,

@@ -13,6 +13,9 @@
 .hchip { font: inherit; font-size: 0.66rem; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; color: var(--dim); background: none; cursor: pointer; }
 .hchip.on { border-color: var(--acc); color: var(--acc); }
 .hchip:disabled { opacity: 0.6; cursor: default; }
+.chat-projection { display: inline-flex; align-items: center; gap: 4px; }
+.chat-projection output { color: var(--acc); font-size: .72rem; font-variant-numeric: tabular-nums; }
+.chat-projection .hchip:not(:first-child) { min-width: 22px; padding-inline: 4px; }
 .chat-privacy-note { order: 1; width: 100%; font-size: 0.7rem; line-height: 1.4; }
 
 /* A size container, so an orchestrator run can fit itself to the room between its top and bottom padding. */

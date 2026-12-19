@@ -21,6 +21,7 @@ import { ProgressWriter } from '../src/lib/progress-writer.ts';
 import type { RepoSearchProgressEvent } from '../src/repo-search/types.ts';
 import { buildRepoToolRequestedCommand } from '../src/repo-search/engine/repo-tools.ts';
 import { StatusEngineService } from '../src/status-server/engine-service.ts';
+import { ProjectionMaps } from '../src/status-server/projection-maps.ts';
 import { getActiveModelPreset, readConfig, writeConfig } from '../src/status-server/config-store.ts';
 import { awaitRepoSearchRunPersistence } from '../src/repo-search/execute.ts';
 import { repoAgentFinishResponses } from './helpers/repo-agent-mock-responses.ts';
@@ -250,6 +251,94 @@ async function startApprovalRun(
 }
 
 mockWebGatewayForTests();
+
+test('an orchestrator chat verifies the parent preset even with a previous chat model override', async t => {
+  const harness = await startHarness('siftkit-orchestrator-parent-binding-', t);
+  const configPath = getRuntimeDatabasePath();
+  const config = readConfig(configPath);
+  const parent = getActiveModelPreset(config);
+  const alternate = { ...parent, id: 'previous-chat', label: 'Previous chat' };
+  config.Server.ModelPresets.Presets.push(alternate);
+  writeConfig(configPath, config);
+  const sessionId = await createSession(harness, 'Parent binding', 'chat');
+  const url = harness.baseUrl + '/dashboard/chat/sessions/' + sessionId;
+  const selected: string[] = [];
+  t.mock.method(ProjectionMaps.prototype, 'binding', async (preset: typeof parent) => {
+    selected.push(preset.id);
+    return { digest: 'a'.repeat(64), strength: 0.05 };
+  });
+  for (const change of [{ modelPresetOverrideId: alternate.id }, { presetId: 'orchestrator' }, { projectionEnabled: true }]) {
+    const response = await requestJson(url, { method: 'PUT', body: JSON.stringify(change) });
+    assert.equal(response.statusCode, 200);
+  }
+  assert.deepEqual(selected, [parent.id]);
+});
+
+for (const kind of ['plan', 'repo-search'] as const) {
+  for (const stream of [false, true]) test(`${kind} chat binds projection with streaming ${stream}`, async t => {
+    const engineService = new CapturingEngineService();
+    const harness = await startHarness('siftkit-chat-projection-route-', t, { engineService });
+    const sessionId = await createSession(harness, 'Projected chat', kind);
+    const url = harness.baseUrl + '/dashboard/chat/sessions/' + sessionId;
+    const binding = { digest: 'c'.repeat(64), strength: 0.15 };
+    const lookup = t.mock.method(ProjectionMaps.prototype, 'binding', async () => binding);
+    const changed = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: true, projectionStrengthOverride: 0.15 }) });
+    assert.equal(changed.statusCode, 200);
+    const body = JSON.stringify({
+      content: 'read a file', repoRoot: process.cwd(), operationId: OPERATION_A,
+      submissionId: SUBMISSION_A, mockResponses: repoAgentFinishResponses('done'),
+    });
+    const response = stream
+      ? await requestSse(url + '/' + kind + '/stream', { method: 'POST', body })
+      : await requestJson(url + '/' + kind, { method: 'POST', body });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(engineService.requests.at(-1)?.config?.Runtime.Projection, binding);
+    assert.deepEqual(lookup.mock.calls.map(call => call.arguments[1]), [0.15, 0.15]);
+  });
+}
+
+test('chat repo-agent binds projection to its admitted model and leaves the following stock run clean', async t => {
+  const engineService = new CapturingEngineService();
+  const harness = await startHarness('siftkit-chat-agent-projection-', t, { engineService });
+  const sessionId = await createSession(harness, 'Projected run', 'repo-agent');
+  const url = harness.baseUrl + '/dashboard/chat/sessions/' + sessionId;
+  const binding = { digest: 'c'.repeat(64), strength: 0.2 };
+  const lookup = t.mock.method(ProjectionMaps.prototype, 'binding', async () => binding);
+  for (const enabled of [true, false]) {
+    const changed = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: enabled, projectionStrengthOverride: 0.2 }) });
+    assert.equal(changed.statusCode, 200);
+    await readDoneResponse(harness, sessionId, await runSimpleRepoAgentChat(harness, sessionId, enabled ? OPERATION_A : OPERATION_B));
+    const request = engineService.requests.at(-1);
+    assert.ok(request?.config);
+    assert.deepEqual(request.config.Runtime.Projection, enabled ? binding : undefined);
+    assert.equal(readConfig(getRuntimeDatabasePath()).Runtime.Projection, undefined);
+  }
+  assert.equal(lookup.mock.callCount(), 2);
+  assert.deepEqual(lookup.mock.calls.map(call => call.arguments[1]), [0.2, 0.2]);
+  assert.equal(engineService.requests.length, 2);
+});
+
+test('chat repo-agent rejects a missing projection map before inference and releases admission', async t => {
+  const engineService = new CapturingEngineService();
+  const harness = await startHarness('siftkit-chat-agent-no-map-', t, { engineService });
+  const sessionId = await createSession(harness, 'Deleted map', 'repo-agent');
+  const url = harness.baseUrl + '/dashboard/chat/sessions/' + sessionId;
+  let available = true;
+  t.mock.method(ProjectionMaps.prototype, 'binding', async () => {
+    if (!available) throw new Error('Projection map is not ready.');
+    return { digest: 'c'.repeat(64), strength: 0.05 };
+  });
+  const enabled = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: true }) });
+  assert.equal(enabled.statusCode, 200);
+  available = false;
+  const failed = await runSimpleRepoAgentChat(harness, sessionId, OPERATION_A);
+  assert.match(readChatStream(failed, sessionId).failure?.error ?? '', /Projection map is not ready/u);
+  assert.equal(engineService.requests.length, 0);
+  const disabled = await requestJson(url, { method: 'PUT', body: JSON.stringify({ projectionEnabled: false }) });
+  assert.equal(disabled.statusCode, 200);
+  await readDoneResponse(harness, sessionId, await runSimpleRepoAgentChat(harness, sessionId, OPERATION_B));
+  assert.equal(engineService.requests.length, 1);
+});
 
 test('chat repo-agent decision endpoints reject sessions without active runs', async (t) => {
   const harness = await startHarness('siftkit-chat-repo-agent-empty-', t);
